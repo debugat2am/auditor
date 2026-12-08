@@ -1,0 +1,166 @@
+"""Pydantic schemas for Phase 3 Financial Engine, Policy Gates, Scenarios, and Overrides."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CalculatedMetricView(BaseModel):
+    calc_id: str
+    deal_id: str
+    scenario_id: str | None = None
+    metric_code: str
+    formula: str
+    formula_variant: str
+    input_lineage: dict[str, Any] = Field(default_factory=dict)
+    unrounded_dec_str: str | None = None
+    rounded_display_str: str | None = None
+    unit: str
+    period: str
+    stub_flag: bool
+    parity_ok: bool | None = None
+    excel_cell: str | None = None
+    exc_status: str
+
+
+class ComplianceTestView(BaseModel):
+    test_id: str
+    deal_id: str
+    rule_id: str
+    rule_name: str = ""
+    scenario_id: str | None = None
+    lifecycle_stage: str
+    policy_clause: str
+    is_provisional_rule: bool
+    threshold: str
+    actual_val: str | None = None
+    headroom: str | None = None
+    status_4state: Literal["PASS", "FAIL", "CONDITIONAL", "MANUAL_REVIEW"]
+    auto_blocked_flag: bool
+    explanation: str
+    inputs_lineage: dict[str, Any] = Field(default_factory=dict)
+    reviewer_note: str | None = None
+
+
+class ScenarioCreate(BaseModel):
+    input_mode: Literal["SHARES", "LOTS", "ALLOTMENT_CR"] = "SHARES"
+    lots_or_shares: str = Field(..., min_length=1, max_length=64)
+    assumed_price_inr: str = Field(..., min_length=1, max_length=64)
+    post_cutoff_mvmt: Literal["UNKNOWN", "CONFIRMED_ZERO", "QUANTIFIED"] = "UNKNOWN"
+    post_cutoff_mvmt_cr: str | None = None
+    author: str = Field(default="analyst_default", min_length=2, max_length=128)
+    notes: str | None = None
+
+
+class ScenarioView(BaseModel):
+    scenario_id: str
+    deal_id: str
+    input_mode: str
+    lots_or_shares: str
+    assumed_price_inr: str | None = None
+    proposed_shares_calc: str | None = None
+    proposed_allotment_cr: str | None = None
+    post_cutoff_mvmt: str
+    post_cutoff_mvmt_cr: str | None = None
+    scenario_ver: int
+    parent_scenario_id: str | None = None
+    author: str
+    status: str
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+    notes: str | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScenarioApproveRequest(BaseModel):
+    reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
+    role: Literal["REVIEWER", "AUDITOR", "ANALYST"] = "REVIEWER"
+    reason: str = Field(..., min_length=3, max_length=500)
+    acknowledge_provisional_rules: bool = False
+
+
+class FieldOverrideCreate(BaseModel):
+    field_id: str = Field(..., min_length=3, max_length=64)
+    revised_value: str = Field(..., min_length=1, max_length=500)
+    revised_unit: str | None = Field(default=None, max_length=64)
+    selected_src: str | None = Field(default="REVIEWER_MANUAL_OVERRIDE", max_length=128)
+    reason: str = Field(..., min_length=3, max_length=1000)
+    reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
+    reviewer_role: Literal["REVIEWER", "ANALYST", "AUDITOR"] = "REVIEWER"
+
+
+class FieldOverrideView(BaseModel):
+    override_id: str
+    deal_id: str
+    field_id: str
+    field_name: str
+    user_id: str
+    reviewer_role: str
+    original_value: str | None = None
+    original_unit: str | None = None
+    revised_value: str
+    revised_unit: str | None = None
+    normalized_revised_dec: str | None = None
+    selected_src: str | None = None
+    reason: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ExceptionResolveRequest(BaseModel):
+    resolution_status: Literal["RESOLVED", "ACKNOWLEDGED"] = "ACKNOWLEDGED"
+    reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
+    role: Literal["REVIEWER", "ANALYST"] = "REVIEWER"
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class PolicyRuleVerifyRequest(BaseModel):
+    verified: bool = True
+    clause_ref: str = Field(..., min_length=2, max_length=128)
+    reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class ReviewCommentCreate(BaseModel):
+    target_type: Literal["FIELD", "EXCEPTION", "SCENARIO", "COMPLIANCE", "DEAL"] = "DEAL"
+    target_id: str = Field(..., min_length=1, max_length=64)
+    user_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
+    comment_text: str = Field(..., min_length=2, max_length=1000)
+
+
+class ReviewCommentView(BaseModel):
+    comment_id: str
+    deal_id: str
+    user_id: str
+    target_type: str
+    target_id: str
+    comment_text: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EvaluateRequest(BaseModel):
+    scenario_id: str | None = None
+    strict_clause_verification: bool = False
+    actor_id: str = "analyst_default"
+
+
+class Phase3EvaluationSummary(BaseModel):
+    deal_id: str
+    active_scenario: ScenarioView | None = None
+    scenarios: list[ScenarioView] = Field(default_factory=list)
+    metrics: list[CalculatedMetricView] = Field(default_factory=list)
+    compliance_tests: list[ComplianceTestView] = Field(default_factory=list)
+    overrides: list[FieldOverrideView] = Field(default_factory=list)
+    comments: list[ReviewCommentView] = Field(default_factory=list)
+    overall_clearance_status: str
+    clearance_blockers: list[str] = Field(default_factory=list)
+    provisional_policy_notice: str
+    llm_calls_made: int = 0

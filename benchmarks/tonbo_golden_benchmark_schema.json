@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tracenote.local/schemas/tonbo_golden_benchmark_schema.json",
+  "title": "TraceNote Tonbo Imaging Reference Case — Golden Benchmark Schema",
+  "description": "Schema for ground-truth annotation across 8 UC2 extraction domains, source provenance, missing-vs-zero semantics, policy clause verification, and deterministic calculation validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "benchmark_metadata",
+    "source_documents_expected",
+    "domains",
+    "policy_clauses_expected",
+    "unverified_preliminary_references"
+  ],
+  "properties": {
+    "benchmark_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "benchmark_id",
+        "issuer_legal_name",
+        "benchmark_status",
+        "ready_for_accuracy_scoring",
+        "reconciled_with_detailed_data_doc",
+        "policy_clauses_verified",
+        "templates_reconciled",
+        "total_catalog_fields",
+        "populated_ground_truth_fields",
+        "reference_specification",
+        "strict_non_fabrication_notice"
+      ],
+      "properties": {
+        "benchmark_id": { "type": "string" },
+        "issuer_legal_name": { "type": "string" },
+        "benchmark_status": {
+          "type": "string",
+          "enum": [
+            "INCOMPLETE_BLOCKED_MISSING_DATA_ROOM",
+            "PARTIALLY_VERIFIED",
+            "VERIFIED"
+          ]
+        },
+        "ready_for_accuracy_scoring": { "type": "boolean" },
+        "reconciled_with_detailed_data_doc": { "type": "boolean" },
+        "policy_clauses_verified": { "type": "boolean" },
+        "templates_reconciled": { "type": "boolean" },
+        "total_catalog_fields": { "type": "integer", "minimum": 1 },
+        "populated_ground_truth_fields": { "type": "integer", "minimum": 0 },
+        "appraisal_as_of_date": { "type": ["string", "null"] },
+        "reference_specification": { "type": "string" },
+        "strict_non_fabrication_notice": { "type": "string" }
+      }
+    },
+    "source_documents_expected": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "doc_key",
+          "uc2_section3_label",
+          "source_tier",
+          "confidentiality",
+          "allow_external_llm",
+          "availability_status",
+          "validation_status",
+          "suitable_for_extraction_or_validation",
+          "notes"
+        ],
+        "properties": {
+          "doc_key": { "type": "string" },
+          "uc2_section3_label": { "type": "string" },
+          "found_file_path": { "type": ["string", "null"] },
+          "source_tier": { "type": "integer", "minimum": 1, "maximum": 6 },
+          "confidentiality": {
+            "type": "string",
+            "enum": ["PUBLIC_FILING", "LICENSED_EXTERNAL", "INTERNAL_POLICY", "RESTRICTED_EXPOSURE", "GOVERNANCE_REF"]
+          },
+          "allow_external_llm": { "type": "boolean" },
+          "availability_status": { "type": "string", "enum": ["AVAILABLE", "MISSING"] },
+          "validation_status": {
+            "type": "string",
+            "enum": ["VERIFIED", "PARTIALLY_VERIFIED", "NOT_VERIFIED", "BLOCKED", "NOT_APPLICABLE"]
+          },
+          "is_scanned_ocr_required": { "type": ["boolean", "null"] },
+          "suitable_for_extraction_or_validation": { "type": "string" },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "domains": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issuer_profile",
+        "offer_structure",
+        "financials_kpis",
+        "valuation_peers",
+        "market_liquidity",
+        "risks_governance",
+        "objects_of_issue",
+        "anchor_book"
+      ],
+      "properties": {
+        "issuer_profile": { "$ref": "#/$defs/domainBlock" },
+        "offer_structure": { "$ref": "#/$defs/domainBlock" },
+        "financials_kpis": { "$ref": "#/$defs/domainBlock" },
+        "valuation_peers": { "$ref": "#/$defs/domainBlock" },
+        "market_liquidity": { "$ref": "#/$defs/domainBlock" },
+        "risks_governance": { "$ref": "#/$defs/domainBlock" },
+        "objects_of_issue": { "$ref": "#/$defs/domainBlock" },
+        "anchor_book": { "$ref": "#/$defs/domainBlock" }
+      }
+    },
+    "policy_clauses_expected": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_id",
+          "lifecycle_stage",
+          "uc2_verbatim_rule",
+          "clause_ref",
+          "source_page",
+          "verification_status",
+          "system_enforcement",
+          "unresolved_questions"
+        ],
+        "properties": {
+          "rule_id": { "type": "string" },
+          "lifecycle_stage": { "type": "string", "enum": ["PRE_IC", "POST_LISTING"] },
+          "uc2_verbatim_rule": { "type": "string" },
+          "clause_ref": { "type": ["string", "null"] },
+          "source_page": { "type": ["integer", "null"] },
+          "policy_verbatim_excerpt": { "type": ["string", "null"] },
+          "verification_status": {
+            "type": "string",
+            "enum": ["VERIFIED", "PARTIALLY_VERIFIED", "NOT_VERIFIED", "BLOCKED", "NOT_APPLICABLE"]
+          },
+          "system_enforcement": { "type": "string" },
+          "unresolved_questions": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "unverified_preliminary_references": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["warning", "items"],
+      "properties": {
+        "warning": { "type": "string" },
+        "items": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "domainBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_chapter", "sot_route", "fields"],
+      "properties": {
+        "target_chapter": { "type": "string" },
+        "sot_route": { "type": "string" },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/goldenField" }
+        }
+      }
+    },
+    "goldenField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field_name",
+        "severity",
+        "catalog_unit",
+        "expected_sot_primary",
+        "benchmark_annotation_status",
+        "is_zero_vs_missing",
+        "ground_truth_records",
+        "conflicts_or_ambiguities"
+      ],
+      "properties": {
+        "field_name": { "type": "string" },
+        "severity": { "type": "string", "enum": ["CRITICAL", "NON-CRITICAL"] },
+        "catalog_unit": { "type": "string" },
+        "expected_sot_primary": { "type": "string" },
+        "indicative_only": { "type": "boolean" },
+        "benchmark_annotation_status": {
+          "type": "string",
+          "enum": ["VERIFIED", "PARTIALLY_VERIFIED", "NOT_VERIFIED", "BLOCKED", "NOT_APPLICABLE"]
+        },
+        "is_zero_vs_missing": {
+          "type": "string",
+          "enum": ["EXPLICIT_ZERO", "NON_ZERO_VALUE", "STRUCTURAL_NA", "MISSING_SOURCE_DOCUMENT"]
+        },
+        "ground_truth_records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "raw_value",
+              "raw_unit",
+              "norm_dec",
+              "norm_unit",
+              "period",
+              "acct_basis",
+              "source_doc_key",
+              "pdf_page_index",
+              "printed_page_label",
+              "verbatim_quote",
+              "confidence_expected",
+              "validation_status"
+            ],
+            "properties": {
+              "value": { "type": ["string", "number", "boolean", "null"] },
+              "raw_value": { "type": ["string", "null"] },
+              "raw_unit": { "type": ["string", "null"] },
+              "norm_dec": { "type": ["string", "null"] },
+              "norm_unit": { "type": ["string", "null"] },
+              "period": { "type": ["string", "null"] },
+              "acct_basis": { "type": ["string", "null"] },
+              "source_doc_key": { "type": ["string", "null"] },
+              "pdf_page_index": { "type": ["integer", "null"] },
+              "printed_page_label": { "type": ["string", "null"] },
+              "verbatim_quote": { "type": ["string", "null"] },
+              "confidence_expected": { "type": ["number", "null"] },
+              "validation_status": {
+                "type": "string",
+                "enum": ["VERIFIED", "PARTIALLY_VERIFIED", "NOT_VERIFIED", "BLOCKED", "NOT_APPLICABLE"]
+              }
+            }
+          }
+        },
+        "conflicts_or_ambiguities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ambiguous_table_flag", "expected_conflict_detected", "candidate_notes"],
+          "properties": {
+            "ambiguous_table_flag": { "type": "boolean" },
+            "expected_conflict_detected": { "type": "boolean" },
+            "candidate_notes": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

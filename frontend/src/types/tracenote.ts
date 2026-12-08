@@ -1,0 +1,416 @@
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  app_name: string;
+  version: string;
+  python_version: string;
+  database: {
+    url: string;
+    journal_mode: string;
+    foreign_keys_enabled: boolean;
+    table_count: number;
+    tables: string[];
+    seeded_policy_rules: number;
+    seeded_roles: number;
+  };
+  configs: {
+    field_catalog_count: number;
+    field_catalog_reconciled: boolean;
+    sot_matrix_routes: number;
+    policy_rules_yaml_count: number;
+    allocation_profiles: string[];
+  };
+  storage: {
+    root: string;
+    writable: boolean;
+    subdirectories: Record<string, boolean>;
+  };
+  capabilities: {
+    ocr: {
+      selected: string;
+      preferred: string;
+      python_version: string;
+      providers: Record<string, boolean>;
+    };
+    office: {
+      preferred: string;
+      selected: string;
+      com: Record<string, unknown>;
+      libreoffice: Record<string, unknown>;
+    };
+    llm: {
+      configured_provider: string;
+      active_provider: string;
+      active_mode: string;
+      gemini_sdk_installed: boolean;
+      gemini_api_key_configured: boolean;
+      restricted_tiers_blocked_externally: string[];
+    };
+  };
+}
+
+export interface PolicyRuleSummary {
+  rule_id: string;
+  lifecycle_stage: string;
+  clause_ref: string;
+  verified: boolean;
+  threshold_expr: string;
+  uc2_verbatim_rule: string;
+}
+
+export interface CaseCreate {
+  issuer_name: string;
+  segment: "MAINBOARD" | "SME";
+  offer_type: "FRESH" | "OFS" | "MIXED" | "UNKNOWN";
+  appraisal_as_of_date: string;
+  prepared_by: string;
+  is_synthetic_demo: boolean;
+}
+
+export interface CaseSummary {
+  deal_id: string;
+  issuer_name: string;
+  segment: string;
+  offer_type: string;
+  appraisal_as_of_date: string;
+  active_ver: string;
+  status: string;
+  is_synthetic_demo: boolean;
+  prepared_by: string;
+  approved_by: string | null;
+  created_at: string;
+  updated_at: string;
+  document_count: number;
+  extracted_fields_count: number;
+  pending_fields_count: number;
+  open_conflicts_count: number;
+  open_exceptions_count: number;
+  policy_gate_status: string;
+}
+
+export interface AuditEventSummary {
+  event_id: string;
+  deal_id: string;
+  actor_id: string;
+  role: string;
+  action_type: string;
+  ts: string;
+  source_ref: string | null;
+  before_json?: string | null;
+  after_json?: string | null;
+  reason: string | null;
+  version_tag: string;
+}
+
+export interface CaseDetail extends CaseSummary {
+  recent_audit_events: AuditEventSummary[];
+  seeded_policy_rules_count: number;
+  exceptions_count?: number;
+}
+
+export interface DocumentSummary {
+  doc_id: string;
+  deal_id: string;
+  file_name: string;
+  doc_type: string;
+  source_tier: number;
+  version_dt: string | null;
+  source_owner: string;
+  confidentiality: string;
+  local_only_isolated: boolean;
+  sha256: string;
+  supersedes_doc_id: string | null;
+  is_active: boolean;
+  is_synthetic_doc: boolean;
+  page_count: number;
+  ocr_pages_count: number;
+  digital_pages_count: number;
+  retrieval_ts: string | null;
+  ingest_ts: string;
+}
+
+export interface DocumentPageInfo {
+  page_id: string;
+  doc_id: string;
+  pdf_page_index: number;
+  printed_page_label: string | null;
+  char_count: number;
+  ocr_used: boolean;
+  ocr_conf: number | null;
+  tables_count: number;
+  text_preview: string;
+  png_url: string | null;
+}
+
+export interface DocumentDetail extends DocumentSummary {
+  pages: DocumentPageInfo[];
+}
+
+export interface DocumentUploadResponse {
+  status: string;
+  document: DocumentSummary;
+  warnings: string[];
+  pages_indexed: number;
+  ocr_pages: number;
+  digital_pages: number;
+  tables_detected: number;
+  metadata_extra: Record<string, unknown>;
+}
+
+export interface ExtractedFieldView {
+  field_id: string;
+  deal_id: string;
+  doc_id: string | null;
+  doc_name: string | null;
+  doc_type: string | null;
+  source_tier: number | null;
+  confidentiality: string | null;
+  page_id: string | null;
+  run_id: string | null;
+  field_name: string;
+  domain: string;
+  sot_domain: string;
+  is_mandatory: boolean;
+  missing_severity: string;
+  raw_value: string | null;
+  raw_unit: string | null;
+  norm_dec: string | null;
+  norm_unit: string | null;
+  period: string;
+  acct_basis: string;
+  section_ref: string | null;
+  pdf_page_index: number | null;
+  printed_page_label: string | null;
+  verbatim_quote: string | null;
+  crop_url: string | null;
+  page_png_url: string | null;
+  extraction_method: string;
+  confidence: number;
+  confidence_basis: string | null;
+  val_status: string;
+  override_value?: string | null;
+  override_unit?: string | null;
+  override_by?: string | null;
+  override_reason?: string | null;
+}
+
+export interface ExceptionView {
+  exception_id: string;
+  deal_id: string;
+  category: string;
+  severity: string;
+  linked_entity_type: string;
+  linked_entity_id: string;
+  conflict_candidates: Array<Record<string, unknown>>;
+  trigger_detail: string;
+  resolution_status: string;
+}
+
+export interface CoverageSummary {
+  catalog_version: string;
+  catalog_reconciled_with_detailed_data_doc: boolean;
+  catalog_reconciliation_notice: string;
+  total_catalog_fields: number;
+  critical_catalog_fields: number;
+  populated_catalog_fields: number;
+  populated_pct: number;
+  cited_populated_fields: number;
+  cited_pct: number;
+  missing_critical_count: number;
+  missing_non_critical_count: number;
+  conflicting_fields_count: number;
+  needs_review_count: number;
+  open_exceptions_count: number;
+  local_isolated_docs_count: number;
+  external_llm_calls_made: number;
+}
+
+export interface ExtractionRunResponse {
+  run_id: string;
+  deal_id: string;
+  model_name: string;
+  temperature: number;
+  duration_ms: number;
+  run_ts: string;
+  docs_scanned: number;
+  local_only_isolated_docs: string[];
+  coverage: CoverageSummary;
+  fields: ExtractedFieldView[];
+  exceptions: ExceptionView[];
+}
+
+export interface FieldsListResponse {
+  coverage: CoverageSummary;
+  fields: ExtractedFieldView[];
+}
+
+export interface CalculatedMetricView {
+  calc_id: string;
+  deal_id: string;
+  scenario_id: string | null;
+  metric_code: string;
+  formula: string;
+  formula_variant: string;
+  input_lineage: Record<string, unknown>;
+  unrounded_dec_str: string | null;
+  rounded_display_str: string | null;
+  unit: string;
+  period: string;
+  stub_flag: boolean;
+  parity_ok: boolean | null;
+  excel_cell: string | null;
+  exc_status: string;
+}
+
+export interface ComplianceTestView {
+  test_id: string;
+  deal_id: string;
+  rule_id: string;
+  rule_name: string;
+  scenario_id: string | null;
+  lifecycle_stage: string;
+  policy_clause: string;
+  is_provisional_rule: boolean;
+  threshold: string;
+  actual_val: string | null;
+  headroom: string | null;
+  status_4state: "PASS" | "FAIL" | "CONDITIONAL" | "MANUAL_REVIEW";
+  auto_blocked_flag: boolean;
+  explanation: string;
+  inputs_lineage: Record<string, unknown>;
+  reviewer_note: string | null;
+}
+
+export interface ScenarioCreate {
+  input_mode: "SHARES" | "LOTS" | "ALLOTMENT_CR";
+  lots_or_shares: string;
+  assumed_price_inr: string;
+  post_cutoff_mvmt: "UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED";
+  post_cutoff_mvmt_cr?: string;
+  author: string;
+  notes?: string;
+}
+
+export interface ScenarioView {
+  scenario_id: string;
+  deal_id: string;
+  input_mode: string;
+  lots_or_shares: string;
+  assumed_price_inr: string | null;
+  proposed_shares_calc: string | null;
+  proposed_allotment_cr: string | null;
+  post_cutoff_mvmt: string;
+  post_cutoff_mvmt_cr: string | null;
+  scenario_ver: number;
+  parent_scenario_id: string | null;
+  author: string;
+  status: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface FieldOverrideCreate {
+  field_id: string;
+  revised_value: string;
+  revised_unit?: string;
+  selected_src?: string;
+  reason: string;
+  reviewer_id: string;
+  reviewer_role: "REVIEWER" | "ANALYST" | "AUDITOR";
+}
+
+export interface FieldOverrideView {
+  override_id: string;
+  deal_id: string;
+  field_id: string;
+  field_name: string;
+  user_id: string;
+  reviewer_role: string;
+  original_value: string | null;
+  original_unit: string | null;
+  revised_value: string;
+  revised_unit: string | null;
+  normalized_revised_dec: string | null;
+  selected_src: string | null;
+  reason: string;
+  created_at: string;
+}
+
+export interface ReviewCommentView {
+  comment_id: string;
+  deal_id: string;
+  user_id: string;
+  target_type: string;
+  target_id: string;
+  comment_text: string;
+  created_at: string;
+}
+
+export interface Phase3EvaluationSummary {
+  deal_id: string;
+  active_scenario: ScenarioView | null;
+  scenarios: ScenarioView[];
+  metrics: CalculatedMetricView[];
+  compliance_tests: ComplianceTestView[];
+  overrides: FieldOverrideView[];
+  comments: ReviewCommentView[];
+  overall_clearance_status: string;
+  clearance_blockers: string[];
+  provisional_policy_notice: string;
+  llm_calls_made: number;
+}
+
+export interface ExportFileArtifact {
+  key: string;
+  label: string;
+  file_name: string;
+  format: string;
+  size_bytes: number;
+  download_url: string;
+}
+
+export interface ExcelParityCheckResult {
+  recalc_backend: string;
+  recalc_succeeded: boolean;
+  formula_error_cells: Array<Record<string, string>>;
+  parity_checks: Array<Record<string, unknown>>;
+  all_parity_passed: boolean;
+  warnings: string[];
+}
+
+export interface DocxPdfSyncResult {
+  conversion_backend: string;
+  toc_updated: boolean;
+  headers_footers_updated: boolean;
+  bookmarks_exported: boolean;
+  docx_sections_count: number;
+  pdf_page_count: number;
+  headings_matched: number;
+  headings_total: number;
+  sync_passed: boolean;
+  preview_image_urls: string[];
+  issues: string[];
+}
+
+export interface NumberLockResult {
+  tokens_registered: number;
+  tokens_referenced: number;
+  missing_tokens: string[];
+  unbound_literal_violations: string[];
+  number_lock_passed: boolean;
+}
+
+export interface ExportBundleSummary {
+  export_run_id: string;
+  deal_id: string;
+  generated_at: string;
+  is_synthetic_demo: boolean;
+  has_unverified_clauses: boolean;
+  clearance_status: string;
+  number_lock: NumberLockResult;
+  excel_parity: ExcelParityCheckResult;
+  docx_pdf_sync: DocxPdfSyncResult;
+  artifacts: ExportFileArtifact[];
+  provisional_notice: string;
+}

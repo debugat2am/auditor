@@ -1,0 +1,345 @@
+"""Phase 3 endpoints: Financial Calculations, Policy Gates, Scenarios, Overrides & Audit."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.database import get_db
+from app.db.models import (
+    AuditEvent,
+    CalculatedMetric,
+    ComplianceTest,
+    Deal,
+    FieldOverride,
+    InvestmentScenario,
+    PolicyRule,
+    ReviewComment,
+)
+from app.schemas.phase3 import (
+    CalculatedMetricView,
+    ComplianceTestView,
+    EvaluateRequest,
+    ExceptionResolveRequest,
+    FieldOverrideCreate,
+    FieldOverrideView,
+    Phase3EvaluationSummary,
+    PolicyRuleVerifyRequest,
+    ReviewCommentCreate,
+    ReviewCommentView,
+    ScenarioApproveRequest,
+    ScenarioCreate,
+    ScenarioView,
+)
+from app.services.financial_engine import compute_and_store_financial_metrics
+from app.services.override_service import (
+    add_review_comment,
+    apply_field_override,
+    resolve_exception_record,
+    verify_policy_rule_clause,
+)
+from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
+from app.services.scenario_service import (
+    approve_scenario,
+    create_or_fork_scenario,
+    get_latest_scenario,
+)
+
+router = APIRouter(tags=["phase3-calculations-policy-review"])
+
+
+def _get_deal_or_404(deal_id: str, db: Session) -> Deal:
+    deal = db.get(Deal, deal_id)
+    if deal is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Case '{deal_id}' was not found.",
+        )
+    return deal
+
+
+def _metric_to_view(m: CalculatedMetric) -> CalculatedMetricView:
+    try:
+        lineage = json.loads(m.input_lineage_json or "{}")
+    except Exception:
+        lineage = {}
+    return CalculatedMetricView(
+        calc_id=m.calc_id,
+        deal_id=m.deal_id,
+        scenario_id=m.scenario_id,
+        metric_code=m.metric_code,
+        formula=m.formula,
+        formula_variant=m.formula_variant,
+        input_lineage=lineage if isinstance(lineage, dict) else {},
+        unrounded_dec_str=m.unrounded_dec_str,
+        rounded_display_str=m.rounded_display_str,
+        unit=m.unit,
+        period=m.period,
+        stub_flag=m.stub_flag,
+        parity_ok=m.parity_ok,
+        excel_cell=m.excel_cell,
+        exc_status=m.exc_status,
+    )
+
+
+def _compliance_to_view(t: ComplianceTest, rule_names: dict[str, str]) -> ComplianceTestView:
+    try:
+        lineage = json.loads(t.inputs_lineage_json or "{}")
+    except Exception:
+        lineage = {}
+    st = t.status_4state if t.status_4state in {"PASS", "FAIL", "CONDITIONAL", "MANUAL_REVIEW"} else "MANUAL_REVIEW"
+    return ComplianceTestView(
+        test_id=t.test_id,
+        deal_id=t.deal_id,
+        rule_id=t.rule_id,
+        rule_name=rule_names.get(t.rule_id, t.rule_id),
+        scenario_id=t.scenario_id,
+        lifecycle_stage=t.lifecycle_stage,
+        policy_clause=t.policy_clause,
+        is_provisional_rule=bool(t.is_provisional_rule),
+        threshold=t.threshold,
+        actual_val=t.actual_val,
+        headroom=t.headroom,
+        status_4state=st,  # type: ignore[arg-type]
+        auto_blocked_flag=bool(t.auto_blocked_flag),
+        explanation=t.explanation or "",
+        inputs_lineage=lineage if isinstance(lineage, dict) else {},
+        reviewer_note=t.reviewer_note,
+    )
+
+
+def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
+    rule_names = {
+        r.rule_id: (r.uc2_verbatim_rule or r.rule_id)
+        for r in db.execute(select(PolicyRule)).scalars().all()
+    }
+    scenarios = list(
+        db.execute(
+            select(InvestmentScenario)
+            .where(InvestmentScenario.deal_id == deal_id)
+            .order_by(InvestmentScenario.scenario_ver.desc())
+        )
+        .scalars()
+        .all()
+    )
+    active_sc = get_latest_scenario(db, deal_id)
+    metrics = list(
+        db.execute(
+            select(CalculatedMetric)
+            .where(CalculatedMetric.deal_id == deal_id)
+            .order_by(CalculatedMetric.metric_code.asc())
+        )
+        .scalars()
+        .all()
+    )
+    tests = list(
+        db.execute(
+            select(ComplianceTest)
+            .where(ComplianceTest.deal_id == deal_id)
+            .order_by(ComplianceTest.rule_id.asc())
+        )
+        .scalars()
+        .all()
+    )
+    overrides = list(
+        reversed(
+            list(
+                db.execute(
+                    select(FieldOverride)
+                    .where(FieldOverride.deal_id == deal_id)
+                    .order_by(FieldOverride.created_at.asc())
+                )
+                .scalars()
+                .all()
+            )
+        )
+    )
+    comments = list(
+        db.execute(
+            select(ReviewComment)
+            .where(ReviewComment.deal_id == deal_id)
+            .order_by(ReviewComment.created_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+
+    clearance, blockers = compute_clearance_summary(db, deal_id, tests)
+    return Phase3EvaluationSummary(
+        deal_id=deal_id,
+        active_scenario=ScenarioView.model_validate(active_sc) if active_sc else None,
+        scenarios=[ScenarioView.model_validate(s) for s in scenarios],
+        metrics=[_metric_to_view(m) for m in metrics],
+        compliance_tests=[_compliance_to_view(t, rule_names) for t in tests],
+        overrides=[FieldOverrideView.model_validate(o) for o in overrides],
+        comments=[ReviewCommentView.model_validate(c) for c in comments],
+        overall_clearance_status=clearance,
+        clearance_blockers=blockers,
+        provisional_policy_notice=(
+            "Policy gates PC-01 to PC-10 use configurable provisional rules until clauses are verified against AU Bank's 13-page Investment Policy on Day 1. All calculations run deterministically in Python Decimal (0 LLM calls)."
+        ),
+        llm_calls_made=0,
+    )
+
+
+@router.get("/api/cases/{deal_id}/phase3", response_model=Phase3EvaluationSummary)
+def get_phase3_summary(deal_id: str, db: Session = Depends(get_db)) -> Phase3EvaluationSummary:
+    """Return calculated metrics, compliance outcomes, scenario history, overrides & comments."""
+    _get_deal_or_404(deal_id, db)
+    return _build_summary(db, deal_id)
+
+
+@router.post("/api/cases/{deal_id}/evaluate", response_model=Phase3EvaluationSummary)
+def evaluate_phase3(
+    deal_id: str,
+    payload: EvaluateRequest | None = None,
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Execute deterministic Python Decimal calculations and 4-state policy checks (0 LLM calls)."""
+    deal = _get_deal_or_404(deal_id, db)
+    req = payload or EvaluateRequest()
+    scenario = get_latest_scenario(db, deal_id, scenario_id=req.scenario_id)
+
+    compute_and_store_financial_metrics(db, deal, scenario=scenario)
+    evaluate_policy_compliance(
+        db,
+        deal,
+        scenario=scenario,
+        strict_clause_verification=req.strict_clause_verification,
+    )
+    db.commit()
+    return _build_summary(db, deal_id)
+
+
+@router.post(
+    "/api/cases/{deal_id}/scenarios",
+    response_model=Phase3EvaluationSummary,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_scenario(
+    deal_id: str,
+    payload: ScenarioCreate,
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Create initial bid scenario or fork a new version (preserving any APPROVED version)."""
+    deal = _get_deal_or_404(deal_id, db)
+    create_or_fork_scenario(db, deal, payload)
+    return _build_summary(db, deal_id)
+
+
+@router.post(
+    "/api/cases/{deal_id}/scenarios/{scenario_id}/approve",
+    response_model=Phase3EvaluationSummary,
+)
+def approve_case_scenario(
+    deal_id: str,
+    scenario_id: str,
+    payload: ScenarioApproveRequest,
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Approve an active/awaiting-assessment scenario if no hard blockers remain."""
+    deal = _get_deal_or_404(deal_id, db)
+    approve_scenario(db, deal, scenario_id, payload)
+    return _build_summary(db, deal_id)
+
+
+@router.post(
+    "/api/cases/{deal_id}/overrides",
+    response_model=Phase3EvaluationSummary,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_field_override(
+    deal_id: str,
+    payload: FieldOverrideCreate,
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Override a field value or resolve a conflict while preserving original extractions."""
+    deal = _get_deal_or_404(deal_id, db)
+    apply_field_override(db, deal, payload)
+    return _build_summary(db, deal_id)
+
+
+@router.post("/api/cases/{deal_id}/exceptions/{exception_id}/resolve")
+def resolve_exception_endpoint(
+    deal_id: str,
+    exception_id: str,
+    payload: ExceptionResolveRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Acknowledge or resolve a non-field exception and refresh policy evaluation."""
+    deal = _get_deal_or_404(deal_id, db)
+    exc = resolve_exception_record(db, deal, exception_id, payload)
+    active_sc = get_latest_scenario(db, deal_id)
+    evaluate_policy_compliance(db, deal, scenario=active_sc)
+    db.commit()
+    return {
+        "exception_id": exc.exception_id,
+        "resolution_status": exc.resolution_status,
+        "category": exc.category,
+    }
+
+
+@router.post(
+    "/api/cases/{deal_id}/comments",
+    response_model=ReviewCommentView,
+    status_code=status.HTTP_201_CREATED,
+)
+def post_review_comment(
+    deal_id: str,
+    payload: ReviewCommentCreate,
+    db: Session = Depends(get_db),
+) -> ReviewCommentView:
+    deal = _get_deal_or_404(deal_id, db)
+    cmt = add_review_comment(db, deal, payload)
+    return ReviewCommentView.model_validate(cmt)
+
+
+@router.patch("/api/config/policy-rules/{rule_id}/verify")
+def verify_policy_rule_endpoint(
+    rule_id: str,
+    payload: PolicyRuleVerifyRequest,
+    deal_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Allow human reviewer Day-1 verification of a PolicyRule clause ref."""
+    rule = verify_policy_rule_clause(db, rule_id, payload, deal_id_for_audit=deal_id)
+    return {
+        "rule_id": rule.rule_id,
+        "verified": rule.verified,
+        "clause_ref": rule.clause_ref,
+    }
+
+
+@router.get("/api/cases/{deal_id}/audit-events")
+def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Return full immutable AuditEvent ledger for compliance & verification."""
+    _get_deal_or_404(deal_id, db)
+    rows = (
+        db.execute(
+            select(AuditEvent)
+            .where(AuditEvent.deal_id == deal_id)
+            .order_by(AuditEvent.ts.desc())
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "event_id": r.event_id,
+            "deal_id": r.deal_id,
+            "actor_id": r.actor_id,
+            "role": r.role,
+            "action_type": r.action_type,
+            "ts": r.ts.isoformat(),
+            "source_ref": r.source_ref,
+            "before_json": r.before_json,
+            "after_json": r.after_json,
+            "reason": r.reason,
+            "version_tag": r.version_tag,
+        }
+        for r in rows
+    ]

@@ -1,0 +1,1389 @@
+{
+  "benchmark_metadata": {
+    "benchmark_id": "tonbo_imaging_golden_v0_incomplete",
+    "issuer_legal_name": "Tonbo Imaging India Limited",
+    "benchmark_status": "INCOMPLETE_BLOCKED_MISSING_DATA_ROOM",
+    "ready_for_accuracy_scoring": false,
+    "reconciled_with_detailed_data_doc": false,
+    "policy_clauses_verified": false,
+    "templates_reconciled": false,
+    "total_catalog_fields": 70,
+    "populated_ground_truth_fields": 0,
+    "appraisal_as_of_date": null,
+    "reference_specification": "UC2_IPO_Note_and_Investment_Working_Automation23bab5d.pdf & FINAL_SUBMISSION/AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf",
+    "strict_non_fabrication_notice": "NO TONBO VALUES POPULATED. Real data-room inputs are missing from the workspace. Synthetic Aero Optics values are excluded."
+  },
+  "source_documents_expected": [
+    {
+      "doc_key": "uc2_brief_problem_statement",
+      "uc2_section3_label": "Problem Statement / Detailed Problem Statement (UC2 PDF)",
+      "found_file_path": "C:/Users/ayush/OneDrive/Documents/AUreka/UC2_IPO_Note_and_Investment_Working_Automation23bab5d.pdf",
+      "source_tier": 6,
+      "confidentiality": "GOVERNANCE_REF",
+      "allow_external_llm": false,
+      "availability_status": "AVAILABLE",
+      "validation_status": "VERIFIED",
+      "is_scanned_ocr_required": false,
+      "suitable_for_extraction_or_validation": "Requirements and acceptance criteria specification ONLY (not an IPO filing)",
+      "notes": "4-page digital PDF; confirms Tonbo Imaging India Limited mandate, 6-tier hierarchy, 7 policy checks + limits, 5 object schemas, and evaluation criteria. Distinct Detailed Problem Statement file (if separate) is not present."
+    },
+    {
+      "doc_key": "detailed_data_document",
+      "uc2_section3_label": "Detailed Data Document & Read Me",
+      "found_file_path": null,
+      "source_tier": 6,
+      "confidentiality": "GOVERNANCE_REF",
+      "allow_external_llm": false,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": null,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required Day 1 to freeze mandatory >=95% field denominator",
+      "notes": "Absent from workspace; blocks freezing the 70-field provisional catalog."
+    },
+    {
+      "doc_key": "tonbo_rhp_554p",
+      "uc2_section3_label": "Tonbo Imaging India Limited RHP (554 pages)",
+      "found_file_path": null,
+      "source_tier": 1,
+      "confidentiality": "PUBLIC_FILING",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": false,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required Tier 1 primary SOT across Domains 1, 2, 3, 4, 6, 7",
+      "notes": "Absent from workspace. Cannot verify issuer, financials, periods, basis, peers, or OFS tables."
+    },
+    {
+      "doc_key": "anchor_intimation_letter",
+      "uc2_section3_label": "Anchor Intimation Letter",
+      "found_file_path": null,
+      "source_tier": 3,
+      "confidentiality": "PUBLIC_FILING",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": null,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required Tier 3 primary SOT for Domain 8 (Anchor Book)",
+      "notes": "Absent from workspace."
+    },
+    {
+      "doc_key": "nse_issue_info",
+      "uc2_section3_label": "NSE Issue Information",
+      "found_file_path": null,
+      "source_tier": 2,
+      "confidentiality": "PUBLIC_FILING",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": null,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required Tier 2 SOT cross-check for pricing, lot size, subscription",
+      "notes": "Absent from workspace."
+    },
+    {
+      "doc_key": "nse_post_anchor_params",
+      "uc2_section3_label": "Post-anchor parameters (NSE)",
+      "found_file_path": null,
+      "source_tier": 3,
+      "confidentiality": "PUBLIC_FILING",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": null,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required Tier 2/3 anchor reconciliation source",
+      "notes": "Absent from workspace."
+    },
+    {
+      "doc_key": "rating_rationale",
+      "uc2_section3_label": "Rating Rationale (use subject to licensing)",
+      "found_file_path": null,
+      "source_tier": 2,
+      "confidentiality": "LICENSED_EXTERNAL",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": null,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required for PC-01 credit rating scope/watch verification",
+      "notes": "Absent from workspace."
+    },
+    {
+      "doc_key": "price_band_ads_fe_jansatta",
+      "uc2_section3_label": "Price Band Advertisements (Financial Express & Jansatta, 12-Oct-2026, scanned)",
+      "found_file_path": null,
+      "source_tier": 2,
+      "confidentiality": "PUBLIC_FILING",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": true,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required scanned English + Devanagari OCR validation (L1)",
+      "notes": "Absent from workspace; Jansatta requires Devanagari/Hindi OCR verification."
+    },
+    {
+      "doc_key": "public_portal_snapshots",
+      "uc2_section3_label": "Approved Links/Snapshots (Chittorgarh, InvestorGain, NSE pages)",
+      "found_file_path": null,
+      "source_tier": 5,
+      "confidentiality": "PUBLIC_FILING",
+      "allow_external_llm": true,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": null,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Required time-stamped Tier 5 snapshots bound to appraisal_as_of_date",
+      "notes": "Absent from workspace."
+    },
+    {
+      "doc_key": "investment_policy_extract_13p",
+      "uc2_section3_label": "Redacted Investment Policy Extract (equity/IPO, scanned 13 pages)",
+      "found_file_path": null,
+      "source_tier": 4,
+      "confidentiality": "INTERNAL_POLICY",
+      "allow_external_llm": false,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": true,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - STRICT LOCAL ONLY (never to LLM); blocks all PC-01..PC-08_10 clause verification",
+      "notes": "Absent from workspace. Keeps all PC rules in PROVISIONAL / MANUAL_REVIEW."
+    },
+    {
+      "doc_key": "capital_market_exposure_30sep2026",
+      "uc2_section3_label": "Capital Market Exposure Summary as on 30-Sep-2026",
+      "found_file_path": null,
+      "source_tier": 4,
+      "confidentiality": "RESTRICTED_EXPOSURE",
+      "allow_external_llm": false,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": false,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - STRICT LOCAL ONLY (never to LLM); blocks PC-05/PC-06/PC-08_10",
+      "notes": "Absent from workspace. Exact schema (existing_shares, sector tags, issuer/annual/overall limits) unverified."
+    },
+    {
+      "doc_key": "sample_ipo_working_and_ic_note",
+      "uc2_section3_label": "Sample IPO Working (Excel) & Sample IC Note (Word) for Tonbo",
+      "found_file_path": null,
+      "source_tier": 6,
+      "confidentiality": "GOVERNANCE_REF",
+      "allow_external_llm": false,
+      "availability_status": "MISSING",
+      "validation_status": "BLOCKED",
+      "is_scanned_ocr_required": false,
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - Format/formula reference only; blocks 1:1 template reconciliation",
+      "notes": "Absent from workspace."
+    }
+  ],
+  "domains": {
+    "issuer_profile": {
+      "target_chapter": "Cover / Business / Promoters",
+      "sot_route": "issuer_business_financials_ofs_objects",
+      "fields": [
+        {
+          "field_name": "issuer_legal_name",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "cin_number",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "sector_industry",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "promoters_list",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "product_lines",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "registered_office",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "subsidiaries",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "statutory_auditor",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "offer_structure": {
+      "target_chapter": "Cover / Terms of the Issue; Price-Band Ads & NSE",
+      "sot_route": "price_band_dates_lot_size",
+      "fields": [
+        {
+          "field_name": "ipo_segment",
+          "severity": "CRITICAL",
+          "catalog_unit": "ENUM",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "issue_mode",
+          "severity": "CRITICAL",
+          "catalog_unit": "ENUM",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "face_value_per_share",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "total_offer_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "fresh_issue_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "ofs_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "price_band_floor",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "price_band_cap",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "lot_size_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "bid_open_date",
+          "severity": "CRITICAL",
+          "catalog_unit": "DATE",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "bid_close_date",
+          "severity": "CRITICAL",
+          "catalog_unit": "DATE",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "brlm_names",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "registrar_name",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / TIER_2_ADS_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "financials_kpis": {
+      "target_chapter": "Restated Financial Information / MD&A / Basis for Offer Price",
+      "sot_route": "issuer_business_financials_ofs_objects",
+      "fields": [
+        {
+          "field_name": "fiscal_period_labels",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "accounting_basis",
+          "severity": "CRITICAL",
+          "catalog_unit": "ENUM",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "revenue_from_operations",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "ebitda",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "pat",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "net_worth",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "total_debt",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "cash_and_equivalents",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "eps_basic_or_diluted",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "roe_ronw_pct",
+          "severity": "CRITICAL",
+          "catalog_unit": "PERCENT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "roce_pct",
+          "severity": "CRITICAL",
+          "catalog_unit": "PERCENT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "debt_to_equity",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "pre_post_issue_share_count",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "working_capital_days",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "DAYS",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "asset_turnover",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "operating_cash_flow",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "INR_MILLION_OR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "valuation_peers": {
+      "target_chapter": "Basis for Offer Price; Market Snapshots",
+      "sot_route": "issuer_business_financials_ofs_objects",
+      "fields": [
+        {
+          "field_name": "peer_company_names",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "peer_pe_ratio",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "peer_ev_ebitda",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "peer_ronw_pct",
+          "severity": "CRITICAL",
+          "catalog_unit": "PERCENT",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "post_issue_total_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "peer_snapshot_timestamp",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TIMESTAMP",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "peer_market_cap",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "INR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "market_liquidity": {
+      "target_chapter": "NSE/BSE Filings; Approved Timestamped Portals",
+      "sot_route": "exchange_and_indicative_portals",
+      "fields": [
+        {
+          "field_name": "total_subscription_times",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "qib_subscription_times",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "nii_subscription_times",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "rii_subscription_times",
+          "severity": "CRITICAL",
+          "catalog_unit": "RATIO",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "issue_status",
+          "severity": "CRITICAL",
+          "catalog_unit": "ENUM",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "post_listing_price_stage_b",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "indicative_gmp_snapshot",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_2_NSE_BSE / TIER_5_PORTALS",
+          "indicative_only": true,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "risks_governance": {
+      "target_chapter": "Risk Factors / Litigations; Rating Rationale",
+      "sot_route": "credit_rating",
+      "fields": [
+        {
+          "field_name": "top_quantified_risks",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "material_litigations",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "statutory_regulatory_flags",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "credit_rating_grade",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "credit_rating_agency_outlook",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "promoter_selling_rationale",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "governance_notes",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP / LICENSED_RATING_RATIONALE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "objects_of_issue": {
+      "target_chapter": "Objects of the Offer",
+      "sot_route": "issuer_business_financials_ofs_objects",
+      "fields": [
+        {
+          "field_name": "pure_ofs_na_flag",
+          "severity": "CRITICAL",
+          "catalog_unit": "BOOLEAN",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "object_line_items",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "object_amounts_inr",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_CRORE",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "deployment_schedule",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "general_corporate_purpose_pct",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "PERCENT",
+          "expected_sot_primary": "TIER_1_RHP",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    },
+    "anchor_book": {
+      "target_chapter": "Anchor Intimation Letter & NSE Post-Anchor Parameters",
+      "sot_route": "anchor_allotment",
+      "fields": [
+        {
+          "field_name": "anchor_total_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "anchor_amount_inr",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR_CRORE",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "anchor_issue_price",
+          "severity": "CRITICAL",
+          "catalog_unit": "INR",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "anchor_investor_names",
+          "severity": "CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "anchor_per_investor_shares",
+          "severity": "CRITICAL",
+          "catalog_unit": "SHARES",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "anchor_category_split",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        },
+        {
+          "field_name": "anchor_terms_summary",
+          "severity": "NON-CRITICAL",
+          "catalog_unit": "TEXT",
+          "expected_sot_primary": "TIER_3_ANCHOR_AND_NSE",
+          "indicative_only": false,
+          "benchmark_annotation_status": "NOT_VERIFIED",
+          "is_zero_vs_missing": "MISSING_SOURCE_DOCUMENT",
+          "ground_truth_records": [],
+          "conflicts_or_ambiguities": {
+            "ambiguous_table_flag": false,
+            "expected_conflict_detected": false,
+            "candidate_notes": "Awaiting real Tonbo source documents (OQ-08 to OQ-11)."
+          }
+        }
+      ]
+    }
+  },
+  "policy_clauses_expected": [
+    {
+      "rule_id": "PC-01",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Minimum credit rating: BBB- (Stable)",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-10: Confirm issuer vs bank-facility rating scope, surveillance validity dates & split-rating handling."
+      ]
+    },
+    {
+      "rule_id": "PC-02",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Post-issue market capitalization: minimum INR 2,000 crore",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-01: Confirm basic vs fully diluted share base and Floor & Cap vs Cap-only price test + CONDITIONAL rule."
+      ]
+    },
+    {
+      "rule_id": "PC-03",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Profitable in preceding 3 financial years",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-03: Confirm PAT vs Operating Profit/EBITDA and Standalone FY24 vs Consolidated FY25/26 evaluation.",
+        "OQ-08: Verify RHP historical fiscal periods."
+      ]
+    },
+    {
+      "rule_id": "PC-04",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Post-issue free float: minimum 10%",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-02: Confirm whether free float excludes 6M pre-IPO non-promoter & Anchor 30/90-day locked shares beyond promoter lock-in."
+      ]
+    },
+    {
+      "rule_id": "PC-05",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Bank holding strictly below 1%",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-06: Confirm whether <1% is shareholding % vs monetary vs group cap & whether 30-Sep Exposure contains existing_shares."
+      ]
+    },
+    {
+      "rule_id": "PC-06",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Industry / group allotment concentration cap: maximum INR 50 crore",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-04: Confirm industry taxonomy mapping & whether INR 50 Cr caps incremental IPO allotment or cumulative group exposure."
+      ]
+    },
+    {
+      "rule_id": "PC-07",
+      "lifecycle_stage": "POST_LISTING",
+      "uc2_verbatim_rule": "Stop-loss: 5% below acquisition price",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-05: Confirm acquisition price basis (allotment vs avg cost), closing vs intraday trigger & post-listing desk owner."
+      ]
+    },
+    {
+      "rule_id": "PC-08_10",
+      "lifecycle_stage": "PRE_IC",
+      "uc2_verbatim_rule": "Issuer, annual & overall exposure limits with utilisation and headroom",
+      "clause_ref": null,
+      "source_page": null,
+      "policy_verbatim_excerpt": null,
+      "verification_status": "PARTIALLY_VERIFIED",
+      "system_enforcement": "AUTO_BLOCKED / MANUAL_REVIEW (is_provisional_rule=true until verified against 13-page Investment Policy)",
+      "unresolved_questions": [
+        "OQ-07: Confirm numeric Issuer/Annual/Overall limits, utilisation basis & 30-Sep-2026 cut-off gap sign-off rule."
+      ]
+    }
+  ],
+  "unverified_preliminary_references": {
+    "warning": "Items tracked in Assumptions_and_Open_Questions.md Section 1.2 derive from preliminary briefing notes and MUST NOT be treated as ground truth until verified against the full 554-page Tonbo RHP.",
+    "items": [
+      "OQ-08: Preliminary notes mention standalone FY24 alongside later consolidated periods — verify against full RHP Restated Financials.",
+      "OQ-09: Preliminary notes mention 100% OFS / FV INR 2 / 12,174,046 shares / 13-14 sellers / potential 14,000 employee bucket — unverified against full RHP.",
+      "OQ-10/11/12: Product categories, subsidiaries, peer set, rating agency, and anchor breakdown remain unverified."
+    ]
+  }
+}

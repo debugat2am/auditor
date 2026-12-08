@@ -1,0 +1,47 @@
+# Grounded in FINAL.pdf Section 5 (Figure 3 & Table 5.1)
+# Preserves UC2 6-tier precedence with Field-Specific SOT routing & no silent conflict resolution.
+
+uc2_source_hierarchy:
+  - { tier: 1, key: "RHP", label: "Final Red Herring Prospectus (+ formal Addenda/Corrigenda)" }
+  - { tier: 2, key: "EXCHANGE_ISSUER_BRLM", label: "Official Exchange / Issuer / Lead-Manager Filings & Price-Band Ads" }
+  - { tier: 3, key: "ANCHOR_FILING", label: "Anchor Intimation Letter & NSE Post-Anchor Parameters" }
+  - { tier: 4, key: "POLICY_EXPOSURE", label: "Internal Investment Policy Extract & Exposure Summary (Local Only)" }
+  - { tier: 5, key: "PUBLIC_SNAPSHOTS", label: "Approved Time-Stamped Public Market Snapshots (Indicative)" }
+  - { tier: 6, key: "TEMPLATES_PRIOR_NOTES", label: "Sample Templates & Prior Notes (Format Reference Only; Blocked from SOT)" }
+
+comparison_tolerances:
+  exact_share_and_id_tolerance: 0
+  derived_ratio_pct_default: "0.05" # Configurable provisional default
+  policy_outcome_diff_always_material: true
+
+field_sot_routes:
+  issuer_business_financials_ofs_objects:
+    primary_source: "TIER_1_RHP"
+    cross_check: ["TIER_2_NSE", "RATING_RATIONALE"]
+    rule: "Formal addenda supersede prior RHP pages via supersedes_doc_id; cross-doc gaps raise CONFLICT."
+  price_band_dates_lot_size:
+    primary_source: "TIER_2_ADS_AND_NSE"
+    cross_check: ["TIER_1_RHP_IF_PRINTED", "TIER_5_SNAPSHOTS"]
+    rule: "Blank RHP price band is valid in draft filings; FE vs. Jansatta vs. NSE divergence escalates."
+  anchor_allotment:
+    primary_source: "TIER_3_ANCHOR_AND_NSE"
+    cross_check: ["TIER_1_RHP_RULES"]
+    rule: "Authoritative post-RHP source; mismatch between Anchor Letter and NSE raises CRITICAL conflict."
+  credit_rating:
+    primary_source: "RATING_RATIONALE_AND_TIER_1_RHP"
+    cross_check: ["TIER_2_NSE"]
+    rule: "Verify agency, grade, outlook, watch, validity; unverified scale or split rating forces MANUAL REVIEW."
+  policy_and_exposure:
+    primary_source: "TIER_4_LOCAL_INTERNAL"
+    cross_check: []
+    allow_external_llm: false
+    rule: "Parsed and evaluated 100% locally; cut-off gap to appraisal_as_of_date requires sign-off."
+  exchange_and_indicative_portals:
+    primary_source: "TIER_2_NSE_BSE"
+    indicative_tier: "TIER_5_PORTALS"
+    gmp_allowed_in_math_or_policy: false
+    rule: "Bound to appraisal_as_of_date. GMP is UNOFFICIAL & INDICATIVE ONLY."
+  sample_templates:
+    primary_source: "TIER_6_SAMPLE_TEMPLATES"
+    allowed_in_extracted_fields: false
+    rule: "Used for layout/formula reconciliation on Day 1 only; blocked from evidence store."

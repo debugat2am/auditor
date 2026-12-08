@@ -1,0 +1,114 @@
+# Grounded in FINAL.pdf Section 7 Table 7.1
+# Clearly separates confirmed UC2 rules from proposed Day-1 configurable logic.
+# Until clauses are verified against the actual 13-page Investment Policy extract, unverified rules trigger MANUAL_REVIEW.
+
+policy_pack_version: "0.1-provisional"
+clause_verified_by_human: false
+
+rules:
+  - rule_id: "PC-01"
+    name: "Credit Rating"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Minimum credit rating: BBB- (Stable)"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    proposed_config_options:
+      rating_scope: ["ISSUER", "BANK_FACILITY"]
+      min_grade: "BBB-"
+      require_stable_outlook: true
+      watch_status_action: "CONDITIONAL"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-02"
+    name: "Post-Issue Market Capitalization"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Post-issue market capitalization: minimum INR 2,000 crore"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    threshold_inr_crore: "2000.00"
+    comparator: ">="
+    proposed_config_options:
+      price_test_mode: ["FLOOR_AND_CAP", "CAP_ONLY", "OFFER_PRICE"]
+      share_basis: ["BASIC_POST_ISSUE", "FULLY_DILUTED"]
+      band_spanning_status: "CONDITIONAL"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-03"
+    name: "Three-Year Profitability"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Profitable in preceding 3 financial years"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    required_consecutive_years: 3
+    proposed_config_options:
+      profit_metric: ["PAT", "OPERATING_PROFIT", "EBITDA"]
+      block_on_basis_shift: true
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-04"
+    name: "Post-Issue Free Float"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Post-issue free float: minimum 10%"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    threshold_pct: "10.00"
+    comparator: ">="
+    proposed_config_options:
+      exclude_promoter_lockin: true
+      exclude_anchor_lockin: null       # Confirm on Day 1
+      exclude_pre_ipo_6m_non_promoter: null
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-05"
+    name: "Bank Holding Cap"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Bank holding strictly below 1%"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    implementation_status: "PROPOSED_IMPLEMENTATION_LOGIC_PENDING_VERIFICATION"
+    threshold_pct: "1.00"
+    comparator: "<"
+    proposed_config_options:
+      holding_basis: ["SHARE_COUNT_PCT", "MONETARY_EXPOSURE", "CONSOLIDATED_GROUP"]
+      require_existing_shares_column: true
+      proposed_share_formula: "((existing_shares + proposed_shares) / post_issue_shares) * 100 < 1.00"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-06"
+    name: "Industry / Group Concentration"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Industry / group allotment concentration cap: maximum INR 50 crore"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    threshold_inr_crore: "50.00"
+    comparator: "<="
+    proposed_config_options:
+      exposure_scope: ["INCREMENTAL_PLUS_EXISTING", "CUMULATIVE_GROUP_CAP"]
+      taxonomy_mapping_source: "30_SEP_EXPOSURE_SUMMARY"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-07"
+    name: "Post-Listing Stop-Loss Monitoring"
+    lifecycle_stage: "POST_LISTING"
+    uc2_verbatim_rule: "Stop-loss: 5% below acquisition price"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    stop_loss_pct: "5.00"
+    unverified_status: "MANUAL_REVIEW"
+    verified_pre_ipo_status: "CONDITIONAL"
+    proposed_config_options:
+      acquisition_price_basis: ["ALLOTMENT_PRICE", "WEIGHTED_AVG_COST"]
+      trigger_mode: ["CLOSING_PRICE", "INTRADAY_TICK"]
+      monitoring_owner: "PENDING_POLICY_CONFIRMATION"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-08_10"
+    name: "Issuer, Annual & Overall Exposure Limits"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Issuer, annual & overall exposure limits with utilisation and headroom"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    proposed_config_options:
+      formula: "headroom = policy_limit - (existing_util + proposed_ticket) >= 0"
+      stale_exposure_cutoff_ref: "2026-09-30"
+    on_unverified: "MANUAL_REVIEW"

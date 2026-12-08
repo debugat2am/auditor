@@ -1,0 +1,107 @@
+# Grounded in FINAL.pdf Section 4 Table 4.1 (~66-field initial target, 60-80 range)
+# Mandatory field denominators must be reconciled on Day 1 against AU Bank's Detailed Data Document & Sample templates.
+catalog_version: "0.1-initial-target"
+reconciled_with_detailed_data_doc: false
+
+domains:
+  issuer_profile:
+    target_chapter: "Cover / Business / Promoters"
+    fields:
+      - { name: "issuer_legal_name", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "cin_number", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "sector_industry", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "promoters_list", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "product_lines", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "registered_office", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "subsidiaries", severity: "NON-CRITICAL", unit: "TEXT" }
+      - { name: "statutory_auditor", severity: "NON-CRITICAL", unit: "TEXT" }
+
+  offer_structure:
+    target_chapter: "Cover / Terms of the Issue; Price-Band Ads & NSE"
+    fields:
+      - { name: "ipo_segment", severity: "CRITICAL", unit: "ENUM" }          # MAINBOARD | SME
+      - { name: "issue_mode", severity: "CRITICAL", unit: "ENUM" }           # FRESH | OFS | MIXED
+      - { name: "face_value_per_share", severity: "CRITICAL", unit: "INR" }
+      - { name: "total_offer_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "fresh_issue_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "ofs_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "price_band_floor", severity: "CRITICAL", unit: "INR" }
+      - { name: "price_band_cap", severity: "CRITICAL", unit: "INR" }
+      - { name: "lot_size_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "bid_open_date", severity: "CRITICAL", unit: "DATE" }
+      - { name: "bid_close_date", severity: "CRITICAL", unit: "DATE" }
+      - { name: "brlm_names", severity: "NON-CRITICAL", unit: "TEXT" }
+      - { name: "registrar_name", severity: "NON-CRITICAL", unit: "TEXT" }
+
+  financials_kpis:
+    target_chapter: "Restated Financial Information / MD&A / Basis for Offer Price"
+    fields:
+      - { name: "fiscal_period_labels", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "accounting_basis", severity: "CRITICAL", unit: "ENUM" }      # STANDALONE | CONSOLIDATED
+      - { name: "revenue_from_operations", severity: "CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "ebitda", severity: "CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "pat", severity: "CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "net_worth", severity: "CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "total_debt", severity: "CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "cash_and_equivalents", severity: "CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "eps_basic_or_diluted", severity: "CRITICAL", unit: "INR" }
+      - { name: "roe_ronw_pct", severity: "CRITICAL", unit: "PERCENT" }
+      - { name: "roce_pct", severity: "CRITICAL", unit: "PERCENT" }
+      - { name: "debt_to_equity", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "pre_post_issue_share_count", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "working_capital_days", severity: "NON-CRITICAL", unit: "DAYS" }
+      - { name: "asset_turnover", severity: "NON-CRITICAL", unit: "RATIO" }
+      - { name: "operating_cash_flow", severity: "NON-CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+
+  valuation_peers:
+    target_chapter: "Basis for Offer Price; Market Snapshots"
+    fields:
+      - { name: "peer_company_names", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "peer_pe_ratio", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "peer_ev_ebitda", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "peer_ronw_pct", severity: "CRITICAL", unit: "PERCENT" }
+      - { name: "post_issue_total_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "peer_snapshot_timestamp", severity: "NON-CRITICAL", unit: "TIMESTAMP" }
+      - { name: "peer_market_cap", severity: "NON-CRITICAL", unit: "INR_CRORE" }
+
+  market_liquidity:
+    target_chapter: "NSE/BSE Filings; Approved Timestamped Portals"
+    fields:
+      - { name: "total_subscription_times", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "qib_subscription_times", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "nii_subscription_times", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "rii_subscription_times", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "issue_status", severity: "CRITICAL", unit: "ENUM" }
+      - { name: "post_listing_price_stage_b", severity: "NON-CRITICAL", unit: "INR" }
+      - { name: "indicative_gmp_snapshot", severity: "NON-CRITICAL", unit: "INR", indicative_only: true }
+
+  risks_governance:
+    target_chapter: "Risk Factors / Litigations; Rating Rationale"
+    fields:
+      - { name: "top_quantified_risks", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "material_litigations", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "statutory_regulatory_flags", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "credit_rating_grade", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "credit_rating_agency_outlook", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "promoter_selling_rationale", severity: "NON-CRITICAL", unit: "TEXT" }
+      - { name: "governance_notes", severity: "NON-CRITICAL", unit: "TEXT" }
+
+  objects_of_issue:
+    target_chapter: "Objects of the Offer"
+    fields:
+      - { name: "pure_ofs_na_flag", severity: "CRITICAL", unit: "BOOLEAN" }
+      - { name: "object_line_items", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "object_amounts_inr", severity: "CRITICAL", unit: "INR_CRORE" }
+      - { name: "deployment_schedule", severity: "NON-CRITICAL", unit: "TEXT" }
+      - { name: "general_corporate_purpose_pct", severity: "NON-CRITICAL", unit: "PERCENT" }
+
+  anchor_book:
+    target_chapter: "Anchor Intimation Letter & NSE Post-Anchor Parameters"
+    fields:
+      - { name: "anchor_total_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "anchor_amount_inr", severity: "CRITICAL", unit: "INR_CRORE" }
+      - { name: "anchor_issue_price", severity: "CRITICAL", unit: "INR" }
+      - { name: "anchor_investor_names", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "anchor_per_investor_shares", severity: "CRITICAL", unit: "SHARES" }
+      - { name: "anchor_category_split", severity: "NON-CRITICAL", unit: "TEXT" }
+      - { name: "anchor_terms_summary", severity: "NON-CRITICAL", unit: "TEXT" }

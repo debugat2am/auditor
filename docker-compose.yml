@@ -1,0 +1,25 @@
+# Portable single-machine Docker Compose packaging per FINAL.pdf Section 8
+# Note: On Linux containers, Office COM defaults fallback cleanly to headless LibreOffice & Tesseract/RapidOCR.
+services:
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./.env.example
+    volumes:
+      - ./backend/storage:/app/storage
+    environment:
+      - OFFICE_BACKEND=libreoffice
+      - OCR_BACKEND=auto
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: "http://127.0.0.1:8000"
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend

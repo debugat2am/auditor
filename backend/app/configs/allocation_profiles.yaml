@@ -1,0 +1,29 @@
+# Grounded in FINAL.pdf Section 4.1 #7 — Configurable Mainboard/SME Allocation Profiles
+# No unverified SEBI ICDR percentages are hardcoded as confirmed mandates.
+verification_status: "SUBJECT_TO_RHP_AND_SEBI_ICDR_VERIFICATION"
+
+profiles:
+  MAINBOARD:
+    segment: "MAINBOARD"
+    description: "Configurable Net Offer & Non-Net-Offer bucket structure for Mainboard IPOs"
+    verification_status: "SUBJECT_TO_RHP_AND_SEBI_ICDR_VERIFICATION"
+    requires_bucket_sum_pct: "100.00"
+    expected_categories:
+      - "QIB"
+      - "ANCHOR_SUB_OF_QIB"
+      - "NII"
+      - "RETAIL"
+      - "EMPLOYEE_OUTSIDE_NET_OFFER"
+    flag_on_mismatch: "ALLOCATION_RULE_VERIFY"
+
+  SME:
+    segment: "SME"
+    description: "Configurable reservation structure for SME IPOs (incl. Market Maker allocation)"
+    verification_status: "SUBJECT_TO_RHP_AND_SEBI_ICDR_VERIFICATION"
+    requires_bucket_sum_pct: "100.00"
+    expected_categories:
+      - "MARKET_MAKER"
+      - "QIB"
+      - "NII"
+      - "RETAIL"
+    flag_on_mismatch: "ALLOCATION_RULE_VERIFY"

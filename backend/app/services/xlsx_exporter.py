@@ -1,0 +1,814 @@
+"""Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
+
+Architecture aligned to FINAL.pdf Section 6 & Section 8:
+- Strictly labelled PROPOSED 10-TAB WORKBOOK STRUCTURE pending Day-1 reconciliation
+  with AU Small Finance Bank's sample Excel template.
+- Pure minimal monochrome banking typography: white canvas, black/slate text,
+  subtle light-grey table headers (#E2E8F0 / #F1F5F9), thin #CBD5E1 borders.
+- Live Excel formulas strictly use explicit `=IF(...)` N/A guards (NEVER `=IFERROR(...)`).
+- Recalculates saved workbook via native Microsoft Excel COM (`OfficeCOMBridge`),
+  reads evaluated formula results back via `openpyxl(..., data_only=True)`, verifies
+  zero Excel errors and parity against Python Decimal `CalculatedMetric` values, and
+  updates `CalculatedMetric.parity_ok` cleanly (never masking mismatches).
+"""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db.models import (
+    AuditEvent,
+    CalculatedMetric,
+    ComplianceTest,
+    Deal,
+    DocumentRecord,
+    ExceptionRecord,
+    ExposureSnapshot,
+    ExtractedField,
+    FieldOverride,
+    InvestmentScenario,
+)
+from app.schemas.export import ExcelParityCheckResult
+from app.services.financial_engine import build_effective_field_map, parse_decimal_safe
+from app.services.office_bridge import get_office_bridge
+from app.services.policy_engine import compute_clearance_summary
+
+_THIN = Side(border_style="thin", color="CBD5E1")
+_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+_FONT_TITLE = Font(name="Calibri", size=12, bold=True, color="0F172A")
+_FONT_SUB = Font(name="Calibri", size=9, italic=True, color="475569")
+_FONT_HDR = Font(name="Calibri", size=10, bold=True, color="0F172A")
+_FONT_BODY = Font(name="Calibri", size=10, color="0F172A")
+_FONT_FORMULA = Font(name="Calibri", size=10, bold=True, color="0F172A")
+_FILL_HDR = PatternFill("solid", fgColor="E2E8F0")
+_FILL_SUB = PatternFill("solid", fgColor="F1F5F9")
+_FILL_OVR = PatternFill("solid", fgColor="F8FAFC")
+
+_EXCEL_ERRORS = frozenset({"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"})
+
+
+def _style_header_row(ws, row_idx: int, col_count: int) -> None:
+    for c in range(1, col_count + 1):
+        cell = ws.cell(row=row_idx, column=c)
+        cell.font = _FONT_HDR
+        cell.fill = _FILL_HDR
+        cell.border = _BORDER
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+
+def _style_title_block(ws, deal: Deal, title: str, col_count: int) -> int:
+    ws.cell(row=1, column=1, value=title).font = _FONT_TITLE
+    sub = (
+        "PROPOSED 10-TAB WORKBOOK STRUCTURE — SUBJECT TO DAY-1 RECONCILIATION WITH AU BANK SAMPLE TEMPLATE"
+        + (" | HYPOTHETICAL SYNTHETIC TEST CASE — NOT TONBO OR AU BANK DATA" if deal.is_synthetic_demo else "")
+    )
+    ws.cell(row=2, column=1, value=sub).font = _FONT_SUB
+    ws.cell(row=3, column=1, value=f"Deal: {deal.issuer_name} ({deal.deal_id}) | As-Of: {deal.appraisal_as_of_date} | Version: {deal.active_ver}").font = _FONT_SUB
+    for col in range(1, col_count + 1):
+        ws.column_dimensions[get_column_letter(col)].width = max(18, ws.column_dimensions[get_column_letter(col)].width or 18)
+    return 5
+
+
+def _write_table_row(ws, row_idx: int, values: list[Any], *, numeric_cols: set[int] | None = None, is_override: bool = False, text_only: bool = False) -> None:
+    for c_idx, val in enumerate(values, start=1):
+        cell = ws.cell(row=row_idx, column=c_idx, value=val)
+        if text_only and isinstance(val, str) and val.startswith("="):
+            cell.data_type = "s"
+        cell.font = _FONT_BODY
+        cell.border = _BORDER
+        if is_override:
+            cell.fill = _FILL_OVR
+        if numeric_cols and c_idx in numeric_cols and isinstance(val, (int, float)):
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+        else:
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+
+def _to_excel_number(val: Decimal | None) -> float | None:
+    if val is None:
+        return None
+    return float(val)
+
+
+def export_ipo_working_xlsx(
+    db: Session,
+    deal: Deal,
+    out_path: Path,
+    *,
+    export_run_id: str,
+    clearance_status: str,
+    metrics: list[CalculatedMetric],
+    compliance_tests: list[ComplianceTest],
+    active_scenario: InvestmentScenario | None,
+) -> tuple[Path, ExcelParityCheckResult]:
+    """Generate the proposed 10-tab XLSX workbook, recalculate via Excel COM, and verify parity."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    _by_key, by_name = build_effective_field_map(db, deal.deal_id)
+    docs_by_id = {
+        d.doc_id: d
+        for d in db.execute(select(DocumentRecord).where(DocumentRecord.deal_id == deal.deal_id))
+        .scalars()
+        .all()
+    }
+    raw_fields = list(
+        db.execute(select(ExtractedField).where(ExtractedField.deal_id == deal.deal_id).order_by(ExtractedField.domain, ExtractedField.field_name))
+        .scalars()
+        .all()
+    )
+    # Order chronologically ascending so ov_by_fid selects the latest override per field_id cleanly.
+    overrides = list(
+        db.execute(select(FieldOverride).where(FieldOverride.deal_id == deal.deal_id).order_by(FieldOverride.created_at.asc()))
+        .scalars()
+        .all()
+    )
+    unique_override_fields = len({o.field_id for o in overrides})
+    total_override_events = len(overrides)
+    overrides_count_by_fid: dict[str, int] = {}
+    for o in overrides:
+        overrides_count_by_fid[o.field_id] = overrides_count_by_fid.get(o.field_id, 0) + 1
+    exceptions = list(
+        db.execute(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal.deal_id).order_by(ExceptionRecord.severity, ExceptionRecord.category))
+        .scalars()
+        .all()
+    )
+    exp_snap = (
+        db.execute(
+            select(ExposureSnapshot)
+            .where(ExposureSnapshot.deal_id == deal.deal_id)
+            .order_by(ExposureSnapshot.as_of_date.desc())
+        )
+        .scalars()
+        .first()
+    )
+    metrics_by_code = {m.metric_code: m for m in metrics}
+
+    def _ev(fname: str, period: str | None = None):
+        cands = by_name.get(fname, [])
+        if period:
+            for c in cands:
+                if c.period == period:
+                    return c
+        for c in cands:
+            if c.is_overridden:
+                return c
+        for c in cands:
+            if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+                return c
+        return cands[0] if cands else None
+
+    def _usable_num(fname: str, period: str | None = None) -> float | None:
+        ev = _ev(fname, period)
+        if ev and ev.is_usable_numeric:
+            return _to_excel_number(ev.dec_val)
+        return None
+
+    def _disp_or_tag(fname: str) -> str:
+        ev = _ev(fname)
+        if not ev or ev.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+            return "[DATA UNAVAILABLE]"
+        if ev.val_status == "CONFLICTING":
+            return "[CONFLICT — REQUIRES OVERRIDE]"
+        return str(ev.value_text or "[DATA UNAVAILABLE]")
+
+    wb = openpyxl.Workbook()
+    # Remove default sheet after creating structured 10 tabs
+    ws0 = wb.active
+    ws0.title = "00_Control"
+    ws1 = wb.create_sheet("01_Offer_Summary")
+    ws2 = wb.create_sheet("02_Valuation_&_Peers")
+    ws3 = wb.create_sheet("03_Restated_Financials")
+    ws4 = wb.create_sheet("04_Objects_&_Rating")
+    ws5 = wb.create_sheet("05_Risks_&_Peer_Market")
+    ws6 = wb.create_sheet("06_Anchor_&_Exposure")
+    ws7 = wb.create_sheet("07_Policy_Compliance")
+    ws8 = wb.create_sheet("08_Lineage_&_Sources")
+    ws9 = wb.create_sheet("09_Exceptions")
+
+    for ws in wb.worksheets:
+        ws.views.sheetView[0].showGridLines = True
+
+    # Parity registry mapping metric_code -> (sheet_name, cell_coord)
+    parity_cells: dict[str, tuple[str, str]] = {}
+
+    # ---------------- 00_Control ----------------
+    r = _style_title_block(ws0, deal, "TraceNote — IPO Investment Working Control Sheet", 4)
+    ws0.column_dimensions["A"].width = 34
+    ws0.column_dimensions["B"].width = 48
+    ws0.column_dimensions["C"].width = 24
+    ws0.column_dimensions["D"].width = 36
+    _write_table_row(ws0, r, ["Control Parameter", "Value", "Status", "Governance Note"])
+    _style_header_row(ws0, r, 4)
+    ctrl_rows = [
+        ["Export Run ID", export_run_id, "TRACKED", "Synchronized XLSX / DOCX / PDF / Exceptions / Audit"],
+        ["Template Status", "Proposed 10-Tab Workbook", "UNRECONCILED_DAY1", "Verify 1:1 against AU Bank Sample IPO Working Excel"],
+        ["Synthetic Test Case Flag", str(deal.is_synthetic_demo), "SYNTHETIC" if deal.is_synthetic_demo else "LIVE_DEAL", "Never use synthetic figures as Tonbo or AU Bank data"],
+        ["Clearance Gate Verdict", clearance_status, "GATED", "Blocks IC sign-off on missing/conflicting/provisional/FAIL items"],
+        ["Policy Clause Pack", "PC-01..PC-10 (Configurable YAML)", "PROVISIONAL" if any(t.is_provisional_rule for t in compliance_tests) else "VERIFIED", "Policy clauses pending/verified per 13-page Investment Policy"],
+        ["Active Bid Scenario", f"v{active_scenario.scenario_ver} ({active_scenario.status})" if active_scenario else "None", active_scenario.status if active_scenario else "MISSING", "Calculated in Python Decimal (0 LLM calls)"],
+        ["Reviewer Overrides (Fields / Events)", f"{unique_override_fields} field(s) / {total_override_events} event(s)", "IMMUTABLE", f"Unique overridden fields={unique_override_fields}; total override ledger events={total_override_events}; original citations preserved"],
+        ["Open Exceptions Count", sum(1 for e in exceptions if e.resolution_status == "OPEN"), "MONITOR", "See 09_Exceptions tab"],
+        ["Excel COM Recalculation Parity", "PENDING_CHECK", "PENDING", "Populated below after Windows Excel COM CalculateFullRebuild"],
+    ]
+    for offset, row_vals in enumerate(ctrl_rows, start=1):
+        _write_table_row(ws0, r + offset, row_vals)
+    parity_stamp_row = r + len(ctrl_rows)
+
+    # ---------------- 01_Offer_Summary ----------------
+    r = _style_title_block(ws1, deal, "01 · Issuer Profile & Offer Structure (Explicit =IF Formulas)", 6)
+    ws1.column_dimensions["A"].width = 34
+    ws1.column_dimensions["B"].width = 16
+    ws1.column_dimensions["C"].width = 22
+    ws1.column_dimensions["D"].width = 38
+    ws1.column_dimensions["E"].width = 20
+    ws1.column_dimensions["F"].width = 32
+    _write_table_row(ws1, r, ["Line Item", "Unit", "Value / Formula", "Source Citation", "Status", "Notes / Overrides"])
+    _style_header_row(ws1, r, 6)
+
+    def _src(fname: str) -> tuple[str, str, str, bool]:
+        ev = _ev(fname)
+        if not ev:
+            return "[DATA UNAVAILABLE]", "MISSING", "", False
+        return ev.source_desc, ev.val_status, "Reviewer Override Applied" if ev.is_overridden else "", ev.is_overridden
+
+    s_name, st_name, nt_name, ov_name = _src("issuer_legal_name")
+    _write_table_row(ws1, 6, ["Issuer Legal Name", "TEXT", _disp_or_tag("issuer_legal_name"), s_name, st_name, nt_name], is_override=ov_name)
+    # Row 7..13 numeric inputs used cleanly in formulas!
+    s_tot, st_tot, nt_tot, ov_tot = _src("total_offer_shares")
+    _write_table_row(ws1, 7, ["Total Offer Shares", "SHARES", _usable_num("total_offer_shares"), s_tot, st_tot, nt_tot], numeric_cols={3}, is_override=ov_tot)
+    s_fr, st_fr, nt_fr, ov_fr = _src("fresh_issue_shares")
+    _write_table_row(ws1, 8, ["Fresh Issue Shares", "SHARES", _usable_num("fresh_issue_shares"), s_fr, st_fr, nt_fr], numeric_cols={3}, is_override=ov_fr)
+    s_ofs, st_ofs, nt_ofs, ov_ofs = _src("ofs_shares")
+    _write_table_row(ws1, 9, ["Offer for Sale (OFS) Shares", "SHARES", _usable_num("ofs_shares"), s_ofs, st_ofs, nt_ofs], numeric_cols={3}, is_override=ov_ofs)
+    s_fl, st_fl, nt_fl, ov_fl = _src("price_band_floor")
+    _write_table_row(ws1, 10, ["Price Band Floor", "INR", _usable_num("price_band_floor"), s_fl, st_fl, nt_fl], numeric_cols={3}, is_override=ov_fl)
+    s_cp, st_cp, nt_cp, ov_cp = _src("price_band_cap")
+    _write_table_row(ws1, 11, ["Price Band Cap", "INR", _usable_num("price_band_cap"), s_cp, st_cp, nt_cp], numeric_cols={3}, is_override=ov_cp)
+    s_lot, st_lot, nt_lot, ov_lot = _src("lot_size_shares")
+    _write_table_row(ws1, 12, ["Bid Lot Size", "SHARES", _usable_num("lot_size_shares"), s_lot, st_lot, nt_lot], numeric_cols={3}, is_override=ov_lot)
+
+    # Live Excel formulas on rows 13..15 (explicit =IF guards, NEVER =IFERROR)
+    _write_table_row(ws1, 13, [
+        "Calculated: Issue Size at Floor", "INR_CRORE",
+        '=IF(OR(NOT(ISNUMBER(C7)),NOT(ISNUMBER(C10)),C7<=0,C10<=0),"N/A - Missing Share/Floor",(C7*C10)/10000000)',
+        "Formula: Total Offer Shares * Floor Price / 10^7", "CALCULATED", "Live Excel formula"
+    ])
+    ws1.cell(13, 3).font = _FONT_FORMULA
+    ws1.cell(13, 3).number_format = "#,##0.00"
+    parity_cells["issue_size_floor_cr"] = ("01_Offer_Summary", "C13")
+
+    _write_table_row(ws1, 14, [
+        "Calculated: Issue Size at Cap", "INR_CRORE",
+        '=IF(OR(NOT(ISNUMBER(C7)),NOT(ISNUMBER(C11)),C7<=0,C11<=0),"N/A - Missing Share/Cap",(C7*C11)/10000000)',
+        "Formula: Total Offer Shares * Cap Price / 10^7", "CALCULATED", "Live Excel formula"
+    ])
+    ws1.cell(14, 3).font = _FONT_FORMULA
+    ws1.cell(14, 3).number_format = "#,##0.00"
+    parity_cells["issue_size_cap_cr"] = ("01_Offer_Summary", "C14")
+
+    _write_table_row(ws1, 15, [
+        "Self-Reconcile: (Fresh + OFS) - Total Offer Delta", "SHARES",
+        '=IF(OR(NOT(ISNUMBER(C7)),NOT(ISNUMBER(C8)),NOT(ISNUMBER(C9))),"N/A - Missing Offer Split",(C8+C9)-C7)',
+        "Self-Reconciliation Invariant (Must Equal 0)", "SELF_RECONCILE", "Flags mismatch if <> 0"
+    ])
+    ws1.cell(15, 3).font = _FONT_FORMULA
+    ws1.cell(15, 3).number_format = "#,##0"
+    parity_cells["self_reconcile_offer_shares_delta"] = ("01_Offer_Summary", "C15")
+
+    _write_table_row(ws1, 16, ["CIN", "TEXT", _disp_or_tag("cin_number"), _src("cin_number")[0], _src("cin_number")[1], ""])
+    _write_table_row(ws1, 17, ["Listing Segment", "ENUM", _disp_or_tag("ipo_segment"), _src("ipo_segment")[0], _src("ipo_segment")[1], ""])
+    _write_table_row(ws1, 18, ["Bid Open Date", "DATE", _disp_or_tag("bid_open_date"), _src("bid_open_date")[0], _src("bid_open_date")[1], ""])
+    _write_table_row(ws1, 19, ["Bid Close Date", "DATE", _disp_or_tag("bid_close_date"), _src("bid_close_date")[0], _src("bid_close_date")[1], ""])
+
+    # ---------------- 02_Valuation_&_Peers ----------------
+    _style_title_block(ws2, deal, "02 · Post-Issue Capitalization & Implied Valuation Multiples", 6)
+    ws2.column_dimensions["A"].width = 36
+    ws2.column_dimensions["B"].width = 16
+    ws2.column_dimensions["C"].width = 22
+    ws2.column_dimensions["D"].width = 38
+    _write_table_row(ws2, 5, ["Metric / Input", "Unit", "Value / Formula", "Source / Lineage", "Status", "Notes"])
+    _style_header_row(ws2, 5, 6)
+
+    _write_table_row(ws2, 6, ["Post-Issue Total Shares", "SHARES", _usable_num("post_issue_total_shares"), _src("post_issue_total_shares")[0], _src("post_issue_total_shares")[1], "Denominator for MCap & Holding %"], numeric_cols={3}, is_override=_src("post_issue_total_shares")[3])
+    _write_table_row(ws2, 7, ["Basic / Diluted EPS", "INR", _usable_num("eps_basic_or_diluted"), _src("eps_basic_or_diluted")[0], _src("eps_basic_or_diluted")[1], "Guarded for <= 0 in P/E formulas"], numeric_cols={3}, is_override=_src("eps_basic_or_diluted")[3])
+    _write_table_row(ws2, 8, ["Price Band Floor (Linked)", "INR", "='01_Offer_Summary'!C10", "Linked to 01_Offer_Summary!C10", "LINKED", ""])
+    _write_table_row(ws2, 9, ["Price Band Cap (Linked)", "INR", "='01_Offer_Summary'!C11", "Linked to 01_Offer_Summary!C11", "LINKED", ""])
+
+    _write_table_row(ws2, 10, [
+        "Calculated: Post-Issue Market Cap (Floor)", "INR_CRORE",
+        '=IF(OR(NOT(ISNUMBER(C6)),NOT(ISNUMBER(C8)),C6<=0,C8<=0),"N/A - Missing Post-Shares/Floor",(C6*C8)/10000000)',
+        "(Post-Issue Shares * Floor Price) / 10^7", "CALCULATED", "Check PC-02 Floor"
+    ])
+    ws2.cell(10, 3).font = _FONT_FORMULA
+    ws2.cell(10, 3).number_format = "#,##0.00"
+    parity_cells["post_issue_mcap_floor_cr"] = ("02_Valuation_&_Peers", "C10")
+
+    _write_table_row(ws2, 11, [
+        "Calculated: Post-Issue Market Cap (Cap)", "INR_CRORE",
+        '=IF(OR(NOT(ISNUMBER(C6)),NOT(ISNUMBER(C9)),C6<=0,C9<=0),"N/A - Missing Post-Shares/Cap",(C6*C9)/10000000)',
+        "(Post-Issue Shares * Cap Price) / 10^7", "CALCULATED", "Check PC-02 Cap (>= INR 2,000 Cr)"
+    ])
+    ws2.cell(11, 3).font = _FONT_FORMULA
+    ws2.cell(11, 3).number_format = "#,##0.00"
+    parity_cells["post_issue_mcap_cap_cr"] = ("02_Valuation_&_Peers", "C11")
+
+    _write_table_row(ws2, 12, [
+        "Calculated: Implied P/E Multiple (Floor)", "RATIO",
+        '=IF(OR(NOT(ISNUMBER(C8)),NOT(ISNUMBER(C7)),C8<=0,C7<=0),"N/A - Non-positive EPS/Price",C8/C7)',
+        "Floor Price / EPS (explicit <= 0 guard)", "CALCULATED", ""
+    ])
+    ws2.cell(12, 3).font = _FONT_FORMULA
+    ws2.cell(12, 3).number_format = "#,##0.00"
+    parity_cells["implied_pe_floor"] = ("02_Valuation_&_Peers", "C12")
+
+    _write_table_row(ws2, 13, [
+        "Calculated: Implied P/E Multiple (Cap)", "RATIO",
+        '=IF(OR(NOT(ISNUMBER(C9)),NOT(ISNUMBER(C7)),C9<=0,C7<=0),"N/A - Non-positive EPS/Price",C9/C7)',
+        "Cap Price / EPS (explicit <= 0 guard)", "CALCULATED", ""
+    ])
+    ws2.cell(13, 3).font = _FONT_FORMULA
+    ws2.cell(13, 3).number_format = "#,##0.00"
+    parity_cells["implied_pe_cap"] = ("02_Valuation_&_Peers", "C13")
+
+    _write_table_row(ws2, 14, ["Peer Benchmark P/E (Extracted)", "RATIO", _usable_num("peer_pe_ratio"), _src("peer_pe_ratio")[0], _src("peer_pe_ratio")[1], ""], numeric_cols={3})
+
+    # ---------------- 03_Restated_Financials ----------------
+    _style_title_block(ws3, deal, "03 · Normalized Historical Financials (INR Crore, Cross-Basis Guarded)", 6)
+    ws3.column_dimensions["A"].width = 34
+    ws3.column_dimensions["B"].width = 16
+    ws3.column_dimensions["C"].width = 18
+    ws3.column_dimensions["D"].width = 18
+    ws3.column_dimensions["E"].width = 18
+    ws3.column_dimensions["F"].width = 28
+
+    # Determine up to 3 latest FY period labels present
+    fy_set: set[str] = set()
+    for metric_k in ("revenue_from_operations", "ebitda", "pat", "net_worth"):
+        for c in by_name.get(metric_k, []):
+            if c.period.startswith("FY") and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+                fy_set.add(c.period)
+    periods_sorted = sorted(fy_set)[-3:]
+    while len(periods_sorted) < 3:
+        periods_sorted.insert(0, f"FY_MISSING_{3 - len(periods_sorted)}")
+
+    _write_table_row(ws3, 5, ["Financial Metric", "Unit", periods_sorted[0], periods_sorted[1], periods_sorted[2], "Formula / Basis Guard"])
+    _style_header_row(ws3, 5, 6)
+
+    def _period_basis(p_lbl: str) -> str:
+        for mk in ("revenue_from_operations", "pat", "ebitda"):
+            ev = _ev(mk, p_lbl)
+            if ev and ev.acct_basis != "NOT_APPLICABLE":
+                return ev.acct_basis
+        return "NOT_APPLICABLE"
+
+    _write_table_row(ws3, 6, ["Accounting Basis Tag", "ENUM", _period_basis(periods_sorted[0]), _period_basis(periods_sorted[1]), _period_basis(periods_sorted[2]), "Must match for YoY growth & 3Y profit"])
+
+    fin_row_specs = [
+        (7, "Revenue from Operations", "revenue_from_operations"),
+        (8, "EBITDA", "ebitda"),
+        (9, "Profit After Tax (PAT)", "pat"),
+        (10, "Net Worth", "net_worth"),
+        (11, "Total Debt", "total_debt"),
+    ]
+    for r_num, lbl, m_key in fin_row_specs:
+        v0 = _usable_num(m_key, periods_sorted[0])
+        v1 = _usable_num(m_key, periods_sorted[1])
+        v2 = _usable_num(m_key, periods_sorted[2])
+        _write_table_row(ws3, r_num, [lbl, "INR_CRORE", v0, v1, v2, "Normalized from RHP units (/10 if Million)"], numeric_cols={3, 4, 5})
+        for col_i in (3, 4, 5):
+            if ws3.cell(r_num, col_i).value is not None:
+                ws3.cell(r_num, col_i).number_format = "#,##0.00"
+
+    # Derived ratio formulas on Latest FY column E (col 5 = `periods_sorted[2]`)
+    _write_table_row(ws3, 13, ["Latest EBITDA Margin (%)", "PERCENT", "", "", '=IF(OR(NOT(ISNUMBER(E7)),NOT(ISNUMBER(E8)),E7<=0),"N/A - Zero/Missing Rev",(E8/E7)*100)', "Formula: (EBITDA / Revenue) * 100"])
+    ws3.cell(13, 5).font = _FONT_FORMULA
+    ws3.cell(13, 5).number_format = "0.00"
+    parity_cells["ebitda_margin_latest_pct"] = ("03_Restated_Financials", "E13")
+
+    _write_table_row(ws3, 14, ["Latest PAT Margin (%)", "PERCENT", "", "", '=IF(OR(NOT(ISNUMBER(E7)),NOT(ISNUMBER(E9)),E7<=0),"N/A - Zero/Missing Rev",(E9/E7)*100)', "Formula: (PAT / Revenue) * 100"])
+    ws3.cell(14, 5).font = _FONT_FORMULA
+    ws3.cell(14, 5).number_format = "0.00"
+    parity_cells["pat_margin_latest_pct"] = ("03_Restated_Financials", "E14")
+
+    _write_table_row(ws3, 15, ["Reconciled RoNW (%)", "PERCENT", "", "", '=IF(OR(NOT(ISNUMBER(E10)),NOT(ISNUMBER(E9)),E10<=0),"N/A - Non-positive Net Worth",(E9/E10)*100)', "Self-reconciliation vs extracted RoNW"])
+    ws3.cell(15, 5).font = _FONT_FORMULA
+    ws3.cell(15, 5).number_format = "0.00"
+    parity_cells["reconciled_ronw_pct"] = ("03_Restated_Financials", "E15")
+
+    _write_table_row(ws3, 16, [f"Revenue YoY Growth ({periods_sorted[1]} -> {periods_sorted[2]})", "PERCENT", "", "", '=IF(OR(D6<>E6,D6="NOT_APPLICABLE",NOT(ISNUMBER(D7)),NOT(ISNUMBER(E7)),D7<=0),"N/A - Cross-basis/Zero Base",((E7/D7)-1)*100)', "Blocks Standalone vs Consolidated mix"])
+    ws3.cell(16, 5).font = _FONT_FORMULA
+    ws3.cell(16, 5).number_format = "0.00"
+    if f"revenue_yoy_growth_{periods_sorted[2].lower()}_pct" in metrics_by_code:
+        parity_cells[f"revenue_yoy_growth_{periods_sorted[2].lower()}_pct"] = ("03_Restated_Financials", "E16")
+
+    # ---------------- 04_Objects_&_Rating ----------------
+    _style_title_block(ws4, deal, "04 · Objects of the Offer & Credit Rating Assessment", 5)
+    _write_table_row(ws4, 5, ["Field", "Value", "Unit", "Source Citation", "Status"])
+    _style_header_row(ws4, 5, 5)
+    for idx_r, fname in enumerate(("pure_ofs_na_flag", "object_line_items", "object_amounts_inr", "deployment_schedule", "credit_rating_grade", "credit_rating_agency_outlook"), start=6):
+        s, st, _nt, ov = _src(fname)
+        _write_table_row(ws4, idx_r, [fname, _disp_or_tag(fname), _ev(fname).unit if _ev(fname) else "TEXT", s, st], is_override=ov)
+
+    # ---------------- 05_Risks_&_Peer_Market ----------------
+    _style_title_block(ws5, deal, "05 · Risk Factors, Litigations & Exchange / Market Snapshots", 5)
+    _write_table_row(ws5, 5, ["Field", "Value", "Classification", "Source Citation", "Governance Note"])
+    _style_header_row(ws5, 5, 5)
+    market_fields = [
+        ("top_quantified_risks", "OFFICIAL_FILING", "Ranked per statutory RHP order"),
+        ("material_litigations", "OFFICIAL_FILING", "Outstanding litigations"),
+        ("statutory_regulatory_flags", "OFFICIAL_FILING", "Regulatory disclosures"),
+        ("total_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
+        ("qib_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
+        ("issue_status", "EXCHANGE_OFFICIAL", "Exchange status"),
+        ("indicative_gmp_snapshot", "UNOFFICIAL_INDICATIVE_ONLY", "EXCLUDED FROM ALL MATH & POLICY CHECKS"),
+    ]
+    for idx_r, (fname, cls_tag, g_note) in enumerate(market_fields, start=6):
+        _write_table_row(ws5, idx_r, [fname, _disp_or_tag(fname), cls_tag, _src(fname)[0], g_note])
+
+    # ---------------- 06_Anchor_&_Exposure ----------------
+    _style_title_block(ws6, deal, "06 · Anchor Book, Internal Exposure Snapshot & Active Bid Scenario", 5)
+    ws6.column_dimensions["A"].width = 36
+    ws6.column_dimensions["B"].width = 16
+    ws6.column_dimensions["C"].width = 22
+    ws6.column_dimensions["D"].width = 38
+    _write_table_row(ws6, 5, ["Parameter", "Unit", "Value / Formula", "Source / Local Guard", "Status"])
+    _style_header_row(ws6, 5, 5)
+
+    ex_sh = float(parse_decimal_safe(exp_snap.existing_shares) or 0) if (exp_snap and exp_snap.existing_shares) else None
+    ex_cr = float(parse_decimal_safe(exp_snap.existing_exposure_cr) or 0) if (exp_snap and exp_snap.existing_exposure_cr) else None
+    iss_lim = float(parse_decimal_safe(exp_snap.issuer_limit_cr) or 0) if (exp_snap and exp_snap.issuer_limit_cr) else None
+    ann_lim = float(parse_decimal_safe(exp_snap.annual_limit_cr) or 0) if (exp_snap and exp_snap.annual_limit_cr) else None
+    ov_lim = float(parse_decimal_safe(exp_snap.overall_limit_cr) or 0) if (exp_snap and exp_snap.overall_limit_cr) else None
+
+    sc_sh = float(parse_decimal_safe(active_scenario.proposed_shares_calc) or 0) if (active_scenario and active_scenario.proposed_shares_calc) else None
+    sc_px = float(parse_decimal_safe(active_scenario.assumed_price_inr) or 0) if (active_scenario and active_scenario.assumed_price_inr) else None
+    sc_mvmt = (
+        float(parse_decimal_safe(active_scenario.post_cutoff_mvmt_cr) or 0)
+        if (active_scenario and active_scenario.post_cutoff_mvmt == "QUANTIFIED")
+        else (0.0 if (active_scenario and active_scenario.post_cutoff_mvmt == "CONFIRMED_ZERO") else None)
+    )
+
+    _write_table_row(ws6, 6, ["Existing Bank Shares", "SHARES", ex_sh, f"Exposure Snapshot ({exp_snap.as_of_date if exp_snap else 'N/A'})", "RESTRICTED_LOCAL"], numeric_cols={3})
+    _write_table_row(ws6, 7, ["Existing Industry / Group Exposure", "INR_CRORE", ex_cr, "Parsed 100% locally (0 LLM)", "RESTRICTED_LOCAL"], numeric_cols={3})
+    _write_table_row(ws6, 8, ["Issuer Exposure Limit", "INR_CRORE", iss_lim, "Internal Limit", "RESTRICTED_LOCAL"], numeric_cols={3})
+    _write_table_row(ws6, 9, ["Annual Limit", "INR_CRORE", ann_lim, "Internal Limit", "RESTRICTED_LOCAL"], numeric_cols={3})
+    _write_table_row(ws6, 10, ["Overall Limit", "INR_CRORE", ov_lim, "Internal Limit", "RESTRICTED_LOCAL"], numeric_cols={3})
+    _write_table_row(ws6, 11, ["Scenario Proposed Bid Shares", "SHARES", sc_sh, f"Scenario {active_scenario.scenario_id if active_scenario else 'N/A'}", active_scenario.status if active_scenario else "MISSING"], numeric_cols={3})
+    _write_table_row(ws6, 12, ["Scenario Assumed Price", "INR", sc_px, "Scenario Input", active_scenario.status if active_scenario else "MISSING"], numeric_cols={3})
+    _write_table_row(ws6, 13, ["Post-Cutoff Exposure Movement", "INR_CRORE", sc_mvmt, active_scenario.post_cutoff_mvmt if active_scenario else "UNKNOWN", "SIGN_OFF_REQ"], numeric_cols={3})
+
+    _write_table_row(ws6, 14, [
+        "Calculated: Proposed Allotment", "INR_CRORE",
+        '=IF(OR(NOT(ISNUMBER(C11)),NOT(ISNUMBER(C12)),C11<=0,C12<=0),"N/A - No Active Scenario",(C11*C12)/10000000)',
+        "Scenario Shares * Assumed Price / 10^7", "CALCULATED"
+    ])
+    ws6.cell(14, 3).font = _FONT_FORMULA
+    ws6.cell(14, 3).number_format = "#,##0.00"
+    parity_cells["scenario_proposed_allotment_cr"] = ("06_Anchor_&_Exposure", "C14")
+
+    _write_table_row(ws6, 15, [
+        "Calculated: Post-Listing Stop-Loss Trigger (5%)", "INR",
+        '=IF(OR(NOT(ISNUMBER(C12)),C12<=0),"N/A - No Bid Price",C12*0.95)',
+        "Assumed Bid Price * 0.95 (Stage B Monitoring)", "CALCULATED"
+    ])
+    ws6.cell(15, 3).font = _FONT_FORMULA
+    ws6.cell(15, 3).number_format = "#,##0.00"
+    parity_cells["scenario_stop_loss_trigger_inr"] = ("06_Anchor_&_Exposure", "C15")
+
+    for idx_r, anchor_f in enumerate(("anchor_total_shares", "anchor_amount_inr", "anchor_issue_price", "anchor_investor_names"), start=17):
+        _write_table_row(ws6, idx_r, [anchor_f, _ev(anchor_f).unit if _ev(anchor_f) else "TEXT", _disp_or_tag(anchor_f), _src(anchor_f)[0], _src(anchor_f)[1]])
+
+    # ---------------- 07_Policy_Compliance ----------------
+    _style_title_block(ws7, deal, "07 · Investment Policy Compliance Matrix (PC-01..PC-10)", 8)
+    ws7.column_dimensions["A"].width = 14
+    ws7.column_dimensions["B"].width = 14
+    ws7.column_dimensions["C"].width = 24
+    ws7.column_dimensions["D"].width = 26
+    ws7.column_dimensions["E"].width = 24
+    ws7.column_dimensions["F"].width = 20
+    ws7.column_dimensions["G"].width = 18
+    ws7.column_dimensions["H"].width = 42
+    _write_table_row(ws7, 5, ["Rule ID", "Stage", "Policy Clause Flag", "Threshold", "Live Excel Metric Formula", "Engine Headroom", "4-State Verdict", "Explanation & Audit Note"])
+    _style_header_row(ws7, 5, 8)
+
+    live_policy_formulas = {
+        "PC-02": "='02_Valuation_&_Peers'!C11",
+        "PC-04": '=IF(OR(NOT(ISNUMBER(\'01_Offer_Summary\'!C7)),NOT(ISNUMBER(\'02_Valuation_&_Peers\'!C6)),\'02_Valuation_&_Peers\'!C6<=0),"N/A - Missing Shares",(\'01_Offer_Summary\'!C7/\'02_Valuation_&_Peers\'!C6)*100)',
+        "PC-05": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C6)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C11)),NOT(ISNUMBER(\'02_Valuation_&_Peers\'!C6)),\'02_Valuation_&_Peers\'!C6<=0),"N/A - Missing Inputs",((\'06_Anchor_&_Exposure\'!C6+\'06_Anchor_&_Exposure\'!C11)/\'02_Valuation_&_Peers\'!C6)*100)',
+        "PC-06": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Exposure/Bid",\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0))',
+        "PC-07": "='06_Anchor_&_Exposure'!C15",
+        "PC-08_10": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C8)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C9)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C10)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",MIN(\'06_Anchor_&_Exposure\'!C8,\'06_Anchor_&_Exposure\'!C9,\'06_Anchor_&_Exposure\'!C10)-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
+    }
+
+    for idx_t, t in enumerate(compliance_tests, start=6):
+        formula_or_val = live_policy_formulas.get(t.rule_id, t.actual_val or "[N/A]")
+        _write_table_row(ws7, idx_t, [
+            t.rule_id,
+            t.lifecycle_stage,
+            "PROVISIONAL (UNVERIFIED)" if t.is_provisional_rule else f"VERIFIED ({t.policy_clause})",
+            t.threshold,
+            formula_or_val,
+            t.headroom or "—",
+            t.status_4state,
+            t.explanation,
+        ])
+        if t.rule_id == "PC-04":
+            parity_cells["post_issue_free_float_pct"] = ("07_Policy_Compliance", f"E{idx_t}")
+        elif t.rule_id == "PC-05":
+            parity_cells["scenario_bank_holding_pct"] = ("07_Policy_Compliance", f"E{idx_t}")
+        elif t.rule_id == "PC-06":
+            parity_cells["scenario_post_deal_group_exposure_cr"] = ("07_Policy_Compliance", f"E{idx_t}")
+
+    # ---------------- 08_Lineage_&_Sources ----------------
+    _style_title_block(ws8, deal, "08 · Field Extraction, Overrides & Source Provenance Ledger", 8)
+    _write_table_row(ws8, 5, ["Field Name", "Domain", "Period / Basis", "Original Extracted Value", "Effective Value", "Status", "Document & Page Citation", "Verbatim Quote"])
+    _style_header_row(ws8, 5, 8)
+    ov_by_fid = {o.field_id: o for o in overrides}
+    for idx_f, f in enumerate(raw_fields, start=6):
+        doc = docs_by_id.get(f.doc_id) if f.doc_id else None
+        ov = ov_by_fid.get(f.field_id)
+        doc_pg = (
+            f"{doc.file_name} (PDF p.{f.pdf_page_index or '?'} / Pr.{f.printed_page_label or 'N/A'})"
+            if doc
+            else "Absent"
+        )
+        ov_cnt = overrides_count_by_fid.get(f.field_id, 0)
+        ov_badge = f" [LATEST OVERRIDE · {ov_cnt} events]" if ov_cnt > 1 else " [OVERRIDE]"
+        eff_disp = f"{ov.revised_value} ({ov.revised_unit}){ov_badge}" if ov else (f"{f.raw_value} ({f.raw_unit})" if f.raw_value else "[DATA UNAVAILABLE]")
+        _write_table_row(ws8, idx_f, [
+            f.field_name,
+            f.domain,
+            f"{f.period} / {f.acct_basis}",
+            f"{f.raw_value} ({f.raw_unit})" if f.raw_value else "[DATA UNAVAILABLE]",
+            eff_disp,
+            f.val_status,
+            doc_pg,
+            f.verbatim_quote or "—",
+        ], is_override=bool(ov), text_only=True)
+
+    # ---------------- 09_Exceptions ----------------
+    _style_title_block(ws9, deal, "09 · Unified UC2 Exceptions Queue & Calculation Parity Log", 5)
+    _write_table_row(ws9, 5, ["Exception ID", "Category", "Severity", "Status", "Trigger Detail & Competing Candidates"])
+    _style_header_row(ws9, 5, 5)
+    _write_exceptions_rows(ws9, exceptions)
+
+    wb.save(out_path)
+    wb.close()
+
+    # Sync real workbook cell coordinates onto CalculatedMetric rows before IC Note binding
+    for metric_code, (sh_name, coord) in parity_cells.items():
+        py_m = metrics_by_code.get(metric_code)
+        if py_m is not None:
+            py_m.excel_cell = f"{sh_name}!{coord}"
+    db.flush()
+
+    # Recalculate via Windows Excel COM (or optional LibreOffice) and read back evaluated cells
+    parity = verify_workbook_recalculation(
+        db=db,
+        deal=deal,
+        xlsx_path=out_path,
+        metrics_by_code=metrics_by_code,
+        parity_cells=parity_cells,
+        parity_stamp_row=parity_stamp_row,
+    )
+
+    # Synchronize finalized exception state (including any auto-resolved or newly added WORKBOOK parity exceptions)
+    # back into 00_Control and 09_Exceptions so XLSX, IC Note, and Exception Report agree identically.
+    final_exceptions = list(
+        db.execute(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal.deal_id).order_by(ExceptionRecord.severity, ExceptionRecord.category))
+        .scalars()
+        .all()
+    )
+    final_clearance, _final_blockers = compute_clearance_summary(db, deal.deal_id, compliance_tests)
+    _sync_post_parity_workbook_sheets(
+        xlsx_path=out_path,
+        clearance_status=final_clearance,
+        final_exceptions=final_exceptions,
+        recalc_succeeded=parity.recalc_succeeded,
+        bridge=get_office_bridge(settings.OFFICE_BACKEND),
+    )
+    return out_path, parity
+
+
+def _write_exceptions_rows(ws9, exceptions: list[ExceptionRecord]) -> None:
+    """Render all exception rows starting at row 6 on 09_Exceptions."""
+    if ws9.max_row >= 6:
+        ws9.delete_rows(6, ws9.max_row - 5)
+    for idx_e, e in enumerate(exceptions, start=6):
+        _write_table_row(ws9, idx_e, [e.exception_id, e.category, e.severity, e.resolution_status, e.trigger_detail], text_only=True)
+
+
+def _sync_post_parity_workbook_sheets(
+    *,
+    xlsx_path: Path,
+    clearance_status: str,
+    final_exceptions: list[ExceptionRecord],
+    recalc_succeeded: bool,
+    bridge,
+) -> None:
+    """Refresh 00_Control and 09_Exceptions after parity mutations, then preserve evaluated values."""
+    open_total = sum(1 for e in final_exceptions if e.resolution_status == "OPEN")
+    open_crit = sum(1 for e in final_exceptions if e.resolution_status == "OPEN" and e.severity == "CRITICAL")
+    open_high = sum(1 for e in final_exceptions if e.resolution_status == "OPEN" and e.severity == "HIGH")
+    open_low_med = sum(
+        1 for e in final_exceptions if e.resolution_status == "OPEN" and e.severity in {"LOW", "MEDIUM"}
+    )
+    resolved_cnt = len(final_exceptions) - open_total
+
+    wb_sync = openpyxl.load_workbook(xlsx_path)
+    ws0 = wb_sync["00_Control"]
+    ws0.cell(9, 2, value=clearance_status)
+    ws0.cell(13, 2, value=open_total)
+    ws0.cell(
+        13,
+        4,
+        value=f"CRITICAL={open_crit}, HIGH={open_high}, LOW/MED={open_low_med}; {resolved_cnt} resolved (Total={len(final_exceptions)}). See 09_Exceptions.",
+    )
+    _write_exceptions_rows(wb_sync["09_Exceptions"], final_exceptions)
+    wb_sync.save(xlsx_path)
+    wb_sync.close()
+
+    if recalc_succeeded and bridge.is_available():
+        bridge.recalculate_workbook(xlsx_path)
+
+
+def verify_workbook_recalculation(
+    *,
+    db: Session,
+    deal: Deal,
+    xlsx_path: Path,
+    metrics_by_code: dict[str, CalculatedMetric],
+    parity_cells: dict[str, tuple[str, str]],
+    parity_stamp_row: int,
+) -> ExcelParityCheckResult:
+    """Recalculate XLSX formulas via COM/LibreOffice, scan for formula errors, and verify Decimal parity."""
+    bridge = get_office_bridge(settings.OFFICE_BACKEND)
+    recalc_succeeded = False
+    warnings: list[str] = []
+
+    if bridge.is_available():
+        try:
+            bridge.recalculate_workbook(xlsx_path)
+            recalc_succeeded = True
+        except Exception as exc:
+            warnings.append(f"Office recalculation error ({bridge.name}): {exc}")
+    else:
+        warnings.append("No Office recalculation backend available on host; cached formula values unavailable.")
+
+    if not recalc_succeeded:
+        return ExcelParityCheckResult(
+            recalc_backend=bridge.name,
+            recalc_succeeded=False,
+            formula_error_cells=[],
+            parity_checks=[],
+            all_parity_passed=False,
+            warnings=warnings,
+        )
+
+    wb_eval = openpyxl.load_workbook(xlsx_path, data_only=True)
+    error_cells: list[dict[str, str]] = []
+    parity_checks: list[dict[str, Any]] = []
+    all_ok = True
+
+    try:
+        # 1. Scan EVERY worksheet cell for Excel errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #N/A, #NUM!)
+        for sheet_name in wb_eval.sheetnames:
+            ws = wb_eval[sheet_name]
+            for row in ws.iter_rows():
+                for cell in row:
+                    val = cell.value
+                    if isinstance(val, str) and val.strip().upper() in _EXCEL_ERRORS:
+                        all_ok = False
+                        error_cells.append({"sheet": sheet_name, "cell": cell.coordinate, "error": val})
+
+        # 2. Verify read-back parity against Python Decimal CalculatedMetric outputs
+        tol = Decimal(str(settings.EXCEL_PARITY_REL_TOLERANCE))
+        for metric_code, (sh_name, coord) in parity_cells.items():
+            py_metric = metrics_by_code.get(metric_code)
+            excel_val = wb_eval[sh_name][coord].value
+            if py_metric is None:
+                continue
+
+            if py_metric.unrounded_dec_str is None:
+                # Guard match: Excel cell must contain descriptive "N/A -" text (not a numeric value or #DIV/0!)
+                is_guard = isinstance(excel_val, str) and excel_val.startswith("N/A")
+                if not is_guard:
+                    all_ok = False
+                py_metric.parity_ok = is_guard
+                parity_checks.append({
+                    "metric_code": metric_code,
+                    "excel_cell": f"{sh_name}!{coord}",
+                    "python_status": py_metric.exc_status,
+                    "python_unrounded": py_metric.unrounded_dec_str,
+                    "excel_evaluated": str(excel_val),
+                    "parity_ok": is_guard,
+                })
+            else:
+                py_dec = Decimal(py_metric.unrounded_dec_str)
+                try:
+                    ex_dec = Decimal(str(excel_val))
+                    if py_dec == 0:
+                        rel_diff = abs(ex_dec)
+                    else:
+                        rel_diff = abs(ex_dec - py_dec) / max(abs(py_dec), Decimal("1"))
+                    # Excel stores IEEE-754 double floats (~15 significant digits); tolerate <= max(1e-9, tol)
+                    matched = rel_diff <= max(tol, Decimal("1e-9"))
+                except (InvalidOperation, ValueError):
+                    rel_diff = None
+                    matched = False
+
+                if not matched:
+                    all_ok = False
+                py_metric.parity_ok = matched
+                parity_checks.append({
+                    "metric_code": metric_code,
+                    "excel_cell": f"{sh_name}!{coord}",
+                    "python_unrounded": str(py_dec),
+                    "excel_evaluated": str(excel_val),
+                    "rel_diff": str(rel_diff) if rel_diff is not None else "NON_NUMERIC",
+                    "parity_ok": matched,
+                })
+    finally:
+        wb_eval.close()
+
+    # Record parity mismatch exception visibly if any formula failed or diverged!
+    if not all_ok:
+        db.add(
+            ExceptionRecord(
+                exception_id=f"exc-{uuid4().hex[:10]}",
+                deal_id=deal.deal_id,
+                category="UNSUPPORTED_CALCULATION",
+                severity="CRITICAL",
+                linked_entity_type="WORKBOOK",
+                linked_entity_id=xlsx_path.name,
+                conflict_candidates_json=json.dumps(
+                    {"formula_errors": error_cells, "mismatches": [p for p in parity_checks if not p["parity_ok"]]},
+                    ensure_ascii=False,
+                ),
+                trigger_detail=f"Excel recalculation parity/formula check failed on {xlsx_path.name}.",
+                resolution_status="OPEN",
+            )
+        )
+    else:
+        # Resolve prior open WORKBOOK parity failure exceptions cleanly when new COM pass succeeds
+        open_parity_excs = (
+            db.execute(
+                select(ExceptionRecord).where(
+                    ExceptionRecord.deal_id == deal.deal_id,
+                    ExceptionRecord.category == "UNSUPPORTED_CALCULATION",
+                    ExceptionRecord.linked_entity_type == "WORKBOOK",
+                    ExceptionRecord.resolution_status == "OPEN",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for pexc in open_parity_excs:
+            pexc.resolution_status = "RESOLVED"
+
+        # Stamp PASS status back into 00_Control and recalculate cleanly once so saved workbook shows PASS
+        wb_stamp = openpyxl.load_workbook(xlsx_path)
+        ws0 = wb_stamp["00_Control"]
+        ws0.cell(parity_stamp_row, 2, value=f"PASS ({len(parity_checks)} cells verified via {bridge.name})")
+        ws0.cell(parity_stamp_row, 3, value="VERIFIED_ZERO_ERRORS")
+        wb_stamp.save(xlsx_path)
+        wb_stamp.close()
+        bridge.recalculate_workbook(xlsx_path)
+
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal.deal_id,
+            actor_id="system_excel_verifier",
+            role="SYSTEM",
+            action_type="EXCEL_PARITY_VERIFIED" if all_ok else "EXCEL_PARITY_MISMATCH",
+            source_ref=f"{xlsx_path.name} ({bridge.name})",
+            after_json=json.dumps({
+                "checked_cells": len(parity_checks),
+                "formula_errors": len(error_cells),
+                "all_parity_passed": all_ok,
+            }),
+            reason="Windows Excel COM recalculation & Decimal read-back check",
+            version_tag=deal.active_ver,
+        )
+    )
+    db.flush()
+
+    return ExcelParityCheckResult(
+        recalc_backend=bridge.name,
+        recalc_succeeded=True,
+        formula_error_cells=error_cells,
+        parity_checks=parity_checks,
+        all_parity_passed=all_ok,
+        warnings=warnings,
+    )
