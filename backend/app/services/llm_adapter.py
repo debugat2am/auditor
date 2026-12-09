@@ -14,11 +14,16 @@ import importlib.util
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from app.config import settings
 
 RESTRICTED_TIERS = frozenset({"INTERNAL_POLICY", "RESTRICTED_EXPOSURE"})
+
+# Version stamp folded into every cache key so a change to the extraction prompt/schema invalidates
+# previously-cached public-filing results rather than silently reusing stale generations.
+LLM_PROMPT_CACHE_VERSION = "phase2b-v1"
 
 
 class ConfidentialityViolationError(PermissionError):
@@ -162,6 +167,85 @@ class GeminiAdapter(BaseLLMAdapter):
             cached=False,
             metadata={"confidentiality": request.confidentiality},
         )
+
+
+@dataclass(slots=True)
+class CachedGeneration:
+    """Result of a cache-aware LLM generation: the response plus audit/telemetry metadata."""
+
+    response: LLMResponse
+    cache_hit: bool
+    cache_key: str
+    token_usage: dict[str, Any] | None = None
+
+
+def _adapter_model(adapter: BaseLLMAdapter) -> str:
+    return str(getattr(adapter, "_model", None) or adapter.status().get("model") or adapter.provider_name)
+
+
+def compute_prompt_cache_key(
+    request: LLMRequest, provider: str, model: str, prompt_version: str = LLM_PROMPT_CACHE_VERSION
+) -> str:
+    """Deterministic cache key over EVERY input that materially affects the result.
+
+    Includes provider, model, prompt/schema version, system instruction, and the full prompt so a
+    change to any of them yields a distinct key (never a stale reuse). Confidentiality tier is NOT
+    part of the key because restricted tiers never reach this path (they are blocked upstream).
+    """
+    material = "|".join([provider, model, prompt_version, request.system_instruction or "", request.prompt])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _llm_cache_dir() -> Path:
+    return Path(settings.STORAGE_ROOT) / "cache" / "llm"
+
+
+def generate_with_cache(
+    adapter: BaseLLMAdapter,
+    request: LLMRequest,
+    *,
+    prompt_version: str = LLM_PROMPT_CACHE_VERSION,
+    enabled: bool | None = None,
+) -> CachedGeneration:
+    """Generate via `adapter`, reusing a persistent disk cache for identical eligible prompts.
+
+    Guarantees: restricted tiers never egress or get cached (the egress guard raises first); an
+    identical prompt returns the stored result with `cache_hit=True` and makes NO external call;
+    token usage is only recorded when the provider actually supplies it (never invented).
+    """
+    # Restricted documents must never reach an external LLM or the cache.
+    adapter.ensure_external_egress_allowed(request.confidentiality)
+
+    use_cache = settings.LLM_CACHE_ENABLED if enabled is None else enabled
+    model = _adapter_model(adapter)
+    key = compute_prompt_cache_key(request, adapter.provider_name, model, prompt_version)
+    cache_file = _llm_cache_dir() / f"{key}.json"
+
+    if use_cache and cache_file.exists():
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            resp = LLMResponse(
+                provider=adapter.provider_name,
+                model=model,
+                mode=f"{data.get('mode', 'cloud_api')}_cached",
+                text=data.get("text", ""),
+                cached=True,
+                metadata={"confidentiality": request.confidentiality, "cache_key": key},
+            )
+            return CachedGeneration(resp, True, key, data.get("token_usage"))
+        except Exception:
+            pass  # Corrupt/unreadable cache entry -> fall through and regenerate.
+
+    resp = adapter.generate(request)
+    token_usage = resp.metadata.get("token_usage") if isinstance(resp.metadata, dict) else None
+    if use_cache:
+        cache_dir = _llm_cache_dir()
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(
+            json.dumps({"text": resp.text, "mode": resp.mode, "token_usage": token_usage}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    return CachedGeneration(resp, False, key, token_usage)
 
 
 def get_llm_adapter(

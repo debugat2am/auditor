@@ -326,3 +326,140 @@ def resolve_number_lock_template(
         unbound_literals=unbound,
         citations_used=citations,
     )
+
+
+# --- Wave 2 Unit 2C (GAP-06): typed comparison assertions for directional narrative claims ---
+
+_VALID_DIRECTIONS = frozenset({"UP", "DOWN", "FLAT", "ABOVE", "BELOW"})
+
+
+@dataclass(slots=True)
+class TypedComparisonAssertion:
+    """A typed directional claim between two stored observations of the same metric.
+
+    Operands are `(metric, base_period)` and `(metric, target_period)`. `direction` is the claimed
+    relationship of target vs base: UP/ABOVE (target greater), DOWN/BELOW (target smaller), or FLAT
+    (equal). `unit`/`basis`, when provided, are enforced against the resolved observations so a
+    claim across incompatible units or accounting bases cannot silently pass.
+    """
+
+    metric: str
+    base_period: str
+    target_period: str
+    direction: str
+    entity: str = "ISSUER"
+    unit: str | None = None
+    basis: str | None = None
+
+
+@dataclass(slots=True)
+class ComparisonAssertionResult:
+    assertion: TypedComparisonAssertion
+    passed: bool
+    reason: str
+    base_value: str | None = None
+    target_value: str | None = None
+    observed_direction: str | None = None
+
+
+def _coerce_decimal(val: Any) -> Decimal | None:
+    if val is None:
+        return None
+    try:
+        return Decimal(str(val))
+    except Exception:
+        return None
+
+
+def verify_comparison_assertions(
+    assertions: list[TypedComparisonAssertion],
+    observations: dict[tuple[str, str], dict[str, Any]],
+) -> list[ComparisonAssertionResult]:
+    """Evaluate typed directional assertions against stored numeric observations.
+
+    `observations` maps `(metric, period)` -> `{"value", "unit", "basis"}`. Each assertion passes
+    only when both operands resolve to numeric values with compatible unit & accounting basis and
+    the observed direction matches the claim. Missing periods, non-numeric values, or incompatible
+    unit/basis never pass silently — they fail with an explicit, auditable reason.
+    """
+    results: list[ComparisonAssertionResult] = []
+    for a in assertions:
+        direction = (a.direction or "").strip().upper()
+        if direction not in _VALID_DIRECTIONS:
+            results.append(ComparisonAssertionResult(a, False, f"Unsupported comparison direction '{a.direction}'."))
+            continue
+
+        base_obs = observations.get((a.metric, a.base_period))
+        target_obs = observations.get((a.metric, a.target_period))
+        if base_obs is None or target_obs is None:
+            missing = a.base_period if base_obs is None else a.target_period
+            results.append(
+                ComparisonAssertionResult(a, False, f"Missing observation for {a.metric} @ {missing}; cannot verify.")
+            )
+            continue
+
+        base_dec = _coerce_decimal(base_obs.get("value"))
+        target_dec = _coerce_decimal(target_obs.get("value"))
+        if base_dec is None or target_dec is None:
+            results.append(
+                ComparisonAssertionResult(
+                    a, False, f"Non-numeric value for {a.metric}; cannot compute a directional comparison.",
+                    base_value=str(base_obs.get("value")), target_value=str(target_obs.get("value")),
+                )
+            )
+            continue
+
+        base_unit, target_unit = base_obs.get("unit"), target_obs.get("unit")
+        if base_unit != target_unit:
+            results.append(
+                ComparisonAssertionResult(
+                    a, False, f"Incompatible units ({base_unit} vs {target_unit}); comparison rejected.",
+                    base_value=str(base_dec), target_value=str(target_dec),
+                )
+            )
+            continue
+        if a.unit is not None and a.unit != base_unit:
+            results.append(
+                ComparisonAssertionResult(
+                    a, False, f"Asserted unit '{a.unit}' does not match observed unit '{base_unit}'.",
+                    base_value=str(base_dec), target_value=str(target_dec),
+                )
+            )
+            continue
+
+        base_basis, target_basis = base_obs.get("basis"), target_obs.get("basis")
+        if base_basis != target_basis:
+            results.append(
+                ComparisonAssertionResult(
+                    a, False, f"Incompatible accounting basis ({base_basis} vs {target_basis}); comparison rejected.",
+                    base_value=str(base_dec), target_value=str(target_dec),
+                )
+            )
+            continue
+        if a.basis is not None and a.basis != base_basis:
+            results.append(
+                ComparisonAssertionResult(
+                    a, False, f"Asserted basis '{a.basis}' does not match observed basis '{base_basis}'.",
+                    base_value=str(base_dec), target_value=str(target_dec),
+                )
+            )
+            continue
+
+        observed = "FLAT" if target_dec == base_dec else ("UP" if target_dec > base_dec else "DOWN")
+        claim_up = direction in {"UP", "ABOVE"}
+        claim_down = direction in {"DOWN", "BELOW"}
+        passed = (
+            (claim_up and observed == "UP")
+            or (claim_down and observed == "DOWN")
+            or (direction == "FLAT" and observed == "FLAT")
+        )
+        reason = (
+            f"{a.metric} {a.base_period}->{a.target_period}: observed {observed} "
+            f"({base_dec} -> {target_dec}); claim '{direction}' {'holds' if passed else 'CONTRADICTED'}."
+        )
+        results.append(
+            ComparisonAssertionResult(
+                a, passed, reason, base_value=str(base_dec), target_value=str(target_dec), observed_direction=observed
+            )
+        )
+    return results
