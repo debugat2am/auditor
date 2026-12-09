@@ -39,6 +39,7 @@ class ParsedPage:
     png_bytes: bytes = b""
     page_width: float = 0.0
     page_height: float = 0.0
+    toc_chapter: str | None = None
 
 
 _PRINTED_PAGE_PATTERNS = (
@@ -61,6 +62,51 @@ def detect_printed_page_label(text: str) -> str | None:
             if m:
                 return m.group(1).strip()
     return None
+
+
+def extract_toc_outline(fitz_doc: Any) -> list[tuple[int, str, int]]:
+    """Return the PDF's embedded TOC/bookmark outline as `(level, title, start_page_1indexed)`.
+
+    Reads PyMuPDF's native outline via `get_toc(simple=True)`. Returns an empty list when the
+    document has no embedded TOC (e.g. the synthetic fixtures), so downstream chapter mapping is a
+    pure no-op on untocd PDFs and never fabricates chapter data.
+    """
+    try:
+        toc = fitz_doc.get_toc(simple=True) or []
+    except Exception:
+        return []
+    outline: list[tuple[int, str, int]] = []
+    for entry in toc:
+        if not entry or len(entry) < 3:
+            continue
+        level, title, page = entry[0], str(entry[1]).strip(), entry[2]
+        if title and isinstance(page, int) and page >= 1:
+            outline.append((int(level), title, int(page)))
+    return outline
+
+
+def build_toc_page_chapter_map(
+    outline: list[tuple[int, str, int]], page_count: int
+) -> dict[int, str]:
+    """Map each 1-indexed PDF page to the title of the latest TOC entry starting at or before it.
+
+    A page inherits the most recent preceding bookmark so chapter lineage is continuous across pages
+    that carry no heading of their own. Returns an empty map when there is no outline.
+    """
+    if not outline or page_count <= 0:
+        return {}
+    ordered = sorted(outline, key=lambda e: (e[2], e[0]))
+    page_map: dict[int, str] = {}
+    for pg in range(1, page_count + 1):
+        current: str | None = None
+        for _level, title, start in ordered:
+            if start <= pg:
+                current = title
+            else:
+                break
+        if current:
+            page_map[pg] = current
+    return page_map
 
 
 def _render_text_preview_png(title: str, text: str) -> bytes:
@@ -150,6 +196,11 @@ class DocumentParser:
             fitz_doc.close()
             raise CorruptedDocumentError(f"pdfplumber validation failed: {exc}") from exc
 
+        # Capture embedded RHP chapter/TOC lineage (empty for untocd synthetic PDFs).
+        toc_chapter_map = build_toc_page_chapter_map(
+            extract_toc_outline(fitz_doc), fitz_doc.page_count
+        )
+
         pages: list[ParsedPage] = []
         try:
             for idx in range(fitz_doc.page_count):
@@ -208,6 +259,7 @@ class DocumentParser:
                         png_bytes=png_bytes,
                         page_width=float(page.rect.width),
                         page_height=float(page.rect.height),
+                        toc_chapter=toc_chapter_map.get(page_num),
                     )
                 )
         finally:

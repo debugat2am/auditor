@@ -124,9 +124,99 @@ _BLANK_MARKERS = frozenset(
     {"[•]", "•", "[.]", "tbd", "to be decided", "n/a", "na", "blank", "-", "--", "none"}
 )
 
+# The 8 catalog extraction domains (field_catalog.yaml `domains` keys).
+_ALL_DOMAINS: frozenset[str] = frozenset(
+    {
+        "issuer_profile",
+        "offer_structure",
+        "financials_kpis",
+        "valuation_peers",
+        "market_liquidity",
+        "risks_governance",
+        "objects_of_issue",
+        "anchor_book",
+    }
+)
 
-def _detect_page_context(text: str) -> tuple[str, str, str]:
-    """Detect section label, accounting basis, and primary period from page text."""
+# M5 selective-rebuild map: which catalog domains a document type can authoritatively affect,
+# grounded in sot_matrix.yaml Field-SOT routes & `is_sot_primary_for_field`. An RHP/addendum is the
+# tier-1 primary across all domains; narrow filings dirty only their own domains. Unknown doc types
+# conservatively dirty ALL domains (fail-safe: never silently skip a rebuild).
+DOC_TYPE_AFFECTED_DOMAINS: dict[str, frozenset[str]] = {
+    "RHP": _ALL_DOMAINS,
+    "RHP_ADDENDUM": _ALL_DOMAINS,
+    "PRICE_BAND_AD": frozenset({"offer_structure"}),
+    "EXCHANGE_NSE_BSE": frozenset({"offer_structure", "market_liquidity", "anchor_book"}),
+    "ANCHOR_LETTER": frozenset({"anchor_book"}),
+    "RATING_RATIONALE": frozenset({"risks_governance"}),
+    "PUBLIC_SNAPSHOT": frozenset({"market_liquidity"}),
+    "EXPOSURE_SUMMARY": frozenset(),  # exposure snapshot only; not a catalog domain
+    "INVESTMENT_POLICY": frozenset(),  # policy rules only; not a catalog domain
+    "SAMPLE_TEMPLATE": frozenset(),  # tier-6 reference only; blocked from SOT
+}
+
+
+def resolve_dirty_domains(doc_types: list[str]) -> set[str]:
+    """Union the catalog domains that the given document types can authoritatively rebuild."""
+    dirty: set[str] = set()
+    for dt in doc_types:
+        dirty |= set(DOC_TYPE_AFFECTED_DOMAINS.get(dt, _ALL_DOMAINS))
+    return dirty
+
+
+# Canonical SEBI RHP chapter/section headings used for page-context detection and multi-page
+# chapter-lineage indexing (M2-M3). Order matters: the first heading present on a page wins.
+_RHP_CANONICAL_CHAPTERS: tuple[str, ...] = (
+    "Basis for Offer Price",
+    "Restated Financial",
+    "Objects of the Offer",
+    "Risk Factors",
+    "Terms of the Issue",
+    "Price Band Advertisement",
+    "Anchor Book",
+    "Investment Policy",
+    "Exposure Summary",
+)
+
+
+def _match_canonical_chapter(text: str) -> str | None:
+    """Return the first canonical RHP chapter heading literally present in `text`, else None."""
+    lower = (text or "").lower()
+    for heading in _RHP_CANONICAL_CHAPTERS:
+        if heading.lower() in lower:
+            return heading
+    return None
+
+
+def build_document_chapter_index(
+    pages_in_order: list[tuple[int, str]],
+) -> dict[int, str]:
+    """Build a `{pdf_page_index: chapter}` map by carrying canonical RHP headings forward.
+
+    `pages_in_order` is a list of `(pdf_page_index, page_text)` sorted ascending. A page without
+    its own canonical heading inherits the most recent preceding chapter so `section_ref` reflects
+    true chapter lineage across multi-page RHP sections. Pages before any heading are left unmapped
+    (they fall back to "General Filing"), so the 3-page synthetic fixture is unaffected.
+    """
+    chapter_map: dict[int, str] = {}
+    current: str | None = None
+    for pidx, text in sorted(pages_in_order, key=lambda e: e[0]):
+        found = _match_canonical_chapter(text)
+        if found:
+            current = found
+        if current is not None:
+            chapter_map[pidx] = current
+    return chapter_map
+
+
+def _detect_page_context(text: str, chapter_hint: str | None = None) -> tuple[str, str, str]:
+    """Detect section label, accounting basis, and primary period from page text.
+
+    A page keeps its own canonical heading when present (legacy behavior). When it has none, it
+    inherits `chapter_hint` (the carried-forward document chapter) before falling back to the
+    generic "General Filing" label. With `chapter_hint=None` the behavior is byte-identical to the
+    prior single-page detector.
+    """
     lower = text.lower()
     basis = "NOT_APPLICABLE"
     if "consolidated" in lower and "standalone" not in lower:
@@ -139,21 +229,9 @@ def _detect_page_context(text: str) -> tuple[str, str, str]:
     period_match = re.search(r"\b(9MFY\d{2}|6MFY\d{2}|Q[1-4]FY\d{2}|FY\d{2,4})\b", text, re.IGNORECASE)
     period = period_match.group(1).upper() if period_match else "IPO_OFFER"
 
-    section = "General Filing"
-    for heading in (
-        "Basis for Offer Price",
-        "Restated Financial",
-        "Objects of the Offer",
-        "Risk Factors",
-        "Terms of the Issue",
-        "Price Band Advertisement",
-        "Anchor Book",
-        "Investment Policy",
-        "Exposure Summary",
-    ):
-        if heading.lower() in lower:
-            section = heading
-            break
+    section = _match_canonical_chapter(text)
+    if section is None:
+        section = chapter_hint or "General Filing"
     return section, basis, period
 
 
@@ -701,14 +779,32 @@ def run_deal_extraction(
     )
     ratio_tol = Decimal(str(settings.RATIO_COMPARISON_TOLERANCE_PCT))
 
+    # Always scan ALL active (non-superseded) documents so source-of-truth reconciliation within a
+    # rebuilt domain still sees every authoritative source. `doc_ids` now scopes WHICH domains are
+    # rebuilt (M5 selective dirty-domain rebuild), not which documents are read.
     stmt = select(DocumentRecord).where(
         DocumentRecord.deal_id == deal.deal_id,
         DocumentRecord.is_active.is_(True),
     )
-    if doc_ids:
-        stmt = stmt.where(DocumentRecord.doc_id.in_(doc_ids))
     active_docs = list(db.execute(stmt.order_by(DocumentRecord.source_tier.asc())).scalars().all())
     docs_by_id = {d.doc_id: d for d in active_docs}
+    active_doc_ids = {d.doc_id for d in active_docs}
+
+    # Scoped selective rebuild: when `doc_ids` targets specific (dirty) documents, derive the exact
+    # catalog domains they can authoritatively affect and rebuild only those, leaving all other
+    # domains' extracted fields, reviewer overrides, and exceptions untouched.
+    scoped = bool(doc_ids)
+    scoped_ids = {d for d in (doc_ids or []) if d in active_doc_ids}
+    if scoped:
+        dirty_domains = resolve_dirty_domains(
+            [d.doc_type for d in active_docs if d.doc_id in scoped_ids]
+        )
+    else:
+        dirty_domains = set(_ALL_DOMAINS)
+    if not scoped or dirty_domains >= set(_ALL_DOMAINS):
+        scope_label = "ALL"
+    else:
+        scope_label = ",".join(sorted(dirty_domains)) if dirty_domains else "NONE"
 
     catalog_specs = get_field_catalog()
     spec_map = {s.name: s for s in catalog_specs}
@@ -737,25 +833,62 @@ def run_deal_extraction(
     )
     preserved_keys = {(f.field_name, f.period, f.acct_basis) for f in preserved_fields}
 
-    # Clear prior non-overridden Phase 2 automated extraction records & exceptions before re-running
-    del_stmt = delete(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
-    if overridden_ids:
-        del_stmt = del_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
-    db.execute(del_stmt)
-    db.execute(delete(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal.deal_id))
-    db.execute(
-        delete(ExceptionRecord).where(
-            ExceptionRecord.deal_id == deal.deal_id,
-            ExceptionRecord.category.in_(
-                [
-                    "MISSING_MANDATORY_FIELD",
-                    "CONFLICTING_SOURCE_VALUES",
-                    "STALE_SUPERSEDED_DATA",
-                    "LOW_CONFIDENCE_OR_TABLE",
-                ]
-            ),
+    _FIELD_EXC_CATEGORIES = [
+        "MISSING_MANDATORY_FIELD",
+        "CONFLICTING_SOURCE_VALUES",
+        "STALE_SUPERSEDED_DATA",
+        "LOW_CONFIDENCE_OR_TABLE",
+    ]
+
+    if scoped:
+        # Delete ONLY non-overridden fields in the dirty domains (and their field-linked exceptions);
+        # every untouched domain's fields, overrides, and exceptions are preserved verbatim.
+        dirty_field_ids: set[str] = set()
+        if dirty_domains:
+            dfid_stmt = select(ExtractedField.field_id).where(
+                ExtractedField.deal_id == deal.deal_id,
+                ExtractedField.domain.in_(dirty_domains),
+            )
+            if overridden_ids:
+                dfid_stmt = dfid_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
+            dirty_field_ids = {r[0] for r in db.execute(dfid_stmt).all()}
+        if dirty_field_ids:
+            db.execute(delete(ExtractedField).where(ExtractedField.field_id.in_(dirty_field_ids)))
+            db.execute(
+                delete(ExceptionRecord).where(
+                    ExceptionRecord.deal_id == deal.deal_id,
+                    ExceptionRecord.linked_entity_id.in_(dirty_field_ids),
+                    ExceptionRecord.category.in_(_FIELD_EXC_CATEGORIES),
+                )
+            )
+        # Document-level stale flags are recomputed from active docs each run; refresh idempotently.
+        db.execute(
+            delete(ExceptionRecord).where(
+                ExceptionRecord.deal_id == deal.deal_id,
+                ExceptionRecord.category == "STALE_SUPERSEDED_DATA",
+            )
         )
-    )
+        # Only refresh exposure snapshots sourced from the explicitly dirtied documents.
+        if any(d.doc_id in scoped_ids and d.doc_type == "EXPOSURE_SUMMARY" for d in active_docs):
+            db.execute(
+                delete(ExposureSnapshot).where(
+                    ExposureSnapshot.deal_id == deal.deal_id,
+                    ExposureSnapshot.source_doc_id.in_(scoped_ids),
+                )
+            )
+    else:
+        # Full rebuild: clear prior non-overridden Phase 2 records & exceptions before re-running.
+        del_stmt = delete(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
+        if overridden_ids:
+            del_stmt = del_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
+        db.execute(del_stmt)
+        db.execute(delete(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal.deal_id))
+        db.execute(
+            delete(ExceptionRecord).where(
+                ExceptionRecord.deal_id == deal.deal_id,
+                ExceptionRecord.category.in_(_FIELD_EXC_CATEGORIES),
+            )
+        )
 
     run_id = f"run-{uuid4().hex[:10]}"
     adapter = get_llm_adapter()
@@ -768,7 +901,7 @@ def run_deal_extraction(
         temperature=settings.LLM_TEMPERATURE,
         prompt_hash=hashlib.sha256(f"{deal.deal_id}:{len(active_docs)}".encode()).hexdigest(),
         cache_hit=False,
-        scope_domains="ALL",
+        scope_domains=scope_label,
     )
     db.add(run_row)
     db.flush()
@@ -811,19 +944,33 @@ def run_deal_extraction(
             .all()
         )
         pages_with_text: list[tuple[DocumentPage, str]] = []
+        page_tables: dict[str, list[list[list[str]]]] = {}
         for page in pages:
             page_text = ""
             if page.text_uri:
                 txt_path = settings.STORAGE_ROOT / page.text_uri
                 if txt_path.exists():
                     page_text = txt_path.read_text(encoding="utf-8")
-            tables = json.loads(page.tables_json) if page.tables_json else []
             pages_with_text.append((page, page_text))
+            page_tables[page.page_id] = json.loads(page.tables_json) if page.tables_json else []
 
-            if doc.doc_type == "EXPOSURE_SUMMARY":
+        # M2-M3: build a document-level chapter index so pages inherit carried-forward RHP chapter
+        # lineage instead of falling back to "General Filing".
+        chapter_index = build_document_chapter_index(
+            [(p.pdf_page_index, t) for p, t in pages_with_text]
+        )
+
+        # Only (re)ingest exposure snapshots for a dirtied exposure doc; full runs ingest every one.
+        ingest_exposure = (not scoped) or (doc.doc_id in scoped_ids)
+
+        for page, page_text in pages_with_text:
+            tables = page_tables[page.page_id]
+
+            if doc.doc_type == "EXPOSURE_SUMMARY" and ingest_exposure:
                 _ingest_local_exposure_snapshot(db, deal, doc, tables, page_text)
 
-            sec_ref, p_basis, p_period = _detect_page_context(page_text)
+            chapter_hint = chapter_index.get(page.pdf_page_index)
+            sec_ref, p_basis, p_period = _detect_page_context(page_text, chapter_hint=chapter_hint)
             tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
             all_candidates.extend(tbl_cands)
 
@@ -845,16 +992,35 @@ def run_deal_extraction(
         catalog_specs=catalog_specs,
         confidence_threshold=threshold,
         ratio_tol_pct=ratio_tol,
+        active_doc_ids=active_doc_ids,
     )
     stale_flags = detect_stale_and_cutoff_docs(deal, active_docs)
 
-    stored_fields: list[ExtractedField] = list(preserved_fields)
+    if scoped:
+        # Base = every field that survived the scoped deletion (overridden + untouched domains);
+        # only dirty-domain decisions below are (re)written on top.
+        surviving_fields = list(
+            db.execute(
+                select(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
+            )
+            .scalars()
+            .all()
+        )
+        stored_fields: list[ExtractedField] = surviving_fields
+        skip_keys = {(f.field_name, f.period, f.acct_basis) for f in surviving_fields}
+        skip_names = {f.field_name for f in surviving_fields}
+    else:
+        stored_fields = list(preserved_fields)
+        skip_keys = preserved_keys
+        skip_names = {f.field_name for f in preserved_fields}
     stored_exceptions: list[ExceptionRecord] = []
 
     for dec in resolved_list:
         sel = dec.selected
         assert sel is not None
-        if (sel.field_name, sel.period, sel.acct_basis) in preserved_keys:
+        if scoped and sel.domain not in dirty_domains:
+            continue
+        if (sel.field_name, sel.period, sel.acct_basis) in skip_keys:
             continue
         fid = f"fld-{uuid4().hex[:10]}"
         row = ExtractedField(
@@ -925,7 +1091,9 @@ def run_deal_extraction(
     for mdec in missing_list:
         spec = mdec.spec
         assert spec is not None
-        if any(f.field_name == spec.name for f in preserved_fields):
+        if scoped and spec.domain not in dirty_domains:
+            continue
+        if spec.name in skip_names:
             continue
         fid = f"fld-{uuid4().hex[:10]}"
         row = ExtractedField(
@@ -1004,9 +1172,13 @@ def run_deal_extraction(
                     "exceptions": len(stored_exceptions),
                     "external_llm_calls": external_llm_calls,
                     "local_only_docs": len(local_only_docs),
+                    "scope_domains": scope_label,
                 }
             ),
-            reason="Completed Phase 2 cited extraction and conflict detection",
+            reason=(
+                "Completed Phase 2 cited extraction and conflict detection"
+                + (f" (selective rebuild: {scope_label})" if scoped else "")
+            ),
             version_tag=deal.active_ver,
         )
     )
@@ -1027,6 +1199,8 @@ def run_deal_extraction(
         "coverage": coverage,
         "fields": stored_fields,
         "exceptions": stored_exceptions,
+        "scope_domains": scope_label,
+        "rebuilt_domains": sorted(dirty_domains),
     }
 
 

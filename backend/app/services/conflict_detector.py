@@ -252,8 +252,18 @@ def reconcile_candidates(
     catalog_specs: list[CatalogFieldSpec],
     confidence_threshold: float,
     ratio_tol_pct: Decimal,
+    active_doc_ids: set[str] | None = None,
 ) -> tuple[list[ResolvedFieldDecision], list[ResolvedFieldDecision]]:
-    """Resolve non-conflicting multi-doc observations & emit explicit missing/conflict records."""
+    """Resolve non-conflicting multi-doc observations & emit explicit missing/conflict records.
+
+    When `active_doc_ids` is supplied, candidates sourced from any document not in that set
+    (e.g. a superseded `is_active=False` filing) are dropped before ranking so inactive/superseded
+    documents never participate in source-of-truth conflict resolution or selection. Passing `None`
+    preserves the legacy behavior (no filtering).
+    """
+    if active_doc_ids is not None:
+        candidates = [c for c in candidates if c.doc_id in active_doc_ids]
+
     spec_by_name = {s.name: s for s in catalog_specs}
 
     # Group candidates by (field_name, period, acct_basis) so multi-period KPIs don't conflict with each other

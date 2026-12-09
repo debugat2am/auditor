@@ -1,0 +1,670 @@
+"""AUditor Wave 1 verification tests: additive schema migrations, row preservation,
+idempotency, integrity, PC-08_10 wording, 70-field catalog & conditional Stage-B isolation.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+from decimal import Decimal
+from pathlib import Path
+
+import pymupdf
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select, text
+from sqlalchemy.orm import sessionmaker
+
+from app.config import BASE_DIR, settings
+from app.db.database import get_db
+from app.db.init_db import init_db
+from app.db.models import (
+    Deal,
+    DocumentRecord,
+    ExtractedField,
+    ExtractionRun,
+    FieldOverride,
+    PolicyRule,
+)
+from app.main import create_app
+from app.services.config_loader import (
+    get_field_catalog,
+    get_policy_rules_yaml,
+    load_field_catalog_raw,
+)
+from app.services.conflict_detector import CandidateObservation, reconcile_candidates
+from app.services.extractor import (
+    _detect_page_context,
+    build_document_chapter_index,
+    resolve_dirty_domains,
+    run_deal_extraction,
+)
+from app.services.pdf_parser import (
+    DocumentParser,
+    build_toc_page_chapter_map,
+    extract_toc_outline,
+)
+
+
+def _create_pre_wave1_legacy_db(db_path: Path) -> dict[str, int]:
+    """Create a SQLite WAL DB matching exact pre-Wave-1 schema (without the 4 new columns)."""
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        PRAGMA journal_mode=WAL;
+        PRAGMA foreign_keys=ON;
+
+        CREATE TABLE deals (
+            deal_id VARCHAR(64) PRIMARY KEY,
+            issuer_name VARCHAR(255) NOT NULL,
+            segment VARCHAR(32) DEFAULT 'MAINBOARD',
+            offer_type VARCHAR(32) DEFAULT 'UNKNOWN',
+            appraisal_as_of_date VARCHAR(64) NOT NULL,
+            active_ver VARCHAR(32) DEFAULT 'v0.1',
+            status VARCHAR(64) DEFAULT 'DRAFT',
+            is_synthetic_demo BOOLEAN DEFAULT 0,
+            prepared_by VARCHAR(128) DEFAULT 'analyst_default',
+            approved_by VARCHAR(128),
+            created_at DATETIME,
+            updated_at DATETIME
+        );
+        CREATE TABLE documents (
+            doc_id VARCHAR(64) PRIMARY KEY,
+            deal_id VARCHAR(64) NOT NULL REFERENCES deals(deal_id) ON DELETE CASCADE,
+            file_name VARCHAR(512) NOT NULL,
+            doc_type VARCHAR(64) NOT NULL,
+            source_tier INTEGER DEFAULT 1,
+            version_dt VARCHAR(64),
+            source_owner VARCHAR(128) NOT NULL,
+            confidentiality VARCHAR(64) NOT NULL,
+            sha256 VARCHAR(64) NOT NULL,
+            supersedes_doc_id VARCHAR(64),
+            is_active BOOLEAN DEFAULT 1,
+            is_synthetic_doc BOOLEAN DEFAULT 0,
+            page_count INTEGER DEFAULT 0,
+            file_path TEXT NOT NULL,
+            retrieval_ts VARCHAR(64),
+            ingest_ts DATETIME
+        );
+        CREATE TABLE document_pages (
+            page_id VARCHAR(64) PRIMARY KEY,
+            doc_id VARCHAR(64) NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+            pdf_page_index INTEGER NOT NULL,
+            printed_page_label VARCHAR(64),
+            char_count INTEGER DEFAULT 0,
+            ocr_used BOOLEAN DEFAULT 0,
+            ocr_conf FLOAT,
+            tables_json TEXT,
+            text_uri TEXT,
+            png_uri TEXT
+        );
+        CREATE TABLE extraction_runs (
+            run_id VARCHAR(64) PRIMARY KEY,
+            deal_id VARCHAR(64) NOT NULL REFERENCES deals(deal_id) ON DELETE CASCADE,
+            model_name VARCHAR(128) NOT NULL,
+            model_ver VARCHAR(64) DEFAULT '0',
+            temperature FLOAT DEFAULT 0.0,
+            prompt_hash VARCHAR(64) NOT NULL,
+            cache_hit BOOLEAN DEFAULT 0,
+            scope_domains TEXT DEFAULT 'ALL',
+            token_usage_json TEXT,
+            duration_ms INTEGER,
+            run_ts DATETIME
+        );
+        CREATE TABLE exposure_snapshots (
+            snapshot_id VARCHAR(64) PRIMARY KEY,
+            deal_id VARCHAR(64) NOT NULL REFERENCES deals(deal_id) ON DELETE CASCADE,
+            as_of_date VARCHAR(64) NOT NULL,
+            sector_group_tag VARCHAR(128) NOT NULL,
+            existing_shares VARCHAR(64),
+            existing_exposure_cr VARCHAR(64),
+            issuer_limit_cr VARCHAR(64),
+            annual_limit_cr VARCHAR(64),
+            overall_limit_cr VARCHAR(64),
+            source_doc_id VARCHAR(64)
+        );
+        CREATE TABLE extracted_fields (
+            field_id VARCHAR(64) PRIMARY KEY,
+            deal_id VARCHAR(64) NOT NULL REFERENCES deals(deal_id) ON DELETE CASCADE,
+            doc_id VARCHAR(64),
+            page_id VARCHAR(64),
+            run_id VARCHAR(64),
+            field_name VARCHAR(128) NOT NULL,
+            domain VARCHAR(64) NOT NULL,
+            sot_domain VARCHAR(64) NOT NULL,
+            is_mandatory BOOLEAN DEFAULT 1,
+            missing_severity VARCHAR(32) DEFAULT 'CRITICAL',
+            raw_value TEXT,
+            raw_unit VARCHAR(64),
+            norm_dec VARCHAR(128),
+            norm_unit VARCHAR(64),
+            period VARCHAR(64) DEFAULT 'IPO_OFFER',
+            acct_basis VARCHAR(64) DEFAULT 'NOT_APPLICABLE',
+            section_ref VARCHAR(255),
+            pdf_page_index INTEGER,
+            printed_page_label VARCHAR(64),
+            verbatim_quote TEXT,
+            crop_uri TEXT,
+            bbox_json TEXT,
+            extraction_method VARCHAR(64) DEFAULT 'DETERMINISTIC_TEXT',
+            confidence FLOAT DEFAULT 0.0,
+            confidence_basis VARCHAR(255),
+            val_status VARCHAR(64) DEFAULT 'PENDING'
+        );
+        CREATE TABLE policy_rules (
+            rule_id VARCHAR(64) PRIMARY KEY,
+            policy_doc_id VARCHAR(64),
+            rule_version VARCHAR(64) DEFAULT '0.1-provisional',
+            lifecycle_stage VARCHAR(32) DEFAULT 'PRE_IC',
+            clause_ref VARCHAR(128) DEFAULT 'PENDING_DAY_1_POLICY_VERIFICATION',
+            verified BOOLEAN DEFAULT 0,
+            config_mode_opt TEXT DEFAULT '{}',
+            threshold_expr TEXT DEFAULT '',
+            uc2_verbatim_rule TEXT DEFAULT ''
+        );
+        CREATE TABLE scenarios (
+            scenario_id VARCHAR(64) PRIMARY KEY,
+            deal_id VARCHAR(64) NOT NULL REFERENCES deals(deal_id) ON DELETE CASCADE,
+            input_mode VARCHAR(32) DEFAULT 'SHARES',
+            lots_or_shares VARCHAR(64) NOT NULL,
+            assumed_price_inr VARCHAR(64),
+            proposed_shares_calc VARCHAR(64),
+            proposed_allotment_cr VARCHAR(64),
+            post_cutoff_mvmt VARCHAR(64) DEFAULT 'UNKNOWN',
+            post_cutoff_mvmt_cr VARCHAR(64),
+            scenario_ver INTEGER DEFAULT 1,
+            parent_scenario_id VARCHAR(64),
+            author VARCHAR(128) DEFAULT 'analyst_default',
+            status VARCHAR(32) DEFAULT 'ACTIVE',
+            approved_by VARCHAR(128),
+            approved_at DATETIME,
+            notes TEXT,
+            created_at DATETIME
+        );
+        CREATE TABLE compliance_tests (
+            test_id VARCHAR(64) PRIMARY KEY,
+            deal_id VARCHAR(64) NOT NULL REFERENCES deals(deal_id) ON DELETE CASCADE,
+            rule_id VARCHAR(64) NOT NULL REFERENCES policy_rules(rule_id),
+            scenario_id VARCHAR(64) REFERENCES scenarios(scenario_id),
+            lifecycle_stage VARCHAR(32) DEFAULT 'PRE_IC',
+            policy_clause VARCHAR(128) DEFAULT 'PENDING_VERIFICATION',
+            threshold VARCHAR(128) DEFAULT '',
+            actual_val VARCHAR(128),
+            headroom VARCHAR(128),
+            status_4state VARCHAR(32) DEFAULT 'MANUAL_REVIEW',
+            auto_blocked_flag BOOLEAN DEFAULT 1,
+            is_provisional_rule BOOLEAN DEFAULT 1,
+            explanation TEXT DEFAULT '',
+            inputs_lineage_json TEXT DEFAULT '{}',
+            reviewer_note TEXT
+        );
+
+        INSERT INTO deals (deal_id, issuer_name, appraisal_as_of_date, is_synthetic_demo)
+        VALUES ('deal-legacy', 'Legacy Synthetic Co', '2026-10-15', 1);
+
+        INSERT INTO exposure_snapshots (snapshot_id, deal_id, as_of_date, sector_group_tag, existing_exposure_cr, issuer_limit_cr, annual_limit_cr, overall_limit_cr)
+        VALUES ('exp-legacy', 'deal-legacy', '2026-09-30', 'LEGACY_TAG', '12.50', '25.00', '100.00', '500.00');
+
+        INSERT INTO extracted_fields (field_id, deal_id, field_name, domain, sot_domain, raw_value, raw_unit, val_status)
+        VALUES ('fld-legacy', 'deal-legacy', 'eps_basic_or_diluted', 'financials_kpis', 'issuer_business_financials_ofs_objects', '9.80', 'INR', 'EXTRACTED');
+
+        INSERT INTO policy_rules (rule_id, rule_version, lifecycle_stage, clause_ref, verified, uc2_verbatim_rule)
+        VALUES
+            ('PC-01', '0.1-provisional', 'PRE_IC', 'Verified-Clause-1', 1, 'Custom Human Verified Wording'),
+            ('PC-08_10', '0.1-provisional', 'PRE_IC', 'PENDING_DAY_1_POLICY_VERIFICATION', 0, 'Issuer, annual & overall exposure limits with utilisation and headroom');
+
+        INSERT INTO compliance_tests (test_id, deal_id, rule_id, explanation)
+        VALUES ('cmp-legacy', 'deal-legacy', 'PC-08_10', 'Historical test explanation');
+        """
+    )
+    counts = {
+        tbl: conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+        for tbl in ("deals", "exposure_snapshots", "extracted_fields", "compliance_tests")
+    }
+    conn.commit()
+    conn.close()
+    return counts
+
+
+def test_wave1_additive_migration_preserves_rows_idempotency_and_integrity(tmp_path: Path) -> None:
+    """Verify Unit 1A: 4 new nullable columns, row preservation, repeated-run idempotency, PRAGMA integrity_check."""
+    db_path = tmp_path / "legacy_pre_wave1.db"
+    pre_counts = _create_pre_wave1_legacy_db(db_path)
+
+    eng = create_engine(
+        f"sqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+
+    @event.listens_for(eng, "connect")
+    def _set_pragmas(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.execute("PRAGMA foreign_keys=ON;")
+        cur.close()
+
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=eng, future=True)
+
+    try:
+        # Run init_db 3 consecutive times to prove full migration & seeding idempotency
+        init_db(target_engine=eng, session_factory=session_factory)
+        init_db(target_engine=eng, session_factory=session_factory)
+        init_db(target_engine=eng, session_factory=session_factory)
+
+        with session_factory() as db:
+            integrity = str(db.execute(text("PRAGMA integrity_check")).scalar())
+            assert integrity == "ok"
+
+            ef_cols = {r[1] for r in db.execute(text("PRAGMA table_info(extracted_fields)")).fetchall()}
+            es_cols = {r[1] for r in db.execute(text("PRAGMA table_info(exposure_snapshots)")).fetchall()}
+            ct_cols = {r[1] for r in db.execute(text("PRAGMA table_info(compliance_tests)")).fetchall()}
+
+            assert "eps_basis" in ef_cols
+            assert "instrument_limit_cr" in es_cols
+            assert {"formula", "blocking_reason"}.issubset(ct_cols)
+
+            for tbl, expected in pre_counts.items():
+                actual = db.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar()
+                assert actual == expected
+
+            # Verify historical data & human-verified clause remain untouched, while unverified PC-08_10 syncs
+            rules = db.query(PolicyRule).order_by(PolicyRule.rule_id.asc()).all()
+            assert len(rules) == 8
+            by_id = {r.rule_id: r for r in rules}
+            assert by_id["PC-01"].verified is True
+            assert by_id["PC-01"].uc2_verbatim_rule == "Custom Human Verified Wording"
+            assert by_id["PC-08_10"].verified is False
+            assert "instrument" in by_id["PC-08_10"].uc2_verbatim_rule.lower()
+
+            # Existing nullable columns default cleanly to NULL without silent conversion
+            row_ct = db.execute(text("SELECT formula, blocking_reason, explanation FROM compliance_tests WHERE test_id='cmp-legacy'")).fetchone()
+            assert row_ct == (None, None, "Historical test explanation")
+    finally:
+        eng.dispose()
+
+
+def test_wave1_pre_wave1_backup_snapshot_integrity_if_present(tmp_path: Path) -> None:
+    """Verify backup copy + restore dry-run check cleanly using isolated temp target."""
+    bak_path = BASE_DIR / "storage" / ".pre_auditor_backups" / "pre_wave1" / "tracenote.db"
+    if not bak_path.exists():
+        # Verify fresh migration works when running in a clean CI checkout lacking local runtime storage
+        return
+    restored = tmp_path / "restored_verify.db"
+    shutil.copy2(bak_path, restored)
+    eng = create_engine(f"sqlite:///{restored.as_posix()}", connect_args={"check_same_thread": False}, future=True)
+    sf = sessionmaker(autocommit=False, autoflush=False, bind=eng, future=True)
+    try:
+        init_db(target_engine=eng, session_factory=sf)
+        init_db(target_engine=eng, session_factory=sf)
+        with sf() as db:
+            assert str(db.execute(text("PRAGMA integrity_check")).scalar()) == "ok"
+            assert {r.rule_id for r in db.query(PolicyRule).all()} == {
+                "PC-01", "PC-02", "PC-03", "PC-04", "PC-05", "PC-06", "PC-07", "PC-08_10"
+            }
+            assert all(not r.verified for r in db.query(PolicyRule).all())
+    finally:
+        eng.dispose()
+
+
+def test_wave1_unit1b_policy_rules_and_70_field_catalog_isolation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verify Unit 1B: 8 provisional rules, PC-08_10 wording, 70-field catalog intact, and conditional isolation."""
+    policy_yaml = get_policy_rules_yaml()
+    assert policy_yaml["policy_pack_version"] == "0.1-provisional"
+    assert policy_yaml["clause_verified_by_human"] is False
+
+    rules = policy_yaml["rules"]
+    assert len(rules) == 8
+    assert [r["rule_id"] for r in rules] == [
+        "PC-01", "PC-02", "PC-03", "PC-04", "PC-05", "PC-06", "PC-07", "PC-08_10"
+    ]
+    assert all(r["clause_verified_by_human"] is False for r in rules)
+
+    pc8 = next(r for r in rules if r["rule_id"] == "PC-08_10")
+    assert "Instrument" in pc8["name"]
+    assert "instrument" in pc8["uc2_verbatim_rule"].lower()
+    assert "instrument_limit_cr" in pc8["proposed_config_options"]["per_limit_fields"]
+
+    # 70-field Pre-IC catalog preservation
+    specs = get_field_catalog()
+    assert len(specs) == 70
+    assert all(s.name != "listing_date" for s in specs)
+
+    raw_cat = load_field_catalog_raw()
+    assert raw_cat["reconciled_with_detailed_data_doc"] is False
+    cond = raw_cat["conditional_stage_b_fields"]
+    assert cond["excluded_from_pre_ic_denominator"] is True
+    assert cond["triggers_pre_ic_missing_exception"] is False
+    cond_names = {item["name"] for item in cond["fields"]}
+    assert {"listing_date", "post_listing_price_stage_b"}.issubset(cond_names)
+
+    # Confirm extraction coverage denominator remains 70 (zero Pre-IC missing inflation)
+    db_path = tmp_path / "unit1b_isolation.db"
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    eng = create_engine(f"sqlite:///{db_path.as_posix()}", connect_args={"check_same_thread": False}, future=True)
+    sf = sessionmaker(autocommit=False, autoflush=False, bind=eng, future=True)
+    init_db(target_engine=eng, session_factory=sf)
+    monkeypatch.setattr(settings, "STORAGE_ROOT", storage_dir)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    monkeypatch.setattr("app.main.init_db", lambda: None)
+
+    app = create_app()
+
+    def _override_db():
+        with sf() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={
+                    "issuer_name": "Synthetic Wave1 Isolation Ltd",
+                    "segment": "MAINBOARD",
+                    "offer_type": "MIXED",
+                    "appraisal_as_of_date": "2026-10-15",
+                    "prepared_by": "wave1_test",
+                    "is_synthetic_demo": True,
+                },
+            ).json()
+            assert client.post(f"/api/cases/{c['deal_id']}/load-synthetic-demo").status_code == 200
+            ext = client.post(f"/api/cases/{c['deal_id']}/extract", json={}).json()
+            assert ext["coverage"]["total_catalog_fields"] == 70
+            assert not any(f["field_name"] == "listing_date" for f in ext["fields"])
+    finally:
+        eng.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 — Unit 2A: M2-M3 RHP TOC/chapter indexing (GAP-02) &
+#                   M5 atomic scoped dirty-domain rebuilds (GAP-03)
+# ---------------------------------------------------------------------------
+
+
+def _build_pdf(pages_lines: list[list[str]], toc: list[list] | None = None) -> bytes:
+    """Build a small digital PDF (optionally with an embedded TOC/bookmark outline)."""
+    doc = pymupdf.open()
+    for lines in pages_lines:
+        page = doc.new_page(width=595, height=842)
+        y = 60
+        for ln in lines:
+            page.insert_text((42, y), ln, fontsize=10, color=(0, 0, 0))
+            y += 16
+    if toc:
+        doc.set_toc(toc)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_unit2a_pdf_parser_fitz_toc_outline_and_page_chapter_map() -> None:
+    """GAP-02: `extract_toc_outline` reads the embedded TOC and maps each page to its chapter;
+    an untocd PDF yields an empty outline (zero fabricated chapter data)."""
+    toc_pdf = _build_pdf(
+        [["Cover page"], ["Risk content"], ["more risk"], ["objects content"], ["more objects"]],
+        toc=[[1, "Risk Factors", 2], [1, "Objects of the Offer", 4]],
+    )
+    doc = pymupdf.open(stream=toc_pdf, filetype="pdf")
+    try:
+        outline = extract_toc_outline(doc)
+        page_map = build_toc_page_chapter_map(outline, doc.page_count)
+    finally:
+        doc.close()
+
+    assert outline == [(1, "Risk Factors", 2), (1, "Objects of the Offer", 4)]
+    assert page_map.get(1) is None  # before the first bookmark
+    assert page_map[2] == "Risk Factors"
+    assert page_map[3] == "Risk Factors"  # carried forward
+    assert page_map[4] == "Objects of the Offer"
+    assert page_map[5] == "Objects of the Offer"
+
+    # Untocd PDF: empty outline/map, and the parser leaves `toc_chapter` None on every page.
+    plain_pdf = _build_pdf([["Issuer Legal Name: Synthetic X", "CIN: U31909KA2018PLC099999"], ["page two body text here"]])
+    plain_doc = pymupdf.open(stream=plain_pdf, filetype="pdf")
+    try:
+        assert extract_toc_outline(plain_doc) == []
+        assert build_toc_page_chapter_map([], plain_doc.page_count) == {}
+    finally:
+        plain_doc.close()
+
+    parsed = DocumentParser().parse_bytes("plain.pdf", plain_pdf, allow_ocr=False)
+    assert all(p.toc_chapter is None for p in parsed)
+
+    # TOC-bearing PDF: the parser stamps carried-forward chapter lineage on each page.
+    parsed_toc = DocumentParser().parse_bytes("toc.pdf", toc_pdf, allow_ocr=False)
+    by_idx = {p.pdf_page_index: p.toc_chapter for p in parsed_toc}
+    assert by_idx[1] is None
+    assert by_idx[2] == "Risk Factors"
+    assert by_idx[4] == "Objects of the Offer"
+
+
+def test_unit2a_document_chapter_index_carries_forward_and_preserves_synthetic() -> None:
+    """GAP-02: canonical RHP headings carry forward to heading-less pages; the 3-page synthetic
+    fixture keeps page-2/3 sections and page-1 stays unmapped (-> 'General Filing')."""
+    index = build_document_chapter_index(
+        [
+            (1, "=== Cover page, issuer details, no canonical heading ==="),
+            (2, "=== Restated Financial Information (CONSOLIDATED) ==="),
+            (3, "continuation of restated financials, no heading on this page"),
+            (4, "Objects of the Offer and deployment schedule"),
+        ]
+    )
+    assert 1 not in index  # nothing precedes -> unmapped
+    assert index[2] == "Restated Financial"
+    assert index[3] == "Restated Financial"  # carried forward across a heading-less page
+    assert index[4] == "Objects of the Offer"
+
+    # Mirror the synthetic Aero Optics 3-page RHP: page 1 has no canonical heading.
+    synthetic = build_document_chapter_index(
+        [
+            (1, "=== SYNTHETIC TEST RHP — Synthetic Aero Optics Ltd (DEMO) ===\nIssuer Legal Name: X"),
+            (2, "=== Restated Financial Information (CONSOLIDATED) ==="),
+            (3, "=== Objects of the Offer, Risk Factors & Credit Rating ==="),
+        ]
+    )
+    assert 1 not in synthetic
+    assert synthetic[2] == "Restated Financial"
+    assert synthetic[3] == "Objects of the Offer"
+
+
+def test_unit2a_detect_page_context_chapter_hint_is_backward_compatible() -> None:
+    """GAP-02: own heading always wins; a hint only fills in for heading-less pages; with no hint
+    the detector is byte-identical to the legacy single-page behavior ('General Filing')."""
+    # Own heading wins over any hint.
+    assert _detect_page_context("Risk Factors: concentration", chapter_hint="Objects of the Offer")[0] == "Risk Factors"
+    # Heading-less page inherits the carried-forward hint.
+    assert _detect_page_context("just a table of numbers 12 34", chapter_hint="Restated Financial")[0] == "Restated Financial"
+    # No heading and no hint -> unchanged legacy fallback.
+    assert _detect_page_context("just a table of numbers 12 34")[0] == "General Filing"
+    # Basis & period detection unchanged.
+    section, basis, period = _detect_page_context("CONSOLIDATED results for FY25")
+    assert basis == "CONSOLIDATED" and period == "FY25"
+
+
+def _cand(doc_id: str, doc_type: str, value: str) -> CandidateObservation:
+    return CandidateObservation(
+        field_name="total_offer_shares",
+        domain="offer_structure",
+        sot_domain="price_band_dates_lot_size",
+        is_mandatory=True,
+        missing_severity="CRITICAL",
+        doc_id=doc_id,
+        doc_name=f"{doc_id}.pdf",
+        doc_type=doc_type,
+        source_tier=1,
+        confidentiality="PUBLIC_FILING",
+        page_id=f"{doc_id}-p1",
+        pdf_page_index=1,
+        printed_page_label="1",
+        section_ref="Cover",
+        raw_value=value,
+        raw_unit="SHARES",
+        norm_dec=value,
+        norm_unit="SHARES",
+        period="IPO_OFFER",
+        acct_basis="NOT_APPLICABLE",
+        verbatim_quote=f"Total Offer Shares: {value} shares",
+        extraction_method="DETERMINISTIC_TEXT",
+        confidence=0.9,
+        confidence_basis="deterministic",
+    )
+
+
+def test_unit2a_resolve_dirty_domains_mapping() -> None:
+    """GAP-03: document types map to the exact catalog domains they can authoritatively rebuild."""
+    assert resolve_dirty_domains(["PRICE_BAND_AD"]) == {"offer_structure"}
+    assert resolve_dirty_domains(["ANCHOR_LETTER"]) == {"anchor_book"}
+    assert resolve_dirty_domains(["RATING_RATIONALE"]) == {"risks_governance"}
+    assert resolve_dirty_domains(["EXPOSURE_SUMMARY"]) == set()
+    all_domains = resolve_dirty_domains(["RHP"])
+    assert len(all_domains) == 8 and "financials_kpis" in all_domains
+    assert resolve_dirty_domains(["SOME_UNKNOWN_TYPE"]) == all_domains  # fail-safe: rebuild all
+
+
+def test_unit2a_conflict_detector_excludes_inactive_superseded_docs() -> None:
+    """GAP-03: a candidate from a superseded (inactive) document must not participate in SOT
+    conflict resolution when `active_doc_ids` is supplied."""
+    specs = get_field_catalog()
+    cands = [_cand("docA", "RHP", "12000000"), _cand("docB_superseded", "EXCHANGE_NSE_BSE", "99999999")]
+
+    # Without filtering, the two divergent exact-share values conflict.
+    resolved_all, _ = reconcile_candidates(cands, specs, 0.85, Decimal("0.05"))
+    tos_all = [d for d in resolved_all if d.selected and d.selected.field_name == "total_offer_shares"]
+    assert len(tos_all) == 1 and tos_all[0].val_status == "CONFLICTING"
+
+    # With only docA active, the superseded docB candidate is dropped -> clean single-source resolve.
+    resolved_active, _ = reconcile_candidates(
+        cands, specs, 0.85, Decimal("0.05"), active_doc_ids={"docA"}
+    )
+    tos_active = [d for d in resolved_active if d.selected and d.selected.field_name == "total_offer_shares"]
+    assert len(tos_active) == 1
+    assert tos_active[0].val_status != "CONFLICTING"
+    assert tos_active[0].selected.doc_id == "docA"
+
+
+def _make_demo_env(tmp_path: Path, monkeypatch):
+    """Isolated FastAPI app + session factory backed by a tmp SQLite DB and tmp storage."""
+    db_path = tmp_path / "unit2a.db"
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    eng = create_engine(
+        f"sqlite:///{db_path.as_posix()}", connect_args={"check_same_thread": False}, future=True
+    )
+
+    @event.listens_for(eng, "connect")
+    def _pragmas(dbapi_conn, _rec):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.execute("PRAGMA foreign_keys=ON;")
+        cur.close()
+
+    sf = sessionmaker(autocommit=False, autoflush=False, bind=eng, future=True)
+    init_db(target_engine=eng, session_factory=sf)
+    monkeypatch.setattr(settings, "STORAGE_ROOT", storage_dir)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    monkeypatch.setattr("app.main.init_db", lambda: None)
+    app = create_app()
+
+    def _override_db():
+        with sf() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _override_db
+    return app, sf, eng
+
+
+def test_unit2a_scoped_rebuild_preserves_untouched_domains_overrides_and_reports_scope(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """GAP-03: a scoped rebuild on a PRICE_BAND_AD rebuilds only `offer_structure`, records
+    `scope_domains != 'ALL'`, preserves untouched-domain fields & reviewer overrides verbatim,
+    and refreshes only the dirty-domain non-overridden fields."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={
+                    "issuer_name": "Synthetic Unit2A Ltd",
+                    "segment": "MAINBOARD",
+                    "offer_type": "MIXED",
+                    "appraisal_as_of_date": "2026-10-15",
+                    "prepared_by": "unit2a_test",
+                    "is_synthetic_demo": True,
+                },
+            ).json()
+            deal_id = c["deal_id"]
+            assert client.post(f"/api/cases/{deal_id}/load-synthetic-demo").status_code == 200
+            assert client.post(f"/api/cases/{deal_id}/extract", json={}).status_code == 200
+
+        # Baseline snapshot per domain + install a reviewer override on an offer_structure field.
+        with sf() as db:
+            fields = list(
+                db.execute(select(ExtractedField).where(ExtractedField.deal_id == deal_id)).scalars().all()
+            )
+            issuer_ids = {f.field_id for f in fields if f.domain == "issuer_profile"}
+            fin_ids = {f.field_id for f in fields if f.domain == "financials_kpis"}
+            offer_fields = [f for f in fields if f.domain == "offer_structure"]
+            assert issuer_ids and fin_ids and offer_fields
+
+            target = next((f for f in offer_fields if f.field_name == "lot_size_shares"), offer_fields[0])
+            overridden_id = target.field_id
+            db.add(
+                FieldOverride(
+                    override_id="ovr-unit2a-1",
+                    deal_id=deal_id,
+                    field_id=target.field_id,
+                    field_name=target.field_name,
+                    user_id="reviewer_default",
+                    reviewer_role="REVIEWER",
+                    original_value=target.raw_value,
+                    original_unit=target.raw_unit,
+                    revised_value="70",
+                    revised_unit="SHARES",
+                    reason="Unit 2A override-preservation test",
+                )
+            )
+            db.commit()
+            old_offer_nonoverridden = {f.field_id for f in offer_fields if f.field_id != overridden_id}
+
+            pb = db.execute(
+                select(DocumentRecord).where(
+                    DocumentRecord.deal_id == deal_id, DocumentRecord.doc_type == "PRICE_BAND_AD"
+                )
+            ).scalars().first()
+            assert pb is not None
+            pb_id = pb.doc_id
+
+        # Scoped re-extraction dirtied by the price-band ad -> only offer_structure rebuilds.
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            out = run_deal_extraction(db=db, deal=deal, doc_ids=[pb_id])
+            assert out["scope_domains"] == "offer_structure"
+            assert out["rebuilt_domains"] == ["offer_structure"]
+            scoped_run_id = out["run"].run_id
+
+        with sf() as db:
+            run = db.get(ExtractionRun, scoped_run_id)
+            assert run is not None and run.scope_domains == "offer_structure"
+
+            after = list(
+                db.execute(select(ExtractedField).where(ExtractedField.deal_id == deal_id)).scalars().all()
+            )
+            after_ids = {f.field_id for f in after}
+            after_issuer = {f.field_id for f in after if f.domain == "issuer_profile"}
+            after_fin = {f.field_id for f in after if f.domain == "financials_kpis"}
+
+            # Untouched domains keep identical field_ids (no deletion/rebuild).
+            assert after_issuer == issuer_ids
+            assert after_fin == fin_ids
+            # Reviewer override in the dirty domain is preserved by id.
+            assert overridden_id in after_ids
+            # Non-overridden offer_structure fields were refreshed (old ids replaced).
+            assert old_offer_nonoverridden.isdisjoint(after_ids)
+            # The dirty domain still has offer_structure fields after rebuild.
+            assert any(f.domain == "offer_structure" for f in after)
+    finally:
+        eng.dispose()
