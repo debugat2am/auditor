@@ -35,6 +35,11 @@ def seed_policy_rules(db: Session) -> None:
                     uc2_verbatim_rule=r.get("uc2_verbatim_rule", ""),
                 )
             )
+        elif not existing.verified:
+            # Refresh unverified provisional rule wording safely when YAML updates
+            new_wording = r.get("uc2_verbatim_rule", "")
+            if new_wording and existing.uc2_verbatim_rule != new_wording:
+                existing.uc2_verbatim_rule = new_wording
 
 
 def seed_default_roles(db: Session) -> None:
@@ -69,6 +74,11 @@ _PHASE2_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("field_overrides", "reviewer_role", "VARCHAR(32) DEFAULT 'REVIEWER'"),
     ("field_overrides", "original_unit", "VARCHAR(64)"),
     ("field_overrides", "normalized_revised_dec", "VARCHAR(128)"),
+    # Wave 1 AUditor additive nullable migrations
+    ("extracted_fields", "eps_basis", "VARCHAR(32)"),
+    ("exposure_snapshots", "instrument_limit_cr", "VARCHAR(64)"),
+    ("compliance_tests", "formula", "TEXT"),
+    ("compliance_tests", "blocking_reason", "TEXT"),
 ]
 
 
