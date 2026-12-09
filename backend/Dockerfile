@@ -25,7 +25,6 @@ COPY pyproject.toml ./
 ENV PYTHONUNBUFFERED=1
 ENV OFFICE_BACKEND=libreoffice
 ENV OCR_BACKEND=auto
-ENV PORT=8000
 
 EXPOSE 8000
 CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
