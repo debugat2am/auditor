@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import sessionmaker
@@ -20,6 +21,8 @@ from app.db.init_db import init_db
 from app.db.models import (
     Deal,
     DocumentRecord,
+    ExceptionRecord,
+    ExposureSnapshot,
     ExtractedField,
     ExtractionRun,
     FieldOverride,
@@ -666,5 +669,277 @@ def test_unit2a_scoped_rebuild_preserves_untouched_domains_overrides_and_reports
             assert old_offer_nonoverridden.isdisjoint(after_ids)
             # The dirty domain still has offer_structure fields after rebuild.
             assert any(f.domain == "offer_structure" for f in after)
+    finally:
+        eng.dispose()
+
+
+def _load_demo_and_full_extract(client: TestClient, issuer: str) -> str:
+    """Create a synthetic-demo case, load the bundle, run a full extraction; return deal_id."""
+    c = client.post(
+        "/api/cases",
+        json={
+            "issuer_name": issuer,
+            "segment": "MAINBOARD",
+            "offer_type": "MIXED",
+            "appraisal_as_of_date": "2026-10-15",
+            "prepared_by": "unit2a_test",
+            "is_synthetic_demo": True,
+        },
+    ).json()
+    deal_id = c["deal_id"]
+    assert client.post(f"/api/cases/{deal_id}/load-synthetic-demo").status_code == 200
+    assert client.post(f"/api/cases/{deal_id}/extract", json={}).status_code == 200
+    return deal_id
+
+
+def test_unit2a_scoped_rebuild_preserves_unrelated_exceptions_and_exposure_snapshots(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verification #1: a scoped PRICE_BAND_AD rebuild leaves unrelated-domain field exceptions and
+    exposure snapshots fully intact."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2A Exc Ltd")
+
+        with sf() as db:
+            fields = list(
+                db.execute(select(ExtractedField).where(ExtractedField.deal_id == deal_id)).scalars().all()
+            )
+            domain_by_fid = {f.field_id: f.domain for f in fields}
+            excs = list(
+                db.execute(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)).scalars().all()
+            )
+            # "Unrelated" = field-linked exceptions outside the dirty (offer_structure) domain.
+            unrelated_exc_ids = {
+                e.exception_id
+                for e in excs
+                if e.linked_entity_type == "FIELD"
+                and domain_by_fid.get(e.linked_entity_id) not in (None, "offer_structure")
+            }
+            assert unrelated_exc_ids, "expected unrelated-domain exceptions in the synthetic fixture"
+            exposure_ids_before = {
+                s.snapshot_id
+                for s in db.execute(
+                    select(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal_id)
+                ).scalars().all()
+            }
+            assert exposure_ids_before, "expected an exposure snapshot in the synthetic fixture"
+            pb_id = db.execute(
+                select(DocumentRecord).where(
+                    DocumentRecord.deal_id == deal_id, DocumentRecord.doc_type == "PRICE_BAND_AD"
+                )
+            ).scalars().first().doc_id
+
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            run_deal_extraction(db=db, deal=deal, doc_ids=[pb_id])
+
+        with sf() as db:
+            surviving_exc_ids = {
+                e.exception_id
+                for e in db.execute(
+                    select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+                ).scalars().all()
+            }
+            exposure_ids_after = {
+                s.snapshot_id
+                for s in db.execute(
+                    select(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal_id)
+                ).scalars().all()
+            }
+            assert unrelated_exc_ids.issubset(surviving_exc_ids)  # unrelated exceptions untouched
+            assert exposure_ids_after == exposure_ids_before  # exposure snapshots untouched
+    finally:
+        eng.dispose()
+
+
+def test_unit2a_scoped_rebuild_other_active_doc_participates_in_sot(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verification #2: during a scoped PRICE_BAND_AD rebuild, other active documents still
+    participate in / win SOT within the dirty domain (total_offer_shares resolves from the RHP/NSE,
+    not from the dirtied price-band ad, which does not even carry that field)."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2A SOT Ltd")
+
+        with sf() as db:
+            docs = {
+                d.doc_type: d.doc_id
+                for d in db.execute(
+                    select(DocumentRecord).where(DocumentRecord.deal_id == deal_id)
+                ).scalars().all()
+            }
+            pb_id = docs["PRICE_BAND_AD"]
+            non_ad_ids = {v for k, v in docs.items() if k != "PRICE_BAND_AD"}
+
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            run_deal_extraction(db=db, deal=deal, doc_ids=[pb_id])
+
+        with sf() as db:
+            tos = db.execute(
+                select(ExtractedField).where(
+                    ExtractedField.deal_id == deal_id,
+                    ExtractedField.field_name == "total_offer_shares",
+                )
+            ).scalars().first()
+            assert tos is not None and tos.domain == "offer_structure"
+            # A non-dirtied active document supplied/won the value within the rebuilt domain.
+            assert tos.doc_id in non_ad_ids and tos.doc_id != pb_id
+    finally:
+        eng.dispose()
+
+
+def test_unit2a_failed_scoped_rebuild_rolls_back_all_deletions_and_writes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verification #3: if reconciliation fails mid-rebuild, the explicit try/except rollback leaves
+    the database byte-for-byte at its pre-run state (deletions undone, no partial writes)."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2A Rollback Ltd")
+
+        with sf() as db:
+            before_field_ids = {
+                f.field_id
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+            }
+            before_exc = db.execute(
+                select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+            ).scalars().all()
+            before_exc_ids = {e.exception_id for e in before_exc}
+            before_runs = len(
+                db.execute(select(ExtractionRun).where(ExtractionRun.deal_id == deal_id)).scalars().all()
+            )
+            pb_id = db.execute(
+                select(DocumentRecord).where(
+                    DocumentRecord.deal_id == deal_id, DocumentRecord.doc_type == "PRICE_BAND_AD"
+                )
+            ).scalars().first().doc_id
+
+        # Force a failure AFTER the scoped deletions have executed (reconcile runs post-delete).
+        def _boom(*_a, **_k):
+            raise RuntimeError("injected reconciliation failure")
+
+        monkeypatch.setattr("app.services.extractor.reconcile_candidates", _boom)
+
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            with pytest.raises(RuntimeError, match="injected reconciliation failure"):
+                run_deal_extraction(db=db, deal=deal, doc_ids=[pb_id])
+
+        # Fresh session: nothing from the failed run persisted; pre-run state fully intact.
+        with sf() as db:
+            after_field_ids = {
+                f.field_id
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+            }
+            after_exc_ids = {
+                e.exception_id
+                for e in db.execute(
+                    select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+                ).scalars().all()
+            }
+            after_runs = len(
+                db.execute(select(ExtractionRun).where(ExtractionRun.deal_id == deal_id)).scalars().all()
+            )
+            assert after_field_ids == before_field_ids  # scoped deletions rolled back
+            assert after_exc_ids == before_exc_ids  # no exception churn persisted
+            assert after_runs == before_runs  # the failed run's ExtractionRun row was rolled back
+    finally:
+        eng.dispose()
+
+
+def test_unit2a_empty_or_invalid_doc_ids_are_safe_noops(tmp_path: Path, monkeypatch) -> None:
+    """Verification #4: an empty or all-invalid doc_ids selection is a safe no-op (scope NONE),
+    never a destructive full wipe; only doc_ids=None triggers a full rebuild."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2A Empty Ltd")
+
+        with sf() as db:
+            baseline_ids = {
+                f.field_id
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+            }
+            assert baseline_ids
+
+        for selection in ([], ["does-not-exist-123"]):
+            with sf() as db:
+                deal = db.get(Deal, deal_id)
+                out = run_deal_extraction(db=db, deal=deal, doc_ids=selection)
+                assert out["scope_domains"] == "NONE"
+                assert out["rebuilt_domains"] == []
+            with sf() as db:
+                now_ids = {
+                    f.field_id
+                    for f in db.execute(
+                        select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                    ).scalars().all()
+                }
+                assert now_ids == baseline_ids, f"doc_ids={selection!r} must not mutate fields"
+    finally:
+        eng.dispose()
+
+
+def test_unit2a_embedded_pdf_toc_drives_section_ref_downstream(tmp_path: Path, monkeypatch) -> None:
+    """Verification #5: the embedded PDF TOC/bookmark is actually consumed downstream — a field on a
+    page that carries no textual heading inherits its chapter from the PDF's embedded TOC, so the
+    stored `section_ref` reflects the TOC chapter rather than 'General Filing'."""
+    # Page 1 has an extractable field but NO canonical heading text; the embedded TOC marks it
+    # as "Risk Factors".
+    toc_pdf = _build_pdf(
+        [
+            [
+                "Issuer Legal Name: Synthetic TOC Co",
+                "Material Litigations: 2 minor tax matters totaling INR 1.40 Crore",
+            ]
+        ],
+        toc=[[1, "Risk Factors", 1]],
+    )
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={
+                    "issuer_name": "Synthetic TOC Co",
+                    "segment": "MAINBOARD",
+                    "offer_type": "MIXED",
+                    "appraisal_as_of_date": "2026-10-15",
+                    "prepared_by": "unit2a_test",
+                    "is_synthetic_demo": False,
+                },
+            ).json()
+            deal_id = c["deal_id"]
+            up = client.post(
+                f"/api/cases/{deal_id}/documents",
+                files={"file": ("toc_rhp.pdf", toc_pdf, "application/pdf")},
+                data={"doc_type": "RHP", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-08"},
+            )
+            assert up.status_code == 201, up.text
+            assert client.post(f"/api/cases/{deal_id}/extract", json={}).status_code == 200
+
+        with sf() as db:
+            lit = db.execute(
+                select(ExtractedField).where(
+                    ExtractedField.deal_id == deal_id,
+                    ExtractedField.field_name == "material_litigations",
+                )
+            ).scalars().first()
+            assert lit is not None and lit.raw_value is not None  # field extracted from page 1
+            # section_ref came from the embedded TOC bookmark, not the generic fallback.
+            assert lit.section_ref == "Risk Factors"
     finally:
         eng.dispose()

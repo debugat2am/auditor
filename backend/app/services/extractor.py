@@ -14,9 +14,11 @@ import json
 import re
 import time
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pymupdf
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -50,6 +52,7 @@ from app.services.conflict_detector import (
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.llm_adapter import LLMRequest, get_llm_adapter
 from app.services.page_indexer import create_citation_crop
+from app.services.pdf_parser import build_toc_page_chapter_map, extract_toc_outline
 
 # Deterministic alias & regex rules mapped cleanly to field_catalog.yaml keys.
 # Each entry: (field_name, [label_patterns], extraction_kind)
@@ -190,13 +193,16 @@ def _match_canonical_chapter(text: str) -> str | None:
 
 def build_document_chapter_index(
     pages_in_order: list[tuple[int, str]],
+    toc_hint_map: dict[int, str] | None = None,
 ) -> dict[int, str]:
-    """Build a `{pdf_page_index: chapter}` map by carrying canonical RHP headings forward.
+    """Build a `{pdf_page_index: chapter}` map for `section_ref` chapter lineage.
 
-    `pages_in_order` is a list of `(pdf_page_index, page_text)` sorted ascending. A page without
-    its own canonical heading inherits the most recent preceding chapter so `section_ref` reflects
-    true chapter lineage across multi-page RHP sections. Pages before any heading are left unmapped
-    (they fall back to "General Filing"), so the 3-page synthetic fixture is unaffected.
+    Precedence per page: (1) a canonical RHP heading detected in the page's own text, (2) the most
+    recent preceding text heading carried forward, then (3) the embedded PDF TOC/bookmark chapter
+    (`toc_hint_map`, from `fitz get_toc()`) for pages that have neither. Pages with no signal at all
+    are left unmapped and fall back to "General Filing". Text headings always win over the TOC, so
+    the heading-driven 3-page synthetic fixture is unaffected and the embedded TOC genuinely drives
+    `section_ref` on real RHP pages that carry no textual heading.
     """
     chapter_map: dict[int, str] = {}
     current: str | None = None
@@ -204,9 +210,31 @@ def build_document_chapter_index(
         found = _match_canonical_chapter(text)
         if found:
             current = found
-        if current is not None:
-            chapter_map[pidx] = current
+        chapter = found or current
+        if chapter is None and toc_hint_map:
+            chapter = toc_hint_map.get(pidx)
+        if chapter is not None:
+            chapter_map[pidx] = chapter
     return chapter_map
+
+
+def _embedded_toc_chapter_map(doc: DocumentRecord) -> dict[int, str]:
+    """Read the stored original PDF's embedded TOC/bookmark outline into a page->chapter map.
+
+    Returns an empty map for non-PDF docs, missing files, or PDFs without an embedded outline
+    (e.g. the synthetic fixtures), so this is a safe no-op that never fabricates chapter data.
+    """
+    file_path = getattr(doc, "file_path", None)
+    if not file_path or not str(file_path).lower().endswith(".pdf"):
+        return {}
+    path = Path(file_path)
+    if not path.exists():
+        return {}
+    try:
+        with pymupdf.open(str(path)) as fitz_doc:
+            return build_toc_page_chapter_map(extract_toc_outline(fitz_doc), fitz_doc.page_count)
+    except Exception:
+        return {}
 
 
 def _detect_page_context(text: str, chapter_hint: str | None = None) -> tuple[str, str, str]:
@@ -793,7 +821,9 @@ def run_deal_extraction(
     # Scoped selective rebuild: when `doc_ids` targets specific (dirty) documents, derive the exact
     # catalog domains they can authoritatively affect and rebuild only those, leaving all other
     # domains' extracted fields, reviewer overrides, and exceptions untouched.
-    scoped = bool(doc_ids)
+    # `doc_ids is None` => full rebuild. An explicit list (even empty, or all-invalid ids) => scoped:
+    # dirty domains resolve to a safe empty set, so nothing is deleted or rebuilt (no accidental wipe).
+    scoped = doc_ids is not None
     scoped_ids = {d for d in (doc_ids or []) if d in active_doc_ids}
     if scoped:
         dirty_domains = resolve_dirty_domains(
@@ -840,349 +870,355 @@ def run_deal_extraction(
         "LOW_CONFIDENCE_OR_TABLE",
     ]
 
-    if scoped:
-        # Delete ONLY non-overridden fields in the dirty domains (and their field-linked exceptions);
-        # every untouched domain's fields, overrides, and exceptions are preserved verbatim.
-        dirty_field_ids: set[str] = set()
-        if dirty_domains:
-            dfid_stmt = select(ExtractedField.field_id).where(
-                ExtractedField.deal_id == deal.deal_id,
-                ExtractedField.domain.in_(dirty_domains),
-            )
-            if overridden_ids:
-                dfid_stmt = dfid_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
-            dirty_field_ids = {r[0] for r in db.execute(dfid_stmt).all()}
-        if dirty_field_ids:
-            db.execute(delete(ExtractedField).where(ExtractedField.field_id.in_(dirty_field_ids)))
+    try:
+        if scoped:
+            # Delete ONLY non-overridden fields in the dirty domains (and their field-linked exceptions);
+            # every untouched domain's fields, overrides, and exceptions are preserved verbatim.
+            dirty_field_ids: set[str] = set()
+            if dirty_domains:
+                dfid_stmt = select(ExtractedField.field_id).where(
+                    ExtractedField.deal_id == deal.deal_id,
+                    ExtractedField.domain.in_(dirty_domains),
+                )
+                if overridden_ids:
+                    dfid_stmt = dfid_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
+                dirty_field_ids = {r[0] for r in db.execute(dfid_stmt).all()}
+            if dirty_field_ids:
+                db.execute(delete(ExtractedField).where(ExtractedField.field_id.in_(dirty_field_ids)))
+                db.execute(
+                    delete(ExceptionRecord).where(
+                        ExceptionRecord.deal_id == deal.deal_id,
+                        ExceptionRecord.linked_entity_id.in_(dirty_field_ids),
+                        ExceptionRecord.category.in_(_FIELD_EXC_CATEGORIES),
+                    )
+                )
+            # Document-level stale flags are recomputed from active docs each run; refresh idempotently.
             db.execute(
                 delete(ExceptionRecord).where(
                     ExceptionRecord.deal_id == deal.deal_id,
-                    ExceptionRecord.linked_entity_id.in_(dirty_field_ids),
+                    ExceptionRecord.category == "STALE_SUPERSEDED_DATA",
+                )
+            )
+            # Only refresh exposure snapshots sourced from the explicitly dirtied documents.
+            if any(d.doc_id in scoped_ids and d.doc_type == "EXPOSURE_SUMMARY" for d in active_docs):
+                db.execute(
+                    delete(ExposureSnapshot).where(
+                        ExposureSnapshot.deal_id == deal.deal_id,
+                        ExposureSnapshot.source_doc_id.in_(scoped_ids),
+                    )
+                )
+        else:
+            # Full rebuild: clear prior non-overridden Phase 2 records & exceptions before re-running.
+            del_stmt = delete(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
+            if overridden_ids:
+                del_stmt = del_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
+            db.execute(del_stmt)
+            db.execute(delete(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal.deal_id))
+            db.execute(
+                delete(ExceptionRecord).where(
+                    ExceptionRecord.deal_id == deal.deal_id,
                     ExceptionRecord.category.in_(_FIELD_EXC_CATEGORIES),
                 )
             )
-        # Document-level stale flags are recomputed from active docs each run; refresh idempotently.
-        db.execute(
-            delete(ExceptionRecord).where(
-                ExceptionRecord.deal_id == deal.deal_id,
-                ExceptionRecord.category == "STALE_SUPERSEDED_DATA",
-            )
+
+        run_id = f"run-{uuid4().hex[:10]}"
+        adapter = get_llm_adapter()
+        model_used = adapter.provider_name if use_llm_if_configured else "offline"
+        run_row = ExtractionRun(
+            run_id=run_id,
+            deal_id=deal.deal_id,
+            model_name=f"tracenote-{model_used}",
+            model_ver="phase2-v1",
+            temperature=settings.LLM_TEMPERATURE,
+            prompt_hash=hashlib.sha256(f"{deal.deal_id}:{len(active_docs)}".encode()).hexdigest(),
+            cache_hit=False,
+            scope_domains=scope_label,
         )
-        # Only refresh exposure snapshots sourced from the explicitly dirtied documents.
-        if any(d.doc_id in scoped_ids and d.doc_type == "EXPOSURE_SUMMARY" for d in active_docs):
-            db.execute(
-                delete(ExposureSnapshot).where(
-                    ExposureSnapshot.deal_id == deal.deal_id,
-                    ExposureSnapshot.source_doc_id.in_(scoped_ids),
+        db.add(run_row)
+        db.flush()
+
+        all_candidates: list[CandidateObservation] = []
+        local_only_docs: list[str] = []
+        external_llm_calls = 0
+
+        for doc in active_docs:
+            is_restricted = doc.confidentiality in RESTRICTED_CONFIDENTIALITY
+            if is_restricted:
+                local_only_docs.append(f"{doc.doc_id}:{doc.file_name} ({doc.confidentiality})")
+                db.add(
+                    AuditEvent(
+                        event_id=f"evt-{uuid4().hex[:12]}",
+                        deal_id=deal.deal_id,
+                        actor_id="system_guard",
+                        role="SYSTEM",
+                        action_type="LOCAL_ISOLATED_EXTRACTION",
+                        source_ref=f"{doc.doc_id}:{doc.file_name}",
+                        reason=(
+                            f"Strict confidentiality boundary enforced for {doc.confidentiality}; "
+                            "external LLM endpoints bypassed."
+                        ),
+                        version_tag=deal.active_ver,
+                    )
                 )
+
+            # Tier-6 sample templates remain reference-only per FINAL.pdf Section 5
+            if doc.doc_type == "SAMPLE_TEMPLATE":
+                continue
+
+            pages = list(
+                db.execute(
+                    select(DocumentPage)
+                    .where(DocumentPage.doc_id == doc.doc_id)
+                    .order_by(DocumentPage.pdf_page_index.asc())
+                )
+                .scalars()
+                .all()
             )
-    else:
-        # Full rebuild: clear prior non-overridden Phase 2 records & exceptions before re-running.
-        del_stmt = delete(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
-        if overridden_ids:
-            del_stmt = del_stmt.where(ExtractedField.field_id.notin_(overridden_ids))
-        db.execute(del_stmt)
-        db.execute(delete(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal.deal_id))
-        db.execute(
-            delete(ExceptionRecord).where(
-                ExceptionRecord.deal_id == deal.deal_id,
-                ExceptionRecord.category.in_(_FIELD_EXC_CATEGORIES),
+            pages_with_text: list[tuple[DocumentPage, str]] = []
+            page_tables: dict[str, list[list[list[str]]]] = {}
+            for page in pages:
+                page_text = ""
+                if page.text_uri:
+                    txt_path = settings.STORAGE_ROOT / page.text_uri
+                    if txt_path.exists():
+                        page_text = txt_path.read_text(encoding="utf-8")
+                pages_with_text.append((page, page_text))
+                page_tables[page.page_id] = json.loads(page.tables_json) if page.tables_json else []
+
+            # M2-M3: build a document-level chapter index so pages inherit carried-forward RHP chapter
+            # lineage instead of falling back to "General Filing". Text headings take precedence; the
+            # stored PDF's embedded TOC/bookmark outline fills heading-less pages.
+            chapter_index = build_document_chapter_index(
+                [(p.pdf_page_index, t) for p, t in pages_with_text],
+                toc_hint_map=_embedded_toc_chapter_map(doc),
             )
+
+            # Only (re)ingest exposure snapshots for a dirtied exposure doc; full runs ingest every one.
+            ingest_exposure = (not scoped) or (doc.doc_id in scoped_ids)
+
+            for page, page_text in pages_with_text:
+                tables = page_tables[page.page_id]
+
+                if doc.doc_type == "EXPOSURE_SUMMARY" and ingest_exposure:
+                    _ingest_local_exposure_snapshot(db, deal, doc, tables, page_text)
+
+                chapter_hint = chapter_index.get(page.pdf_page_index)
+                sec_ref, p_basis, p_period = _detect_page_context(page_text, chapter_hint=chapter_hint)
+                tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
+                all_candidates.extend(tbl_cands)
+
+                line_cands = _extract_from_lines(doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
+                # Avoid duplicating exact same (field_name, period, doc_id) if table already caught it cleaner
+                seen_tbl = {(c.field_name, c.period, c.doc_id) for c in tbl_cands}
+                for lc in line_cands:
+                    if (lc.field_name, lc.period, lc.doc_id) not in seen_tbl:
+                        all_candidates.append(lc)
+
+            if use_llm_if_configured and not is_restricted:
+                seen_doc = {(c.field_name, c.period) for c in all_candidates if c.doc_id == doc.doc_id}
+                llm_cands, calls_made = _optional_public_llm_candidates(doc, pages_with_text, seen_doc, spec_map)
+                all_candidates.extend(llm_cands)
+                external_llm_calls += calls_made
+
+        resolved_list, missing_list = reconcile_candidates(
+            all_candidates,
+            catalog_specs=catalog_specs,
+            confidence_threshold=threshold,
+            ratio_tol_pct=ratio_tol,
+            active_doc_ids=active_doc_ids,
         )
+        stale_flags = detect_stale_and_cutoff_docs(deal, active_docs)
 
-    run_id = f"run-{uuid4().hex[:10]}"
-    adapter = get_llm_adapter()
-    model_used = adapter.provider_name if use_llm_if_configured else "offline"
-    run_row = ExtractionRun(
-        run_id=run_id,
-        deal_id=deal.deal_id,
-        model_name=f"tracenote-{model_used}",
-        model_ver="phase2-v1",
-        temperature=settings.LLM_TEMPERATURE,
-        prompt_hash=hashlib.sha256(f"{deal.deal_id}:{len(active_docs)}".encode()).hexdigest(),
-        cache_hit=False,
-        scope_domains=scope_label,
-    )
-    db.add(run_row)
-    db.flush()
+        if scoped:
+            # Base = every field that survived the scoped deletion (overridden + untouched domains);
+            # only dirty-domain decisions below are (re)written on top.
+            surviving_fields = list(
+                db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
+                )
+                .scalars()
+                .all()
+            )
+            stored_fields: list[ExtractedField] = surviving_fields
+            skip_keys = {(f.field_name, f.period, f.acct_basis) for f in surviving_fields}
+            skip_names = {f.field_name for f in surviving_fields}
+        else:
+            stored_fields = list(preserved_fields)
+            skip_keys = preserved_keys
+            skip_names = {f.field_name for f in preserved_fields}
+        stored_exceptions: list[ExceptionRecord] = []
 
-    all_candidates: list[CandidateObservation] = []
-    local_only_docs: list[str] = []
-    external_llm_calls = 0
+        for dec in resolved_list:
+            sel = dec.selected
+            assert sel is not None
+            if scoped and sel.domain not in dirty_domains:
+                continue
+            if (sel.field_name, sel.period, sel.acct_basis) in skip_keys:
+                continue
+            fid = f"fld-{uuid4().hex[:10]}"
+            row = ExtractedField(
+                field_id=fid,
+                deal_id=deal.deal_id,
+                doc_id=sel.doc_id,
+                page_id=sel.page_id,
+                run_id=run_id,
+                field_name=sel.field_name,
+                domain=sel.domain,
+                sot_domain=sel.sot_domain,
+                is_mandatory=sel.is_mandatory,
+                missing_severity=sel.missing_severity,
+                raw_value=sel.raw_value,
+                raw_unit=sel.raw_unit,
+                norm_dec=sel.norm_dec,
+                norm_unit=sel.norm_unit,
+                period=sel.period,
+                acct_basis=sel.acct_basis,
+                section_ref=sel.section_ref,
+                pdf_page_index=sel.pdf_page_index,
+                printed_page_label=sel.printed_page_label,
+                verbatim_quote=sel.verbatim_quote,
+                crop_uri=sel.crop_uri,
+                bbox_json=sel.bbox_json,
+                extraction_method=sel.extraction_method,
+                confidence=sel.confidence,
+                confidence_basis=sel.confidence_basis,
+                val_status=dec.val_status,
+            )
+            db.add(row)
+            stored_fields.append(row)
 
-    for doc in active_docs:
-        is_restricted = doc.confidentiality in RESTRICTED_CONFIDENTIALITY
-        if is_restricted:
-            local_only_docs.append(f"{doc.doc_id}:{doc.file_name} ({doc.confidentiality})")
-            db.add(
-                AuditEvent(
-                    event_id=f"evt-{uuid4().hex[:12]}",
+            if dec.val_status == "CONFLICTING":
+                exc = ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}",
                     deal_id=deal.deal_id,
-                    actor_id="system_guard",
-                    role="SYSTEM",
-                    action_type="LOCAL_ISOLATED_EXTRACTION",
-                    source_ref=f"{doc.doc_id}:{doc.file_name}",
-                    reason=(
-                        f"Strict confidentiality boundary enforced for {doc.confidentiality}; "
-                        "external LLM endpoints bypassed."
+                    category="CONFLICTING_SOURCE_VALUES",
+                    severity="CRITICAL" if sel.missing_severity == "CRITICAL" else "HIGH",
+                    linked_entity_type="FIELD",
+                    linked_entity_id=fid,
+                    conflict_candidates_json=json.dumps(
+                        [c.to_candidate_dict() for c in dec.conflicting_candidates],
+                        ensure_ascii=False,
                     ),
-                    version_tag=deal.active_ver,
+                    trigger_detail=f"{sel.field_name} ({sel.period}): {dec.conflict_detail}",
+                    resolution_status="OPEN",
                 )
+                db.add(exc)
+                stored_exceptions.append(exc)
+            elif dec.val_status == "NEEDS_REVIEW":
+                exc = ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}",
+                    deal_id=deal.deal_id,
+                    category="LOW_CONFIDENCE_OR_TABLE",
+                    severity="MEDIUM",
+                    linked_entity_type="FIELD",
+                    linked_entity_id=fid,
+                    conflict_candidates_json=json.dumps([sel.to_candidate_dict()], ensure_ascii=False),
+                    trigger_detail=(
+                        f"{sel.field_name} confidence {sel.confidence:.2f} < {threshold:.2f} provisional threshold."
+                    ),
+                    resolution_status="OPEN",
+                )
+                db.add(exc)
+                stored_exceptions.append(exc)
+
+        for mdec in missing_list:
+            spec = mdec.spec
+            assert spec is not None
+            if scoped and spec.domain not in dirty_domains:
+                continue
+            if spec.name in skip_names:
+                continue
+            fid = f"fld-{uuid4().hex[:10]}"
+            row = ExtractedField(
+                field_id=fid,
+                deal_id=deal.deal_id,
+                doc_id=None,
+                page_id=None,
+                run_id=run_id,
+                field_name=spec.name,
+                domain=spec.domain,
+                sot_domain=get_domain_to_sot_route(spec.domain),
+                is_mandatory=True,
+                missing_severity=spec.severity,
+                raw_value=None,
+                raw_unit=spec.unit,
+                norm_dec=None,
+                norm_unit=spec.unit,
+                period="IPO_OFFER",
+                acct_basis="NOT_APPLICABLE",
+                section_ref=spec.target_chapter,
+                pdf_page_index=None,
+                printed_page_label=None,
+                verbatim_quote=None,
+                crop_uri=None,
+                extraction_method="NOT_FOUND",
+                confidence=0.0,
+                confidence_basis="No verified evidence found across active deal documents.",
+                val_status=mdec.val_status,
             )
+            db.add(row)
+            stored_fields.append(row)
 
-        # Tier-6 sample templates remain reference-only per FINAL.pdf Section 5
-        if doc.doc_type == "SAMPLE_TEMPLATE":
-            continue
-
-        pages = list(
-            db.execute(
-                select(DocumentPage)
-                .where(DocumentPage.doc_id == doc.doc_id)
-                .order_by(DocumentPage.pdf_page_index.asc())
-            )
-            .scalars()
-            .all()
-        )
-        pages_with_text: list[tuple[DocumentPage, str]] = []
-        page_tables: dict[str, list[list[list[str]]]] = {}
-        for page in pages:
-            page_text = ""
-            if page.text_uri:
-                txt_path = settings.STORAGE_ROOT / page.text_uri
-                if txt_path.exists():
-                    page_text = txt_path.read_text(encoding="utf-8")
-            pages_with_text.append((page, page_text))
-            page_tables[page.page_id] = json.loads(page.tables_json) if page.tables_json else []
-
-        # M2-M3: build a document-level chapter index so pages inherit carried-forward RHP chapter
-        # lineage instead of falling back to "General Filing".
-        chapter_index = build_document_chapter_index(
-            [(p.pdf_page_index, t) for p, t in pages_with_text]
-        )
-
-        # Only (re)ingest exposure snapshots for a dirtied exposure doc; full runs ingest every one.
-        ingest_exposure = (not scoped) or (doc.doc_id in scoped_ids)
-
-        for page, page_text in pages_with_text:
-            tables = page_tables[page.page_id]
-
-            if doc.doc_type == "EXPOSURE_SUMMARY" and ingest_exposure:
-                _ingest_local_exposure_snapshot(db, deal, doc, tables, page_text)
-
-            chapter_hint = chapter_index.get(page.pdf_page_index)
-            sec_ref, p_basis, p_period = _detect_page_context(page_text, chapter_hint=chapter_hint)
-            tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
-            all_candidates.extend(tbl_cands)
-
-            line_cands = _extract_from_lines(doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
-            # Avoid duplicating exact same (field_name, period, doc_id) if table already caught it cleaner
-            seen_tbl = {(c.field_name, c.period, c.doc_id) for c in tbl_cands}
-            for lc in line_cands:
-                if (lc.field_name, lc.period, lc.doc_id) not in seen_tbl:
-                    all_candidates.append(lc)
-
-        if use_llm_if_configured and not is_restricted:
-            seen_doc = {(c.field_name, c.period) for c in all_candidates if c.doc_id == doc.doc_id}
-            llm_cands, calls_made = _optional_public_llm_candidates(doc, pages_with_text, seen_doc, spec_map)
-            all_candidates.extend(llm_cands)
-            external_llm_calls += calls_made
-
-    resolved_list, missing_list = reconcile_candidates(
-        all_candidates,
-        catalog_specs=catalog_specs,
-        confidence_threshold=threshold,
-        ratio_tol_pct=ratio_tol,
-        active_doc_ids=active_doc_ids,
-    )
-    stale_flags = detect_stale_and_cutoff_docs(deal, active_docs)
-
-    if scoped:
-        # Base = every field that survived the scoped deletion (overridden + untouched domains);
-        # only dirty-domain decisions below are (re)written on top.
-        surviving_fields = list(
-            db.execute(
-                select(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)
-            )
-            .scalars()
-            .all()
-        )
-        stored_fields: list[ExtractedField] = surviving_fields
-        skip_keys = {(f.field_name, f.period, f.acct_basis) for f in surviving_fields}
-        skip_names = {f.field_name for f in surviving_fields}
-    else:
-        stored_fields = list(preserved_fields)
-        skip_keys = preserved_keys
-        skip_names = {f.field_name for f in preserved_fields}
-    stored_exceptions: list[ExceptionRecord] = []
-
-    for dec in resolved_list:
-        sel = dec.selected
-        assert sel is not None
-        if scoped and sel.domain not in dirty_domains:
-            continue
-        if (sel.field_name, sel.period, sel.acct_basis) in skip_keys:
-            continue
-        fid = f"fld-{uuid4().hex[:10]}"
-        row = ExtractedField(
-            field_id=fid,
-            deal_id=deal.deal_id,
-            doc_id=sel.doc_id,
-            page_id=sel.page_id,
-            run_id=run_id,
-            field_name=sel.field_name,
-            domain=sel.domain,
-            sot_domain=sel.sot_domain,
-            is_mandatory=sel.is_mandatory,
-            missing_severity=sel.missing_severity,
-            raw_value=sel.raw_value,
-            raw_unit=sel.raw_unit,
-            norm_dec=sel.norm_dec,
-            norm_unit=sel.norm_unit,
-            period=sel.period,
-            acct_basis=sel.acct_basis,
-            section_ref=sel.section_ref,
-            pdf_page_index=sel.pdf_page_index,
-            printed_page_label=sel.printed_page_label,
-            verbatim_quote=sel.verbatim_quote,
-            crop_uri=sel.crop_uri,
-            bbox_json=sel.bbox_json,
-            extraction_method=sel.extraction_method,
-            confidence=sel.confidence,
-            confidence_basis=sel.confidence_basis,
-            val_status=dec.val_status,
-        )
-        db.add(row)
-        stored_fields.append(row)
-
-        if dec.val_status == "CONFLICTING":
             exc = ExceptionRecord(
                 exception_id=f"exc-{uuid4().hex[:10]}",
                 deal_id=deal.deal_id,
-                category="CONFLICTING_SOURCE_VALUES",
-                severity="CRITICAL" if sel.missing_severity == "CRITICAL" else "HIGH",
+                category="MISSING_MANDATORY_FIELD",
+                severity="CRITICAL" if spec.severity == "CRITICAL" else "LOW",
                 linked_entity_type="FIELD",
                 linked_entity_id=fid,
-                conflict_candidates_json=json.dumps(
-                    [c.to_candidate_dict() for c in dec.conflicting_candidates],
-                    ensure_ascii=False,
-                ),
-                trigger_detail=f"{sel.field_name} ({sel.period}): {dec.conflict_detail}",
-                resolution_status="OPEN",
-            )
-            db.add(exc)
-            stored_exceptions.append(exc)
-        elif dec.val_status == "NEEDS_REVIEW":
-            exc = ExceptionRecord(
-                exception_id=f"exc-{uuid4().hex[:10]}",
-                deal_id=deal.deal_id,
-                category="LOW_CONFIDENCE_OR_TABLE",
-                severity="MEDIUM",
-                linked_entity_type="FIELD",
-                linked_entity_id=fid,
-                conflict_candidates_json=json.dumps([sel.to_candidate_dict()], ensure_ascii=False),
-                trigger_detail=(
-                    f"{sel.field_name} confidence {sel.confidence:.2f} < {threshold:.2f} provisional threshold."
-                ),
+                conflict_candidates_json="[]",
+                trigger_detail=f"{spec.name} ({spec.domain}) absent across active SOT documents -> [DATA UNAVAILABLE].",
                 resolution_status="OPEN",
             )
             db.add(exc)
             stored_exceptions.append(exc)
 
-    for mdec in missing_list:
-        spec = mdec.spec
-        assert spec is not None
-        if scoped and spec.domain not in dirty_domains:
-            continue
-        if spec.name in skip_names:
-            continue
-        fid = f"fld-{uuid4().hex[:10]}"
-        row = ExtractedField(
-            field_id=fid,
-            deal_id=deal.deal_id,
-            doc_id=None,
-            page_id=None,
-            run_id=run_id,
-            field_name=spec.name,
-            domain=spec.domain,
-            sot_domain=get_domain_to_sot_route(spec.domain),
-            is_mandatory=True,
-            missing_severity=spec.severity,
-            raw_value=None,
-            raw_unit=spec.unit,
-            norm_dec=None,
-            norm_unit=spec.unit,
-            period="IPO_OFFER",
-            acct_basis="NOT_APPLICABLE",
-            section_ref=spec.target_chapter,
-            pdf_page_index=None,
-            printed_page_label=None,
-            verbatim_quote=None,
-            crop_uri=None,
-            extraction_method="NOT_FOUND",
-            confidence=0.0,
-            confidence_basis="No verified evidence found across active deal documents.",
-            val_status=mdec.val_status,
-        )
-        db.add(row)
-        stored_fields.append(row)
+        for sf in stale_flags:
+            exc = ExceptionRecord(
+                exception_id=f"exc-{uuid4().hex[:10]}",
+                deal_id=deal.deal_id,
+                category="STALE_SUPERSEDED_DATA",
+                severity=sf.severity,
+                linked_entity_type="DOCUMENT",
+                linked_entity_id=sf.doc_id,
+                conflict_candidates_json="[]",
+                trigger_detail=sf.detail,
+                resolution_status="OPEN",
+            )
+            db.add(exc)
+            stored_exceptions.append(exc)
 
-        exc = ExceptionRecord(
-            exception_id=f"exc-{uuid4().hex[:10]}",
-            deal_id=deal.deal_id,
-            category="MISSING_MANDATORY_FIELD",
-            severity="CRITICAL" if spec.severity == "CRITICAL" else "LOW",
-            linked_entity_type="FIELD",
-            linked_entity_id=fid,
-            conflict_candidates_json="[]",
-            trigger_detail=f"{spec.name} ({spec.domain}) absent across active SOT documents -> [DATA UNAVAILABLE].",
-            resolution_status="OPEN",
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        run_row.duration_ms = duration_ms
+        db.add(
+            AuditEvent(
+                event_id=f"evt-{uuid4().hex[:12]}",
+                deal_id=deal.deal_id,
+                actor_id=actor_id,
+                role="ANALYST",
+                action_type="EXTRACTION_RUN_COMPLETED",
+                source_ref=f"{run_id} ({len(active_docs)} docs)",
+                after_json=json.dumps(
+                    {
+                        "populated_records": len(resolved_list),
+                        "missing_records": len(missing_list),
+                        "exceptions": len(stored_exceptions),
+                        "external_llm_calls": external_llm_calls,
+                        "local_only_docs": len(local_only_docs),
+                        "scope_domains": scope_label,
+                    }
+                ),
+                reason=(
+                    "Completed Phase 2 cited extraction and conflict detection"
+                    + (f" (selective rebuild: {scope_label})" if scoped else "")
+                ),
+                version_tag=deal.active_ver,
+            )
         )
-        db.add(exc)
-        stored_exceptions.append(exc)
-
-    for sf in stale_flags:
-        exc = ExceptionRecord(
-            exception_id=f"exc-{uuid4().hex[:10]}",
-            deal_id=deal.deal_id,
-            category="STALE_SUPERSEDED_DATA",
-            severity=sf.severity,
-            linked_entity_type="DOCUMENT",
-            linked_entity_id=sf.doc_id,
-            conflict_candidates_json="[]",
-            trigger_detail=sf.detail,
-            resolution_status="OPEN",
-        )
-        db.add(exc)
-        stored_exceptions.append(exc)
-
-    duration_ms = int((time.perf_counter() - started) * 1000)
-    run_row.duration_ms = duration_ms
-    db.add(
-        AuditEvent(
-            event_id=f"evt-{uuid4().hex[:12]}",
-            deal_id=deal.deal_id,
-            actor_id=actor_id,
-            role="ANALYST",
-            action_type="EXTRACTION_RUN_COMPLETED",
-            source_ref=f"{run_id} ({len(active_docs)} docs)",
-            after_json=json.dumps(
-                {
-                    "populated_records": len(resolved_list),
-                    "missing_records": len(missing_list),
-                    "exceptions": len(stored_exceptions),
-                    "external_llm_calls": external_llm_calls,
-                    "local_only_docs": len(local_only_docs),
-                    "scope_domains": scope_label,
-                }
-            ),
-            reason=(
-                "Completed Phase 2 cited extraction and conflict detection"
-                + (f" (selective rebuild: {scope_label})" if scoped else "")
-            ),
-            version_tag=deal.active_ver,
-        )
-    )
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     coverage = build_coverage_summary(
         stored_fields=stored_fields,
