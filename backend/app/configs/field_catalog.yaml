@@ -105,3 +105,24 @@ domains:
       - { name: "anchor_per_investor_shares", severity: "CRITICAL", unit: "SHARES" }
       - { name: "anchor_category_split", severity: "NON-CRITICAL", unit: "TEXT" }
       - { name: "anchor_terms_summary", severity: "NON-CRITICAL", unit: "TEXT" }
+
+# Conditional Stage B / Post-Listing metadata from FINAL_AUREKA_PROPOSAL.pdf Table 4.1 (p. 6).
+# Isolated strictly outside `domains` so the provisional 70-field Pre-IC denominator and mandatory
+# Pre-IC missing-field exception logic remain unaffected until Day-1 Detailed Data Doc reconciliation.
+conditional_stage_b_fields:
+  excluded_from_pre_ic_denominator: true
+  triggers_pre_ic_missing_exception: false
+  fields:
+    - name: "listing_date"
+      domain: "market_liquidity"
+      active_stage: "POST_LISTING"
+      severity_when_active: "NON-CRITICAL"
+      unit: "DATE"
+      proposal_ref: "FINAL_AUREKA_PROPOSAL.pdf Table 4.1 p.6"
+    - name: "post_listing_price_stage_b"
+      domain: "market_liquidity"
+      active_stage: "POST_LISTING"
+      severity_in_catalog: "NON-CRITICAL"
+      severity_when_active: "CRITICAL"
+      unit: "INR"
+      proposal_ref: "FINAL_AUREKA_PROPOSAL.pdf Table 4.1 p.6"

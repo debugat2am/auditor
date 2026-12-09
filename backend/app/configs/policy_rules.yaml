@@ -103,12 +103,13 @@ rules:
     on_unverified: "MANUAL_REVIEW"
 
   - rule_id: "PC-08_10"
-    name: "Issuer, Annual & Overall Exposure Limits"
+    name: "Issuer, Instrument, Annual & Overall Exposure Limits"
     lifecycle_stage: "PRE_IC"
-    uc2_verbatim_rule: "Issuer, annual & overall exposure limits with utilisation and headroom"
+    uc2_verbatim_rule: "Issuer, instrument, annual & overall exposure limits with utilisation and headroom"
     clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
     clause_verified_by_human: false
     proposed_config_options:
       formula: "headroom = policy_limit - (existing_util + proposed_ticket) >= 0"
+      per_limit_fields: ["issuer_limit_cr", "instrument_limit_cr", "annual_limit_cr", "overall_limit_cr"]
       stale_exposure_cutoff_ref: "2026-09-30"
     on_unverified: "MANUAL_REVIEW"
