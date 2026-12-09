@@ -943,3 +943,118 @@ def test_unit2a_embedded_pdf_toc_drives_section_ref_downstream(tmp_path: Path, m
             assert lit.section_ref == "Risk Factors"
     finally:
         eng.dispose()
+
+
+def test_unit2a_embedded_toc_boundary_overrides_stale_carried_text_heading() -> None:
+    """TOC precedence: a NEW embedded-TOC chapter boundary on a heading-less page overrides a stale
+    carried-forward textual heading, while a genuine textual heading on the page still wins over the
+    TOC. Multi-page, multi-chapter."""
+    # Embedded TOC: "Risk Factors" covers p1, "Objects of the Offer" starts at p2 (covers p2-p4).
+    toc_hint_map = {
+        1: "Risk Factors",
+        2: "Objects of the Offer",
+        3: "Objects of the Offer",
+        4: "Objects of the Offer",
+    }
+    index = build_document_chapter_index(
+        [
+            (1, "=== Risk Factors ===\nconcentration risk"),  # textual heading
+            (2, "continuation body with no canonical heading"),  # heading-less -> TOC boundary
+            (3, "more body, still no canonical heading"),  # heading-less -> carried
+            (4, "=== Terms of the Issue ===\nallotment terms"),  # textual heading wins over TOC
+        ],
+        toc_hint_map=toc_hint_map,
+    )
+    assert index[1] == "Risk Factors"  # own textual heading
+    # NEW TOC boundary at p2 overrides the stale carried-forward "Risk Factors".
+    assert index[2] == "Objects of the Offer"
+    assert index[3] == "Objects of the Offer"  # carried forward (TOC unchanged, no new boundary)
+    # Genuine textual heading on p4 retains precedence over the TOC's "Objects of the Offer".
+    assert index[4] == "Terms of the Issue"
+
+    # Control: with no TOC, behavior is pure text carry-forward (stale heading persists) — unchanged.
+    no_toc = build_document_chapter_index(
+        [
+            (1, "=== Risk Factors ==="),
+            (2, "heading-less body"),
+            (3, "heading-less body"),
+        ]
+    )
+    assert no_toc == {1: "Risk Factors", 2: "Risk Factors", 3: "Risk Factors"}
+
+
+def test_unit2a_failed_full_rebuild_rolls_back_exposure_and_extraction_run_records(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Transaction boundary (full path): a failure mid full-rebuild rolls back ALL mutations,
+    including exposure snapshots (deleted + re-ingested) and the ExtractionRun record, not just
+    extracted fields and exceptions."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2A FullRollback Ltd")
+
+        with sf() as db:
+            before_fields = {
+                f.field_id
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+            }
+            before_exc = {
+                e.exception_id
+                for e in db.execute(
+                    select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+                ).scalars().all()
+            }
+            before_exposure = {
+                s.snapshot_id
+                for s in db.execute(
+                    select(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal_id)
+                ).scalars().all()
+            }
+            before_runs = len(
+                db.execute(select(ExtractionRun).where(ExtractionRun.deal_id == deal_id)).scalars().all()
+            )
+            assert before_exposure and before_runs >= 1  # fixture has exposure + the initial run
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("injected reconciliation failure (full rebuild)")
+
+        monkeypatch.setattr("app.services.extractor.reconcile_candidates", _boom)
+
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            # Full rebuild (doc_ids=None): deletes + re-ingests exposure and adds a run row BEFORE
+            # reconciliation fails, exercising rollback of those record types.
+            with pytest.raises(RuntimeError, match="full rebuild"):
+                run_deal_extraction(db=db, deal=deal)
+
+        with sf() as db:
+            after_fields = {
+                f.field_id
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+            }
+            after_exc = {
+                e.exception_id
+                for e in db.execute(
+                    select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+                ).scalars().all()
+            }
+            after_exposure = {
+                s.snapshot_id
+                for s in db.execute(
+                    select(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal_id)
+                ).scalars().all()
+            }
+            after_runs = len(
+                db.execute(select(ExtractionRun).where(ExtractionRun.deal_id == deal_id)).scalars().all()
+            )
+            assert after_fields == before_fields
+            assert after_exc == before_exc
+            assert after_exposure == before_exposure  # exposure delete+re-ingest fully rolled back
+            assert after_runs == before_runs  # the failed run's ExtractionRun row rolled back
+    finally:
+        eng.dispose()

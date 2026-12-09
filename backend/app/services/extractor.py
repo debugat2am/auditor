@@ -197,24 +197,34 @@ def build_document_chapter_index(
 ) -> dict[int, str]:
     """Build a `{pdf_page_index: chapter}` map for `section_ref` chapter lineage.
 
-    Precedence per page: (1) a canonical RHP heading detected in the page's own text, (2) the most
-    recent preceding text heading carried forward, then (3) the embedded PDF TOC/bookmark chapter
-    (`toc_hint_map`, from `fitz get_toc()`) for pages that have neither. Pages with no signal at all
-    are left unmapped and fall back to "General Filing". Text headings always win over the TOC, so
-    the heading-driven 3-page synthetic fixture is unaffected and the embedded TOC genuinely drives
-    `section_ref` on real RHP pages that carry no textual heading.
+    Precedence per page:
+      1. A canonical RHP heading in the page's own text always wins.
+      2. Otherwise, if the embedded PDF TOC marks a NEW chapter boundary starting on this page
+         (`toc_hint_map[pidx] != toc_hint_map[pidx-1]`, or it is the first chapter signal seen), the
+         TOC chapter is adopted — overriding any stale carried-forward heading so a new chapter
+         begins correctly even on a heading-less page.
+      3. Otherwise the current chapter (text- or TOC-derived) is carried forward unchanged.
+    Pages before any signal stay unmapped and fall back to "General Filing". Because a TOC boundary
+    is only adopted when it actually changes, text-heading-driven docs (incl. the synthetic fixture,
+    which has no TOC) are unaffected, while a real RHP's TOC starts the right chapter on pages that
+    carry no textual heading.
     """
     chapter_map: dict[int, str] = {}
     current: str | None = None
     for pidx, text in sorted(pages_in_order, key=lambda e: e[0]):
         found = _match_canonical_chapter(text)
+        toc_here = toc_hint_map.get(pidx) if toc_hint_map else None
+        toc_prev = toc_hint_map.get(pidx - 1) if toc_hint_map else None
         if found:
+            # (1) A genuine textual heading on the page always wins.
             current = found
-        chapter = found or current
-        if chapter is None and toc_hint_map:
-            chapter = toc_hint_map.get(pidx)
-        if chapter is not None:
-            chapter_map[pidx] = chapter
+        elif toc_here is not None and (toc_here != toc_prev or current is None):
+            # (2) A new embedded-TOC chapter boundary begins here (or first signal); adopt it,
+            # overriding any stale carried-forward heading.
+            current = toc_here
+        # (3) else: carry the current chapter forward unchanged.
+        if current is not None:
+            chapter_map[pidx] = current
     return chapter_map
 
 
