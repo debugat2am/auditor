@@ -109,6 +109,73 @@ def build_toc_page_chapter_map(
     return page_map
 
 
+# A genuine summation row is labelled *exactly* "Total"/"Sub-total"/"Grand Total" (optionally with
+# trailing punctuation). This must NOT match line items that merely start with "Total" such as
+# "Total Debt", "Total Assets", or "Total Liabilities", which are not sums of the other rows.
+_TOTAL_ROW_RE = re.compile(r"^\s*(?:grand\s+|sub[\s-]*)?total\s*[:.]?\s*$", re.IGNORECASE)
+_AMBIG_NUMERIC_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+
+
+def _ambig_parse_number(cell: str) -> float | None:
+    m = _AMBIG_NUMERIC_RE.search((cell or "").replace(",", ""))
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+
+def detect_table_ambiguity(rows: list[list[str]]) -> tuple[bool, str]:
+    """Return `(is_ambiguous, reason)` for a cleaned pdfplumber table (list of row cell-lists).
+
+    Flags only genuinely ambiguous structures and never a clean table merely for lacking a Total row:
+      * Jagged rows — a non-empty data row whose cell count differs from the header width.
+      * Degenerate header — fewer than 2 non-empty header cells.
+      * Mismatched Total — a `Total`/`Sub-total` row whose value in a numeric column does not reconcile
+        (beyond a small tolerance) with the sum of that column's non-total component rows.
+    """
+    if len(rows) < 2:
+        return False, ""
+    header = [c.strip() for c in rows[0]]
+    width = len(header)
+    data_rows = rows[1:]
+
+    if sum(1 for c in header if c) < 2:
+        return True, "degenerate/blank header (fewer than 2 labelled columns)"
+
+    for r in data_rows:
+        if any(c.strip() for c in r) and len(r) != width:
+            return True, f"jagged row width {len(r)} != header width {width}"
+
+    # Mismatched Total-row reconciliation (only when an explicit total row is present).
+    total_idx = next(
+        (i for i, r in enumerate(data_rows) if r and _TOTAL_ROW_RE.match(r[0].strip())), None
+    )
+    if total_idx is not None:
+        component_rows = [r for i, r in enumerate(data_rows) if i != total_idx]
+        total_row = data_rows[total_idx]
+        for col in range(1, width):
+            total_val = _ambig_parse_number(total_row[col]) if col < len(total_row) else None
+            if total_val is None:
+                continue
+            comps = [
+                _ambig_parse_number(r[col])
+                for r in component_rows
+                if col < len(r) and _ambig_parse_number(r[col]) is not None
+            ]
+            if not comps:
+                continue
+            comp_sum = sum(comps)  # type: ignore[arg-type]
+            tol = max(0.01, abs(total_val) * 0.005)
+            if abs(comp_sum - total_val) > tol:
+                return (
+                    True,
+                    f"Total row column {col} = {total_val} does not reconcile with component sum {comp_sum}",
+                )
+    return False, ""
+
+
 def _render_text_preview_png(title: str, text: str) -> bytes:
     """Create a legible PNG preview image for text/CSV/XLSX inputs so every page is visually inspectable."""
     img = Image.new("RGB", (1000, 700), color=(255, 255, 255))

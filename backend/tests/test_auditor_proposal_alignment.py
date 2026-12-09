@@ -1058,3 +1058,359 @@ def test_unit2a_failed_full_rebuild_rolls_back_exposure_and_extraction_run_recor
             assert after_runs == before_runs  # the failed run's ExtractionRun row rolled back
     finally:
         eng.dispose()
+
+
+# ===========================================================================
+# Wave 2 — Unit 2B: ambiguous-table gate (GAP-04), 11 LABEL_PATTERNS (GAP-09),
+#                   EPS basis tagging, conditional listing_date, auxiliary extractors
+# ===========================================================================
+
+from app.services.extractor import (  # noqa: E402
+    AUXILIARY_SPECS,
+    LABEL_PATTERNS,
+    _AUXILIARY_FIELD_NAMES,
+    _detect_eps_basis,
+)
+from app.services.pdf_parser import detect_table_ambiguity  # noqa: E402
+from app.services.synthetic_bundle import _draw_vector_table  # noqa: E402
+
+
+def _build_pdf_with_table(lines: list[str], table_rows: list[list[str]]) -> bytes:
+    """Build a 1-page digital PDF with some text lines and one ruled table pdfplumber can read."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    y = 55
+    for ln in lines:
+        page.insert_text((42, y), ln, fontsize=10, color=(0, 0, 0))
+        y += 16
+    _draw_vector_table(
+        page=page, x0=42, y0=y + 10, col_widths=[230, 110], row_height=22, rows=table_rows
+    )
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_unit2b_detect_table_ambiguity_clean_vs_ambiguous() -> None:
+    """GAP-04 structural detection: clean tables (incl. a 'Total Debt' line item and tables with no
+    Total row) are NOT flagged; jagged / blank-header / mismatched-Total tables ARE flagged."""
+    clean_multi = [
+        ["Metric (INR Million)", "FY24", "FY25", "FY26"],
+        ["Revenue from Operations", "1850.00", "2420.00", "3100.00"],
+        ["EBITDA", "370.00", "510.00", "680.00"],
+        ["Total Debt", "310.00", "275.00", "240.00"],  # line item, NOT a summation row
+    ]
+    assert detect_table_ambiguity(clean_multi)[0] is False
+    assert detect_table_ambiguity([["Metric", "Value"], ["EBITDA", "680.00"]])[0] is False  # no Total row
+    assert detect_table_ambiguity([["A", "B", "C"], ["x", "1", "2"], ["y", "1"]])[0] is True  # jagged
+    assert detect_table_ambiguity([["", ""], ["EBITDA", "680"]])[0] is True  # degenerate header
+    mismatched = [["Metric", "Amount"], ["Revenue", "3100"], ["EBITDA", "680"], ["Total", "9999"]]
+    assert detect_table_ambiguity(mismatched)[0] is True  # 3100+680 != 9999
+    reconciled = [["Metric", "Amount"], ["Revenue", "3100"], ["EBITDA", "680"], ["Total", "3780"]]
+    assert detect_table_ambiguity(reconciled)[0] is False  # correct Total
+
+
+def test_unit2b_ambiguous_table_gate_end_to_end_high_exception_and_crop(tmp_path, monkeypatch) -> None:
+    """GAP-04 end-to-end: a mismatched-Total table drops confidence < 0.85, sets
+    AMBIGUOUS_TABLE_REVIEW, attaches a crop, and emits a HIGH LOW_CONFIDENCE_OR_TABLE exception."""
+    pdf = _build_pdf_with_table(
+        ["=== SYNTHETIC AMBIGUOUS TABLE TEST (NOT REAL DATA) ===", "Issuer Legal Name: Synthetic Ambiguous Ltd"],
+        [
+            ["Metric", "Amount (INR Mn)"],
+            ["Revenue from Operations", "3100.00"],
+            ["EBITDA", "680.00"],
+            ["Total", "9999.00"],  # mismatched: 3100 + 680 != 9999
+        ],
+    )
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={
+                    "issuer_name": "Synthetic Ambiguous Ltd",
+                    "segment": "MAINBOARD",
+                    "offer_type": "MIXED",
+                    "appraisal_as_of_date": "2026-10-15",
+                    "prepared_by": "unit2b_test",
+                    "is_synthetic_demo": False,
+                },
+            ).json()
+            deal_id = c["deal_id"]
+            up = client.post(
+                f"/api/cases/{deal_id}/documents",
+                files={"file": ("ambiguous_table.pdf", pdf, "application/pdf")},
+                data={"doc_type": "RHP", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-08"},
+            )
+            assert up.status_code == 201, up.text
+            assert client.post(f"/api/cases/{deal_id}/extract", json={}).status_code == 200
+
+        with sf() as db:
+            amb_fields = [
+                f
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+                if f.confidence_basis and "AMBIGUOUS_TABLE_REVIEW" in f.confidence_basis
+            ]
+            assert amb_fields, "expected at least one field flagged AMBIGUOUS_TABLE_REVIEW"
+            for f in amb_fields:
+                assert f.confidence < 0.85
+                assert f.val_status == "NEEDS_REVIEW"
+                assert f.crop_uri  # relevant PNG crop attached
+            high_excs = [
+                e
+                for e in db.execute(
+                    select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+                ).scalars().all()
+                if e.category == "LOW_CONFIDENCE_OR_TABLE" and e.severity == "HIGH"
+            ]
+            assert high_excs, "expected a HIGH LOW_CONFIDENCE_OR_TABLE exception"
+            assert any("AMBIGUOUS_TABLE_REVIEW" in e.trigger_detail for e in high_excs)
+    finally:
+        eng.dispose()
+
+
+def test_unit2b_clean_synthetic_tables_unaffected(tmp_path, monkeypatch) -> None:
+    """GAP-04 no-false-positive: the clean synthetic Aero Optics financial table keeps confidence
+    >= 0.85 and raises zero AMBIGUOUS_TABLE_REVIEW exceptions."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2B Clean Ltd")
+        with sf() as db:
+            fields = list(
+                db.execute(select(ExtractedField).where(ExtractedField.deal_id == deal_id)).scalars().all()
+            )
+            fin = [f for f in fields if f.field_name in {"ebitda", "revenue_from_operations", "pat"} and f.raw_value]
+            assert fin, "synthetic financials should extract"
+            assert all(f.confidence >= 0.85 for f in fin)
+            assert all(not (f.confidence_basis and "AMBIGUOUS_TABLE_REVIEW" in f.confidence_basis) for f in fields)
+            excs = db.execute(
+                select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+            ).scalars().all()
+            assert not any("AMBIGUOUS_TABLE_REVIEW" in (e.trigger_detail or "") for e in excs)
+    finally:
+        eng.dispose()
+
+
+def test_unit2b_all_70_catalog_fields_patterned_with_exactly_11_additions() -> None:
+    """GAP-09: 70/70 catalog coverage via exactly the 11 new NON-CRITICAL patterns, no duplicates,
+    no catalog mutation, auxiliary/listing fields kept OUT of the 70-field catalog."""
+    catalog = {s.name for s in get_field_catalog()}
+    assert len(catalog) == 70
+    pattern_fields = [e[0] for e in LABEL_PATTERNS]
+    catalog_patterned = [f for f in pattern_fields if f in catalog]
+    assert len(catalog_patterned) == len(set(catalog_patterned)) == 70  # all 70 covered, no dups
+    assert catalog.issubset(set(pattern_fields))
+
+    eleven = {
+        "working_capital_days", "asset_turnover", "operating_cash_flow", "peer_snapshot_timestamp",
+        "peer_market_cap", "promoter_selling_rationale", "governance_notes", "deployment_schedule",
+        "general_corporate_purpose_pct", "anchor_category_split", "anchor_terms_summary",
+    }
+    assert eleven.issubset(catalog)
+    assert eleven.issubset(set(pattern_fields))
+    # The 11 remain NON-CRITICAL (severities unchanged, no catalog mutation).
+    sev = {s.name: s.severity for s in get_field_catalog()}
+    assert all(sev[name] == "NON-CRITICAL" for name in eleven)
+    # Auxiliary + conditional listing_date are NOT part of the 70-field catalog.
+    assert _AUXILIARY_FIELD_NAMES.isdisjoint(catalog)
+    assert "listing_date" in _AUXILIARY_FIELD_NAMES and "listing_date" not in catalog
+
+
+def test_unit2b_eps_basis_detection_and_separation(tmp_path, monkeypatch) -> None:
+    """EPS basis: _detect_eps_basis classifies cleanly, and Basic vs Diluted EPS are stored as
+    SEPARATE records (never cross-compared into a conflict); ambiguous basis is UNKNOWN."""
+    assert _detect_eps_basis("Basic EPS: INR 9.80") == "BASIC"
+    assert _detect_eps_basis("Diluted EPS: INR 9.50") == "DILUTED"
+    assert _detect_eps_basis("EPS: 9.80") == "UNKNOWN"
+    assert _detect_eps_basis("Basic/Diluted EPS: 9.80") == "UNKNOWN"
+
+    pdf = _build_pdf(
+        [
+            [
+                "=== Restated Financial Information (CONSOLIDATED) ===",
+                "Issuer Legal Name: Synthetic EPS Co",
+                "Basic EPS: INR 9.80",
+                "Diluted EPS: INR 9.50",
+            ]
+        ]
+    )
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={
+                    "issuer_name": "Synthetic EPS Co",
+                    "segment": "MAINBOARD",
+                    "offer_type": "MIXED",
+                    "appraisal_as_of_date": "2026-10-15",
+                    "prepared_by": "unit2b_test",
+                    "is_synthetic_demo": False,
+                },
+            ).json()
+            deal_id = c["deal_id"]
+            up = client.post(
+                f"/api/cases/{deal_id}/documents",
+                files={"file": ("eps_rhp.pdf", pdf, "application/pdf")},
+                data={"doc_type": "RHP", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-08"},
+            )
+            assert up.status_code == 201, up.text
+            assert client.post(f"/api/cases/{deal_id}/extract", json={}).status_code == 200
+
+        with sf() as db:
+            eps_rows = [
+                f
+                for f in db.execute(
+                    select(ExtractedField).where(
+                        ExtractedField.deal_id == deal_id,
+                        ExtractedField.field_name == "eps_basic_or_diluted",
+                    )
+                ).scalars().all()
+                if f.raw_value is not None
+            ]
+            bases = {f.eps_basis for f in eps_rows}
+            assert {"BASIC", "DILUTED"}.issubset(bases)  # kept separate, both present
+            # Separate EPS bases must NOT be flagged as a conflict against each other.
+            conflicts = [
+                e
+                for e in db.execute(
+                    select(ExceptionRecord).where(
+                        ExceptionRecord.deal_id == deal_id,
+                        ExceptionRecord.category == "CONFLICTING_SOURCE_VALUES",
+                    )
+                ).scalars().all()
+                if "eps" in (e.trigger_detail or "").lower()
+            ]
+            assert not conflicts
+    finally:
+        eng.dispose()
+
+
+def test_unit2b_conditional_listing_date_only_from_valid_evidence(tmp_path, monkeypatch) -> None:
+    """listing_date is extracted ONLY from a genuine listing-date statement; it is never inferred
+    from an unrelated bid date, and stays absent (not fabricated) when unavailable."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            # (a) Valid evidence present.
+            c1 = client.post(
+                "/api/cases",
+                json={"issuer_name": "Synthetic Listed Co", "segment": "MAINBOARD", "offer_type": "OFS",
+                      "appraisal_as_of_date": "2026-10-25", "prepared_by": "unit2b_test", "is_synthetic_demo": False},
+            ).json()
+            d1 = c1["deal_id"]
+            pdf_listed = _build_pdf([["Issuer Legal Name: Synthetic Listed Co", "Listing Date: 2026-10-20"]])
+            assert client.post(
+                f"/api/cases/{d1}/documents",
+                files={"file": ("listed.pdf", pdf_listed, "application/pdf")},
+                data={"doc_type": "EXCHANGE_NSE_BSE", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-20"},
+            ).status_code == 201
+            assert client.post(f"/api/cases/{d1}/extract", json={}).status_code == 200
+
+            # (b) Only an unrelated bid date -> listing_date must NOT be inferred.
+            c2 = client.post(
+                "/api/cases",
+                json={"issuer_name": "Synthetic Unlisted Co", "segment": "MAINBOARD", "offer_type": "OFS",
+                      "appraisal_as_of_date": "2026-10-15", "prepared_by": "unit2b_test", "is_synthetic_demo": False},
+            ).json()
+            d2 = c2["deal_id"]
+            pdf_nolist = _build_pdf([["Issuer Legal Name: Synthetic Unlisted Co", "Bid Opening Date: 2026-10-12"]])
+            assert client.post(
+                f"/api/cases/{d2}/documents",
+                files={"file": ("nolist.pdf", pdf_nolist, "application/pdf")},
+                data={"doc_type": "EXCHANGE_NSE_BSE", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-12"},
+            ).status_code == 201
+            assert client.post(f"/api/cases/{d2}/extract", json={}).status_code == 200
+
+        with sf() as db:
+            listed = db.execute(
+                select(ExtractedField).where(
+                    ExtractedField.deal_id == d1, ExtractedField.field_name == "listing_date"
+                )
+            ).scalars().first()
+            assert listed is not None and listed.raw_value is not None  # extracted from valid evidence
+            unlisted = db.execute(
+                select(ExtractedField).where(
+                    ExtractedField.deal_id == d2, ExtractedField.field_name == "listing_date"
+                )
+            ).scalars().all()
+            assert unlisted == []  # never inferred from a bid date; stays absent (not fabricated)
+    finally:
+        eng.dispose()
+
+
+def test_unit2b_auxiliary_extractors_present_and_absent(tmp_path, monkeypatch) -> None:
+    """Auxiliary extractors: deterministic extraction with unit/basis/lineage when present; and when
+    absent they stay absent (never fabricated zeroes) and never inflate the 70-field denominator."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={"issuer_name": "Synthetic Aux Co", "segment": "MAINBOARD", "offer_type": "MIXED",
+                      "appraisal_as_of_date": "2026-10-15", "prepared_by": "unit2b_test", "is_synthetic_demo": False},
+            ).json()
+            deal_id = c["deal_id"]
+            pdf = _build_pdf(
+                [
+                    [
+                        "=== Restated Financial Information (CONSOLIDATED) ===",
+                        "Issuer Legal Name: Synthetic Aux Co",
+                        "Fresh Issue Amount: 200.00 INR Crore",
+                        "Total Assets: 5000.00",
+                        "Total Liabilities: 3050.00",
+                        "Weighted Average Number of Equity Shares: 42000000",
+                        "Selling Shareholders Aggregate Shares: 4000000",
+                    ]
+                ]
+            )
+            assert client.post(
+                f"/api/cases/{deal_id}/documents",
+                files={"file": ("aux_rhp.pdf", pdf, "application/pdf")},
+                data={"doc_type": "RHP", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-08"},
+            ).status_code == 201
+            resp = client.post(f"/api/cases/{deal_id}/extract", json={}).json()
+            assert resp["coverage"]["total_catalog_fields"] == 70  # auxiliary never inflate the denominator
+
+        with sf() as db:
+            rows = {
+                f.field_name: f
+                for f in db.execute(
+                    select(ExtractedField).where(ExtractedField.deal_id == deal_id)
+                ).scalars().all()
+                if f.raw_value is not None
+            }
+            for name in ("fresh_issue_amount_inr", "total_assets", "total_liabilities",
+                         "weighted_avg_shares", "seller_ofs_shares"):
+                assert name in rows, f"auxiliary {name} should extract when present"
+            # Units/lineage preserved: shares normalise to SHARES, amounts to INR crore, basis carried.
+            assert rows["weighted_avg_shares"].norm_dec == "42000000"
+            assert rows["weighted_avg_shares"].norm_unit == "SHARES"
+            assert rows["seller_ofs_shares"].norm_dec == "4000000"
+            assert rows["total_assets"].norm_unit == "INR_CRORE"
+            assert rows["total_assets"].acct_basis == "CONSOLIDATED"
+            assert rows["fresh_issue_amount_inr"].doc_id is not None  # lineage to the source doc
+    finally:
+        eng.dispose()
+
+
+def test_unit2b_absent_auxiliary_values_not_fabricated(tmp_path, monkeypatch) -> None:
+    """When the synthetic demo contains none of the auxiliary labels, zero auxiliary rows are
+    created (no fabricated zeroes) and no missing-mandatory exceptions are raised for them."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2B Absent Aux Ltd")
+        with sf() as db:
+            aux_rows = db.execute(
+                select(ExtractedField).where(
+                    ExtractedField.deal_id == deal_id,
+                    ExtractedField.field_name.in_(sorted(_AUXILIARY_FIELD_NAMES)),
+                )
+            ).scalars().all()
+            assert aux_rows == []  # absent, never fabricated
+    finally:
+        eng.dispose()

@@ -39,6 +39,7 @@ from app.services.citation_validator import (
     verify_quote_and_value_on_page,
 )
 from app.services.config_loader import (
+    CatalogFieldSpec,
     get_domain_to_sot_route,
     get_field_catalog,
     load_field_catalog_raw,
@@ -52,7 +53,11 @@ from app.services.conflict_detector import (
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.llm_adapter import LLMRequest, get_llm_adapter
 from app.services.page_indexer import create_citation_crop
-from app.services.pdf_parser import build_toc_page_chapter_map, extract_toc_outline
+from app.services.pdf_parser import (
+    build_toc_page_chapter_map,
+    detect_table_ambiguity,
+    extract_toc_outline,
+)
 
 # Deterministic alias & regex rules mapped cleanly to field_catalog.yaml keys.
 # Each entry: (field_name, [label_patterns], extraction_kind)
@@ -116,6 +121,26 @@ LABEL_PATTERNS: list[tuple[str, list[str], str]] = [
     ("anchor_issue_price", [r"anchor\s+(?:allocation|issue)\s+price"], "inr"),
     ("anchor_investor_names", [r"anchor\s+investors?"], "text"),
     ("anchor_per_investor_shares", [r"anchor\s+per\s+investor\s+shares"], "shares"),
+    # --- Wave 2 Unit 2B: the 11 previously-uncovered NON-CRITICAL catalog fields (GAP-09) ---
+    ("working_capital_days", [r"working\s+capital\s+days?"], "ratio"),
+    ("asset_turnover", [r"asset\s+turnover(?:\s+ratio)?"], "ratio"),
+    ("operating_cash_flow", [r"operating\s+cash\s+flow", r"cash\s+flow\s+from\s+operations"], "amount"),
+    ("peer_snapshot_timestamp", [r"peer\s+snapshot\s+(?:timestamp|as[\s-]*of)", r"peer\s+data\s+as[\s-]*of"], "text"),
+    ("peer_market_cap", [r"peer\s+market\s+cap(?:italisation|italization)?"], "amount"),
+    ("promoter_selling_rationale", [r"promoter\s+selling\s+rationale", r"rationale\s+for\s+(?:the\s+)?(?:offer\s+for\s+sale|ofs)"], "text"),
+    ("governance_notes", [r"governance\s+notes?", r"corporate\s+governance\s+(?:notes?|remarks?)"], "text"),
+    ("deployment_schedule", [r"deployment\s+schedule", r"schedule\s+of\s+(?:deployment|utilisation|utilization)"], "text"),
+    ("general_corporate_purpose_pct", [r"general\s+corporate\s+purposes?"], "percent"),
+    ("anchor_category_split", [r"anchor\s+category\s+split", r"anchor\s+allocation\s+split"], "text"),
+    ("anchor_terms_summary", [r"anchor\s+terms?\s+summary", r"anchor\s+lock[\s-]*in\s+terms?"], "text"),
+    # --- Wave 2 Unit 2B: auxiliary (non-catalog) extractors for Wave 3 self-reconciliation inputs ---
+    ("fresh_issue_amount_inr", [r"fresh\s+issue\s+amount"], "amount"),
+    ("total_assets", [r"total\s+assets"], "amount"),
+    ("total_liabilities", [r"total\s+liabilities"], "amount"),
+    ("weighted_avg_shares", [r"weighted[\s-]*average\s+(?:number\s+of\s+)?(?:equity\s+)?shares", r"weighted\s+avg\.?\s+shares"], "shares"),
+    ("seller_ofs_shares", [r"selling\s+shareholders?\s+aggregate\s+shares", r"aggregate\s+selling\s+shareholder\s+shares"], "shares"),
+    # --- Wave 2 Unit 2B: conditional Stage-B post-listing field (outside the 70-field Pre-IC denom) ---
+    ("listing_date", [r"listing\s+date", r"date\s+of\s+listing"], "date"),
 ]
 
 _PRICE_BAND_RANGE_RE = re.compile(
@@ -126,6 +151,36 @@ _PRICE_BAND_RANGE_RE = re.compile(
 _BLANK_MARKERS = frozenset(
     {"[•]", "•", "[.]", "tbd", "to be decided", "n/a", "na", "blank", "-", "--", "none"}
 )
+
+# Wave 2 Unit 2B — auxiliary (non-catalog) fields extracted as inputs for Wave 3 self-reconciliation
+# and the conditional Stage-B `listing_date`. These are NOT part of the provisional 70-field Pre-IC
+# catalog: they never inflate the coverage denominator and never emit a missing-mandatory exception
+# when absent (reconcile_candidates only generates missing rows for the 70 catalog specs). When the
+# source does not state them they simply stay absent — never fabricated as zero.
+AUXILIARY_SPECS: list[CatalogFieldSpec] = [
+    CatalogFieldSpec("fresh_issue_amount_inr", "offer_structure", "NON-CRITICAL", "INR_CRORE", "Cover / Terms of the Issue"),
+    CatalogFieldSpec("total_assets", "financials_kpis", "NON-CRITICAL", "INR_MILLION_OR_CRORE", "Restated Financial Information"),
+    CatalogFieldSpec("total_liabilities", "financials_kpis", "NON-CRITICAL", "INR_MILLION_OR_CRORE", "Restated Financial Information"),
+    CatalogFieldSpec("weighted_avg_shares", "financials_kpis", "NON-CRITICAL", "SHARES", "Restated Financial Information"),
+    CatalogFieldSpec("seller_ofs_shares", "offer_structure", "NON-CRITICAL", "SHARES", "Capital Structure / Offer for Sale"),
+    CatalogFieldSpec("listing_date", "market_liquidity", "NON-CRITICAL", "DATE", "NSE/BSE Filings"),
+]
+_AUXILIARY_FIELD_NAMES: frozenset[str] = frozenset(s.name for s in AUXILIARY_SPECS)
+
+
+def _detect_eps_basis(text: str) -> str:
+    """Classify an EPS mention as BASIC, DILUTED, or UNKNOWN from its surrounding text.
+
+    Never guesses: if both or neither of 'basic'/'diluted' appear, the basis is UNKNOWN.
+    """
+    low = (text or "").lower()
+    has_basic = "basic" in low
+    has_diluted = "diluted" in low
+    if has_basic and not has_diluted:
+        return "BASIC"
+    if has_diluted and not has_basic:
+        return "DILUTED"
+    return "UNKNOWN"
 
 # The 8 catalog extraction domains (field_catalog.yaml `domains` keys).
 _ALL_DOMAINS: frozenset[str] = frozenset(
@@ -392,6 +447,8 @@ def _extract_from_tables(
         if len(tbl) < 2:
             continue
         header = [c.strip() for c in tbl[0]]
+        # GAP-04: structural ambiguity gate — flag jagged/degenerate-header/mismatched-total tables.
+        ambiguous, amb_reason = detect_table_ambiguity(tbl)
         period_cols: list[tuple[int, str]] = []
         for idx, cell in enumerate(header[1:], start=1):
             pm = re.search(r"(9MFY\d{2}|6MFY\d{2}|Q[1-4]FY\d{2}|FY\d{2,4})", cell, re.IGNORECASE)
@@ -415,6 +472,7 @@ def _extract_from_tables(
             if spec is None:
                 continue
             row_quote = " | ".join(c for c in row if c)
+            eps_basis_val = _detect_eps_basis(row_quote) if fname == "eps_basic_or_diluted" else "UNKNOWN"
 
             # Multi-period table (e.g., Restated Financials FY24 / FY25 / FY26)
             if period_cols and kind in {"amount", "inr", "percent", "ratio", "shares"}:
@@ -436,7 +494,11 @@ def _extract_from_tables(
                         ocr_used=page.ocr_used,
                         ocr_conf=page.ocr_conf,
                         is_sot_primary=primary_sot,
+                        table_ambiguous=ambiguous,
                     )
+                    if ambiguous:
+                        conf = min(conf, settings.CONFIDENCE_PROVISIONAL_THRESHOLD - 0.01)
+                        basis_str = f"{basis_str} | AMBIGUOUS_TABLE_REVIEW: {amb_reason}"
                     crop_uri, bbox_dict = create_citation_crop(
                         doc.deal_id, doc, page, row_quote, f"{fname}_{p_label}"
                     )
@@ -445,7 +507,7 @@ def _extract_from_tables(
                             field_name=fname,
                             domain=spec.domain,
                             sot_domain=get_domain_to_sot_route(spec.domain),
-                            is_mandatory=True,
+                            is_mandatory=fname not in _AUXILIARY_FIELD_NAMES,
                             missing_severity=spec.severity,
                             doc_id=doc.doc_id,
                             doc_name=doc.file_name,
@@ -468,6 +530,8 @@ def _extract_from_tables(
                             confidence_basis=basis_str,
                             crop_uri=crop_uri,
                             bbox_json=json.dumps(bbox_dict) if bbox_dict else None,
+                            eps_basis=eps_basis_val,
+                            table_ambiguous=ambiguous,
                         )
                     )
             else:
@@ -487,14 +551,18 @@ def _extract_from_tables(
                     ocr_used=page.ocr_used,
                     ocr_conf=page.ocr_conf,
                     is_sot_primary=primary_sot,
+                    table_ambiguous=ambiguous,
                 )
+                if ambiguous:
+                    conf = min(conf, settings.CONFIDENCE_PROVISIONAL_THRESHOLD - 0.01)
+                    basis_str = f"{basis_str} | AMBIGUOUS_TABLE_REVIEW: {amb_reason}"
                 crop_uri, bbox_dict = create_citation_crop(doc.deal_id, doc, page, row_quote, fname)
                 observations.append(
                     CandidateObservation(
                         field_name=fname,
                         domain=spec.domain,
                         sot_domain=get_domain_to_sot_route(spec.domain),
-                        is_mandatory=True,
+                        is_mandatory=fname not in _AUXILIARY_FIELD_NAMES,
                         missing_severity=spec.severity,
                         doc_id=doc.doc_id,
                         doc_name=doc.file_name,
@@ -517,6 +585,8 @@ def _extract_from_tables(
                         confidence_basis=basis_str,
                         crop_uri=crop_uri,
                         bbox_json=json.dumps(bbox_dict) if bbox_dict else None,
+                        eps_basis=eps_basis_val,
+                        table_ambiguous=ambiguous,
                     )
                 )
     return observations
@@ -619,13 +689,14 @@ def _extract_from_lines(
                     ocr_conf=page.ocr_conf,
                     is_sot_primary=primary_sot,
                 )
+                eps_basis_val = _detect_eps_basis(clean_line) if fname == "eps_basic_or_diluted" else "UNKNOWN"
                 crop_uri, bbox_dict = create_citation_crop(doc.deal_id, doc, page, clean_line, fname)
                 observations.append(
                     CandidateObservation(
                         field_name=fname,
                         domain=spec.domain,
                         sot_domain=get_domain_to_sot_route(spec.domain),
-                        is_mandatory=True,
+                        is_mandatory=fname not in _AUXILIARY_FIELD_NAMES,
                         missing_severity=spec.severity,
                         doc_id=doc.doc_id,
                         doc_name=doc.file_name,
@@ -648,6 +719,7 @@ def _extract_from_lines(
                         confidence_basis=basis_str,
                         crop_uri=crop_uri,
                         bbox_json=json.dumps(bbox_dict) if bbox_dict else None,
+                        eps_basis=eps_basis_val,
                     )
                 )
                 break
@@ -847,7 +919,12 @@ def run_deal_extraction(
         scope_label = ",".join(sorted(dirty_domains)) if dirty_domains else "NONE"
 
     catalog_specs = get_field_catalog()
+    # Extraction spec map = the 70 catalog fields PLUS auxiliary/conditional (listing_date) specs so
+    # the extract helpers can populate them. reconcile_candidates, the missing-field loop, and the
+    # coverage summary continue to use the 70-field `catalog_specs` only, so auxiliary fields never
+    # inflate the denominator or emit missing-mandatory exceptions.
     spec_map = {s.name: s for s in catalog_specs}
+    spec_map.update({s.name: s for s in AUXILIARY_SPECS})
     catalog_raw = load_field_catalog_raw()
 
     # Preserve reviewer-overridden ExtractedField rows intact during re-extraction
@@ -871,7 +948,9 @@ def run_deal_extraction(
         if overridden_ids
         else []
     )
-    preserved_keys = {(f.field_name, f.period, f.acct_basis) for f in preserved_fields}
+    preserved_keys = {
+        (f.field_name, f.period, f.acct_basis, f.eps_basis or "UNKNOWN") for f in preserved_fields
+    }
 
     _FIELD_EXC_CATEGORIES = [
         "MISSING_MANDATORY_FIELD",
@@ -1050,7 +1129,10 @@ def run_deal_extraction(
                 .all()
             )
             stored_fields: list[ExtractedField] = surviving_fields
-            skip_keys = {(f.field_name, f.period, f.acct_basis) for f in surviving_fields}
+            skip_keys = {
+                (f.field_name, f.period, f.acct_basis, f.eps_basis or "UNKNOWN")
+                for f in surviving_fields
+            }
             skip_names = {f.field_name for f in surviving_fields}
         else:
             stored_fields = list(preserved_fields)
@@ -1063,7 +1145,7 @@ def run_deal_extraction(
             assert sel is not None
             if scoped and sel.domain not in dirty_domains:
                 continue
-            if (sel.field_name, sel.period, sel.acct_basis) in skip_keys:
+            if (sel.field_name, sel.period, sel.acct_basis, sel.eps_basis or "UNKNOWN") in skip_keys:
                 continue
             fid = f"fld-{uuid4().hex[:10]}"
             row = ExtractedField(
@@ -1092,6 +1174,7 @@ def run_deal_extraction(
                 extraction_method=sel.extraction_method,
                 confidence=sel.confidence,
                 confidence_basis=sel.confidence_basis,
+                eps_basis=(sel.eps_basis if sel.field_name == "eps_basic_or_diluted" else None),
                 val_status=dec.val_status,
             )
             db.add(row)
@@ -1115,16 +1198,22 @@ def run_deal_extraction(
                 db.add(exc)
                 stored_exceptions.append(exc)
             elif dec.val_status == "NEEDS_REVIEW":
+                # GAP-04: a structurally ambiguous table escalates to AMBIGUOUS_TABLE_REVIEW (HIGH);
+                # ordinary low-confidence stays MEDIUM.
+                is_ambiguous = bool(getattr(sel, "table_ambiguous", False))
                 exc = ExceptionRecord(
                     exception_id=f"exc-{uuid4().hex[:10]}",
                     deal_id=deal.deal_id,
                     category="LOW_CONFIDENCE_OR_TABLE",
-                    severity="MEDIUM",
+                    severity="HIGH" if is_ambiguous else "MEDIUM",
                     linked_entity_type="FIELD",
                     linked_entity_id=fid,
                     conflict_candidates_json=json.dumps([sel.to_candidate_dict()], ensure_ascii=False),
                     trigger_detail=(
-                        f"{sel.field_name} confidence {sel.confidence:.2f} < {threshold:.2f} provisional threshold."
+                        f"AMBIGUOUS_TABLE_REVIEW: {sel.field_name} ({sel.period}) extracted from a "
+                        f"structurally ambiguous table; confidence {sel.confidence:.2f} < {threshold:.2f}."
+                        if is_ambiguous
+                        else f"{sel.field_name} confidence {sel.confidence:.2f} < {threshold:.2f} provisional threshold."
                     ),
                     resolution_status="OPEN",
                 )

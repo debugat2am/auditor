@@ -42,6 +42,8 @@ class CandidateObservation:
     confidence_basis: str
     crop_uri: str | None = None
     bbox_json: str | None = None
+    eps_basis: str = "UNKNOWN"  # BASIC | DILUTED | UNKNOWN (meaningful only for EPS fields)
+    table_ambiguous: bool = False  # set when the source table failed structural ambiguity checks
 
     def to_candidate_dict(self) -> dict[str, Any]:
         return {
@@ -266,17 +268,19 @@ def reconcile_candidates(
 
     spec_by_name = {s.name: s for s in catalog_specs}
 
-    # Group candidates by (field_name, period, acct_basis) so multi-period KPIs don't conflict with each other
-    grouped: dict[tuple[str, str, str], list[CandidateObservation]] = {}
+    # Group candidates by (field_name, period, acct_basis, eps_basis) so multi-period KPIs don't
+    # conflict with each other and Basic vs Diluted EPS stay strictly separate (never cross-compared).
+    # Non-EPS candidates all carry eps_basis="UNKNOWN", so their grouping is unchanged.
+    grouped: dict[tuple[str, str, str, str], list[CandidateObservation]] = {}
     for cand in candidates:
-        key = (cand.field_name, cand.period, cand.acct_basis)
+        key = (cand.field_name, cand.period, cand.acct_basis, cand.eps_basis)
         grouped.setdefault(key, []).append(cand)
 
     # Also detect cross-basis same-period warnings cleanly by collapsing or keeping separate records
     decisions: list[ResolvedFieldDecision] = []
     covered_catalog_fields: set[str] = set()
 
-    for (field_name, _period, _basis), group in sorted(grouped.items()):
+    for (field_name, _period, _basis, _eps_basis), group in sorted(grouped.items()):
         covered_catalog_fields.add(field_name)
         spec = spec_by_name.get(field_name)
 
