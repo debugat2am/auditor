@@ -6,7 +6,9 @@ import type {
   DocumentDetail,
   DocumentSummary,
   DocumentUploadResponse,
+  ComplianceTestView,
   ExceptionView,
+  ExtractedFieldView,
   ExtractionRunResponse,
   FieldsListResponse,
   HealthResponse,
@@ -165,7 +167,7 @@ export const apiClient = {
   approveScenario: (
     dealId: string,
     scenarioId: string,
-    payload: { reviewer_id: string; role: "REVIEWER" | "ANALYST"; reason: string; acknowledge_provisional_rules: boolean }
+    payload: { reviewer_id: string; role: "REVIEWER" | "ANALYST"; reason: string }
   ) =>
     requestJson<Phase3EvaluationSummary>(
       `/api/cases/${encodeURIComponent(dealId)}/scenarios/${encodeURIComponent(scenarioId)}/approve`,
@@ -210,6 +212,31 @@ export const apiClient = {
   ) =>
     requestJson<Record<string, unknown>>(
       `/api/config/policy-rules/${encodeURIComponent(ruleId)}/verify${dealId ? `?deal_id=${encodeURIComponent(dealId)}` : ""}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  reocrField: (dealId: string, fieldId: string) =>
+    requestJson<ExtractedFieldView>(
+      `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/re-ocr`,
+      { method: "POST" }
+    ),
+
+  visionFallbackField: (dealId: string, fieldId: string) =>
+    requestJson<ExtractedFieldView>(
+      `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/vision-fallback`,
+      { method: "POST" }
+    ),
+
+  updateComplianceNote: (
+    dealId: string,
+    testId: string,
+    payload: { reviewer_note: string; reviewer_id: string; reason?: string }
+  ) =>
+    requestJson<ComplianceTestView>(
+      `/api/cases/${encodeURIComponent(dealId)}/compliance/${encodeURIComponent(testId)}/note`,
       {
         method: "PATCH",
         body: JSON.stringify(payload),

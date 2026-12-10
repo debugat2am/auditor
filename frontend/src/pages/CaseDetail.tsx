@@ -365,6 +365,38 @@ export function CaseDetailView({
     }
   };
 
+  const handleReocrCrop = async () => {
+    if (!selectedField) return;
+    setActionErr(null);
+    setBusyMsg(`Re-running local OCR on the crop for ${selectedField.field_name}...`);
+    try {
+      const updated = await apiClient.reocrField(detail.deal_id, selectedField.field_id);
+      setSelectedField(updated);
+      setActionMsg(`Local Re-OCR complete for ${updated.field_name}; original value preserved in audit trail.`);
+      await loadWorkspaceData();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : "Re-OCR failed.");
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleVisionFallback = async () => {
+    if (!selectedField) return;
+    setActionErr(null);
+    setBusyMsg(`Requesting guarded Vision fallback for ${selectedField.field_name}...`);
+    try {
+      const updated = await apiClient.visionFallbackField(detail.deal_id, selectedField.field_id);
+      setSelectedField(updated);
+      setActionMsg(`Vision fallback complete for ${updated.field_name}; original value preserved in audit trail.`);
+      await loadWorkspaceData();
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : "Vision fallback is disabled or not permitted for this document.");
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
   const visibleFields = useMemo(() => {
     return fields.filter((f) => {
       if (!includeMissing && (f.val_status === "MISSING_CRITICAL" || f.val_status === "MISSING_NON_CRITICAL")) {
@@ -900,7 +932,7 @@ export function CaseDetailView({
                     {currentPage.png_url ? (
                       <div className="crop-frame">
                         <img
-                          src={currentPage.png_url}
+                          src={apiUrl(currentPage.png_url)}
                           alt={`Rendered page ${currentPage.pdf_page_index}`}
                         />
                       </div>
@@ -1199,6 +1231,26 @@ export function CaseDetailView({
                           src={apiUrl(selectedField.crop_url)}
                           alt={`Crop for ${selectedField.field_name}`}
                         />
+                      </div>
+                      <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={Boolean(busyMsg)}
+                          onClick={() => void handleReocrCrop()}
+                          title="Re-run OCR locally on this crop (fully offline; original value preserved in audit)"
+                        >
+                          <span>Re-OCR Crop (Local)</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={Boolean(busyMsg)}
+                          onClick={() => void handleVisionFallback()}
+                          title="Guarded Vision fallback — only for PUBLIC_FILING price-band-ad documents"
+                        >
+                          <span>Vision Fallback (Public Ad Only)</span>
+                        </button>
                       </div>
                     </div>
                   )}

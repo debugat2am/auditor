@@ -22,10 +22,31 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
   const [verifyReason, setVerifyReason] = useState("");
   const [reviewerId, setReviewerId] = useState("reviewer_default");
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  const handleSaveNote = async (testId: string, currentNote: string | null) => {
+    const draft = noteDrafts[testId] ?? currentNote ?? "";
+    setSavingNoteId(testId);
+    setMsg(null);
+    setErr(null);
+    try {
+      await apiClient.updateComplianceNote(dealId, testId, {
+        reviewer_note: draft,
+        reviewer_id: reviewerId.trim() || "reviewer_default",
+      });
+      setMsg(`Reviewer note saved for ${testId} and logged to the audit ledger.`);
+      await onReloadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to save reviewer note.");
+    } finally {
+      setSavingNoteId(null);
+    }
+  };
 
   const tests = summary?.compliance_tests ?? [];
   const preIcTests = tests.filter((t) => t.lifecycle_stage === "PRE_IC");
@@ -310,6 +331,28 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                             <pre className="quote-box" style={{ margin: 0, maxHeight: 220, overflowY: "auto" }}>
                               {JSON.stringify(t.inputs_lineage, null, 2)}
                             </pre>
+                            <div className="form-label" style={{ marginTop: 12, marginBottom: 6 }}>
+                              Reviewer Note (persisted to audit ledger)
+                            </div>
+                            <textarea
+                              className="input"
+                              style={{ width: "100%", minHeight: 64, fontSize: 12 }}
+                              value={noteDrafts[t.test_id] ?? t.reviewer_note ?? ""}
+                              placeholder="Record reviewer rationale or follow-up for this compliance test..."
+                              onChange={(e) =>
+                                setNoteDrafts((prev) => ({ ...prev, [t.test_id]: e.target.value }))
+                              }
+                            />
+                            <div style={{ marginTop: 8 }}>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={savingNoteId === t.test_id}
+                                onClick={() => void handleSaveNote(t.test_id, t.reviewer_note)}
+                              >
+                                <span>{savingNoteId === t.test_id ? "Saving..." : "Save Reviewer Note"}</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       )}

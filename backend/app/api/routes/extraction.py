@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db.database import get_db
 from app.db.models import (
+    AuditEvent,
     Deal,
     DocumentPage,
     DocumentRecord,
@@ -34,8 +38,13 @@ from app.services.access_control import (
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.extractor import build_coverage_summary, run_deal_extraction
+from app.services.ocr_provider import get_ocr_provider, get_vision_provider
 
 router = APIRouter(prefix="/api/cases/{deal_id}", tags=["extraction"])
+
+# Document types eligible for the guarded external Vision fallback (public price-band ads only).
+_VISION_ELIGIBLE_DOC_TYPES = frozenset({"PRICE_BAND_AD"})
+_VISION_ELIGIBLE_TIERS = frozenset({"PUBLIC_FILING", "LICENSED_EXTERNAL"})
 
 
 def _get_deal_or_404(deal_id: str, db: Session) -> Deal:
@@ -46,6 +55,36 @@ def _get_deal_or_404(deal_id: str, db: Session) -> Deal:
             detail=f"Case '{deal_id}' was not found.",
         )
     return deal
+
+
+def _resolve_crop_png(deal_id: str, crop_uri: str | None) -> Path:
+    """Resolve a field crop URI to an on-disk PNG using the same traversal guards as artifact serving."""
+    clean_rel = (crop_uri or "").replace("\\", "/").lstrip("/")
+    allowed_prefixes = (f"pages/{deal_id}/", f"crops/{deal_id}/")
+    if not clean_rel or ".." in clean_rel or not clean_rel.startswith(allowed_prefixes):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid crop artifact path.")
+    storage_root = settings.STORAGE_ROOT.resolve()
+    target = (storage_root / clean_rel).resolve()
+    if storage_root not in target.parents or not target.exists() or target.suffix.lower() != ".png":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Crop artifact PNG not found.")
+    return target
+
+
+def _field_or_404(deal_id: str, field_id: str, db: Session) -> ExtractedField:
+    field = db.get(ExtractedField, field_id)
+    if field is None or field.deal_id != deal_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Extracted field not found.")
+    return field
+
+
+def _single_field_view(
+    field: ExtractedField, deal_id: str, db: Session, ctx: AccessContext
+) -> ExtractedFieldView:
+    doc = db.get(DocumentRecord, field.doc_id) if field.doc_id else None
+    page = db.get(DocumentPage, field.page_id) if field.page_id else None
+    docs_by_id = {doc.doc_id: doc} if doc else {}
+    pages_by_id = {page.page_id: page} if page else {}
+    return _field_to_view(field, docs_by_id, pages_by_id, deal_id, ctx)
 
 
 def _field_to_view(
@@ -299,3 +338,161 @@ def list_exceptions(
         .all()
     )
     return [_exc_to_view(r, ctx) for r in rows]
+
+
+@router.post("/fields/{field_id}/re-ocr", response_model=ExtractedFieldView)
+def reocr_field_crop(
+    deal_id: str,
+    field_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> ExtractedFieldView:
+    """Re-run OCR locally on a field's saved citation crop (GAP-10, Exhibit A).
+
+    Fully local/offline (RapidOCR -> Tesseract), zero network. Enforces Unit 4A write + confidentiality
+    gates and preserves the prior extracted value in the immutable audit ledger.
+    """
+    require_write_access(ctx)
+    deal = _get_deal_or_404(deal_id, db)
+    field = _field_or_404(deal_id, field_id, db)
+
+    doc = db.get(DocumentRecord, field.doc_id) if field.doc_id else None
+    # GAP-15: a caller without restricted clearance must not re-OCR a restricted-document crop
+    # (doing so would surface the very text that Unit 4A masks for that caller).
+    if doc is not None and not can_view_confidentiality(ctx, doc.confidentiality):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Re-OCR of a restricted-confidentiality document crop requires restricted clearance.",
+        )
+    if not field.crop_uri:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This field has no saved citation crop to re-OCR.",
+        )
+
+    target = _resolve_crop_png(deal_id, field.crop_uri)
+    image_bytes = target.read_bytes()
+    provider = get_ocr_provider(settings.OCR_BACKEND)
+    result = provider.extract_text(image_bytes)  # local, offline — no network
+
+    before = {
+        "raw_value": field.raw_value,
+        "extraction_method": field.extraction_method,
+        "confidence": field.confidence,
+    }
+    field.raw_value = result.text
+    field.extraction_method = "OCR_REOCR"
+    field.confidence = float(result.confidence)
+    field.confidence_basis = f"Local Re-OCR via {result.provider} on citation crop"
+    db.flush()
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal.deal_id,
+            actor_id=ctx.effective_role,
+            role=ctx.effective_role,
+            action_type="FIELD_REOCR_CROP",
+            source_ref=f"{field.field_id}:{field.field_name} (crop={field.crop_uri}; provider={result.provider})",
+            before_json=json.dumps(before),
+            after_json=json.dumps(
+                {
+                    "raw_value": field.raw_value,
+                    "extraction_method": field.extraction_method,
+                    "confidence": field.confidence,
+                }
+            ),
+            reason="Local offline Re-OCR of Exhibit A citation crop (original value preserved).",
+            version_tag=deal.active_ver,
+        )
+    )
+    db.commit()
+    db.refresh(field)
+    return _single_field_view(field, deal_id, db, ctx)
+
+
+@router.post("/fields/{field_id}/vision-fallback", response_model=ExtractedFieldView)
+def vision_fallback_field_crop(
+    deal_id: str,
+    field_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> ExtractedFieldView:
+    """Strictly guarded external Vision fallback for PUBLIC_FILING price-band-ad crops only (GAP-10).
+
+    Disabled by default. Ineligible documents (INTERNAL_POLICY, RESTRICTED_EXPOSURE, RHP, or any
+    non-PRICE_BAND_AD type) return 403 BEFORE any provider is consulted, so their content is never
+    transmitted externally even when a provider is configured.
+    """
+    require_write_access(ctx)
+    deal = _get_deal_or_404(deal_id, db)
+    field = _field_or_404(deal_id, field_id, db)
+
+    doc = db.get(DocumentRecord, field.doc_id) if field.doc_id else None
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The owning document for this field was not found.",
+        )
+    # HARD EGRESS GUARD (evaluated before any provider call): only public price-band advertisements.
+    eligible = doc.doc_type in _VISION_ELIGIBLE_DOC_TYPES and doc.confidentiality in _VISION_ELIGIBLE_TIERS
+    if not eligible:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Vision fallback is restricted to PUBLIC_FILING price-band advertisement documents. "
+                "This document is not eligible and its content will not be transmitted externally."
+            ),
+        )
+    # Defensive 4A clearance check (public tiers are viewable by all, but keep the gate explicit).
+    if not can_view_confidentiality(ctx, doc.confidentiality):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient clearance.")
+
+    provider = get_vision_provider()
+    if not provider.is_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Vision fallback is disabled (offline / not configured). No external call was made.",
+        )
+    if not field.crop_uri:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This field has no saved citation crop for vision fallback.",
+        )
+
+    target = _resolve_crop_png(deal_id, field.crop_uri)
+    image_bytes = target.read_bytes()
+    result = provider.run_vision_ocr(image_bytes)
+
+    before = {
+        "raw_value": field.raw_value,
+        "extraction_method": field.extraction_method,
+        "confidence": field.confidence,
+    }
+    field.raw_value = result.text
+    field.extraction_method = "VISION_FALLBACK"
+    field.confidence = float(result.confidence)
+    field.confidence_basis = f"External Vision fallback via {result.provider} on public price-band ad crop"
+    db.flush()
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal.deal_id,
+            actor_id=ctx.effective_role,
+            role=ctx.effective_role,
+            action_type="VISION_FALLBACK_CROP",
+            source_ref=f"{field.field_id}:{field.field_name} (doc_type={doc.doc_type}; provider={result.provider})",
+            before_json=json.dumps(before),
+            after_json=json.dumps(
+                {
+                    "raw_value": field.raw_value,
+                    "extraction_method": field.extraction_method,
+                    "confidence": field.confidence,
+                }
+            ),
+            reason="External Vision fallback on PUBLIC_FILING price-band-ad crop (original value preserved).",
+            version_tag=deal.active_ver,
+        )
+    )
+    db.commit()
+    db.refresh(field)
+    return _single_field_view(field, deal_id, db, ctx)

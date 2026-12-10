@@ -63,6 +63,9 @@ class ScenarioView(BaseModel):
     assumed_price_inr: str | None = None
     proposed_shares_calc: str | None = None
     proposed_allotment_cr: str | None = None
+    # Unit 4B: backend Decimal-computed 5%-below stop-loss (rounded display), surfaced for the UI so the
+    # frontend no longer recomputes with JS floating point. Sourced from the stored CalculatedMetric.
+    stop_loss_trigger_inr: str | None = None
     post_cutoff_mvmt: str
     post_cutoff_mvmt_cr: str | None = None
     scenario_ver: int
@@ -81,7 +84,15 @@ class ScenarioApproveRequest(BaseModel):
     reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
     role: Literal["REVIEWER", "AUDITOR", "ANALYST"] = "REVIEWER"
     reason: str = Field(..., min_length=3, max_length=500)
+    # Retained for backward compatibility only. Unit 3B made approval gates unconditional; this flag
+    # is ignored and can never bypass provisional/unverified-clause blocking.
     acknowledge_provisional_rules: bool = False
+
+
+class ComplianceNoteUpdate(BaseModel):
+    reviewer_note: str = Field(default="", max_length=4000)
+    reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class FieldOverrideCreate(BaseModel):

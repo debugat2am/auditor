@@ -298,6 +298,7 @@ export interface ScenarioView {
   assumed_price_inr: string | null;
   proposed_shares_calc: string | null;
   proposed_allotment_cr: string | null;
+  stop_loss_trigger_inr: string | null;
   post_cutoff_mvmt: string;
   post_cutoff_mvmt_cr: string | null;
   scenario_ver: number;

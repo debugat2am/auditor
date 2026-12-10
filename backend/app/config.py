@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = ""
 
+    # GAP-10 (Unit 4B): guarded public-ad Vision fallback. Disabled by default; external vision calls
+    # require BOTH an explicitly configured external LLM provider (LLM_PROVIDER != "offline") AND this
+    # opt-in flag. Even when enabled, the route restricts calls to PUBLIC_FILING PRICE_BAND_AD documents.
+    VISION_FALLBACK_ENABLED: bool = False
+
     # Modular OCR & Office backends
     OCR_BACKEND: str = "auto"           # auto | rapidocr | tesseract | paddleocr
     OFFICE_BACKEND: str = "auto"        # auto | com_win32 | libreoffice | none

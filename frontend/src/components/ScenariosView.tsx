@@ -20,7 +20,6 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
 
   const [approveReviewer, setApproveReviewer] = useState("reviewer_demo");
   const [approveReason, setApproveReason] = useState("Verified calculations, exposure headroom, and exceptions.");
-  const [ackProvisional, setAckProvisional] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -65,7 +64,6 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
         reviewer_id: approveReviewer,
         role: "REVIEWER",
         reason: approveReason,
-        acknowledge_provisional_rules: ackProvisional,
       });
       setMsg(`Scenario ${scenarioId} approved and logged to Audit Trail.`);
       await onReloadAll();
@@ -236,14 +234,6 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                     onChange={(e) => setApproveReason(e.target.value)}
                   />
                 </div>
-                <label className="checkbox-row" style={{ marginTop: 8, fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={ackProvisional}
-                    onChange={(e) => setAckProvisional(e.target.checked)}
-                  />
-                  <span>Sandbox override: acknowledge provisional Day-1 clauses during approval test</span>
-                </label>
               </div>
             </div>
           ) : (
@@ -282,7 +272,8 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
               </thead>
               <tbody>
                 {scenarios.map((s) => {
-                  const stopLoss = s.assumed_price_inr ? (Number(s.assumed_price_inr) * 0.95).toFixed(2) : "—";
+                  // Unit 4B: render the backend Decimal stop-loss verbatim (no JS float recompute).
+                  const stopLoss = s.stop_loss_trigger_inr ?? "—";
                   return (
                     <tr key={s.scenario_id}>
                       <td className="mono">

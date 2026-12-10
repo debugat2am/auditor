@@ -180,3 +180,47 @@ def probe_ocr_providers(preferred: str = "auto") -> dict[str, Any]:
         "python_version": platform.python_version(),
         "providers": {p.name: p.is_available() for p in providers},
     }
+
+
+# --- GAP-10 (Unit 4B): strictly guarded external Vision fallback -------------------------------
+# Vision is OFF by default. `is_enabled()` is the single source of truth for whether any external
+# call may be made; the extraction route additionally restricts eligibility to PUBLIC_FILING
+# PRICE_BAND_AD documents BEFORE this provider is ever consulted. In CI/pytest the provider (or
+# `get_vision_provider`) is monkeypatched so no real network egress occurs.
+class VisionFallbackProvider:
+    """External multimodal (Vision) OCR adapter, disabled unless explicitly configured."""
+
+    name = "vision_external"
+
+    def is_enabled(self) -> bool:
+        from app.config import settings
+
+        provider = (settings.LLM_PROVIDER or "offline").strip().lower()
+        if provider == "offline" or not settings.VISION_FALLBACK_ENABLED:
+            return False
+        # Require the matching credential for the configured external provider.
+        if provider in {"gemini"}:
+            return bool(settings.GEMINI_API_KEY.strip())
+        if provider in {"openai_compat"}:
+            return bool(settings.OPENAI_API_KEY.strip())
+        return False
+
+    def run_vision_ocr(self, image_bytes: bytes, *, mime: str = "image/png") -> OCRResult:
+        """Run external vision OCR on an eligible public-ad crop.
+
+        Raises RuntimeError when not enabled so the route never performs egress in offline mode.
+        The concrete provider SDK call is intentionally left unimplemented here; it is supplied by an
+        explicitly configured deployment (and mocked in tests). This keeps the default build fully
+        offline with zero outbound calls.
+        """
+        if not self.is_enabled():
+            raise RuntimeError("Vision fallback is disabled; no external call is permitted.")
+        raise NotImplementedError(
+            "External Vision provider SDK is not wired in this offline build. Configure an approved "
+            "provider deployment to enable PUBLIC_FILING price-band-ad vision extraction."
+        )
+
+
+def get_vision_provider() -> VisionFallbackProvider:
+    """Return the guarded Vision fallback provider (disabled by default)."""
+    return VisionFallbackProvider()

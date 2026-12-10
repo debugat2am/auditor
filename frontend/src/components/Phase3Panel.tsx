@@ -29,7 +29,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
 
   const [approveReviewer, setApproveReviewer] = useState("reviewer_default");
   const [approveReason, setApproveReason] = useState("Reviewed math, exceptions, and headroom limits.");
-  const [ackProvisional, setAckProvisional] = useState(false);
 
   const [verifyRuleId, setVerifyRuleId] = useState<string | null>(null);
   const [verifyClauseRef, setVerifyClauseRef] = useState("Clause 4.1 (Investment Policy)");
@@ -95,7 +94,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
         reviewer_id: approveReviewer,
         role: "REVIEWER",
         reason: approveReason,
-        acknowledge_provisional_rules: ackProvisional,
       });
       setMsg(`Scenario ${scenarioId} approved and locked in audit ledger.`);
       await onReloadAll();
@@ -412,14 +410,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                     onChange={(e) => setApproveReason(e.target.value)}
                   />
                 </div>
-                <label className="checkbox-row" style={{ marginTop: 8, fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={ackProvisional}
-                    onChange={(e) => setAckProvisional(e.target.checked)}
-                  />
-                  <span>Acknowledge provisional Day-1 clauses during sandbox approval</span>
-                </label>
               </div>
               <div className="table-wrap">
                 <table>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -22,6 +23,7 @@ from app.db.models import (
 )
 from app.schemas.phase3 import (
     CalculatedMetricView,
+    ComplianceNoteUpdate,
     ComplianceTestView,
     EvaluateRequest,
     ExceptionResolveRequest,
@@ -188,11 +190,24 @@ def _build_summary(db: Session, deal_id: str, ctx: AccessContext) -> Phase3Evalu
         .all()
     )
 
+    # Unit 4B: surface the backend Decimal stop-loss (already stored as a CalculatedMetric) on each
+    # scenario view so the UI renders the authoritative value instead of recomputing in JS float.
+    stop_loss_map = {
+        m.scenario_id: m.rounded_display_str
+        for m in metrics
+        if m.metric_code == "scenario_stop_loss_trigger_inr" and m.scenario_id
+    }
+
+    def _scenario_to_view(s: InvestmentScenario) -> ScenarioView:
+        view = ScenarioView.model_validate(s)
+        view.stop_loss_trigger_inr = stop_loss_map.get(s.scenario_id)
+        return view
+
     clearance, blockers = compute_clearance_summary(db, deal_id, tests)
     return Phase3EvaluationSummary(
         deal_id=deal_id,
-        active_scenario=ScenarioView.model_validate(active_sc) if active_sc else None,
-        scenarios=[ScenarioView.model_validate(s) for s in scenarios],
+        active_scenario=_scenario_to_view(active_sc) if active_sc else None,
+        scenarios=[_scenario_to_view(s) for s in scenarios],
         metrics=[_metric_to_view(m) for m in metrics],
         compliance_tests=[_compliance_to_view(t, rule_names, ctx) for t in tests],
         overrides=[FieldOverrideView.model_validate(o) for o in overrides],
@@ -350,6 +365,54 @@ def verify_policy_rule_endpoint(
         "verified": rule.verified,
         "clause_ref": rule.clause_ref,
     }
+
+
+@router.patch(
+    "/api/cases/{deal_id}/compliance/{test_id}/note",
+    response_model=ComplianceTestView,
+)
+def update_compliance_reviewer_note(
+    deal_id: str,
+    test_id: str,
+    payload: ComplianceNoteUpdate,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> ComplianceTestView:
+    """Persist a reviewer note on a compliance test with write authorization and audit logging (Unit 4B).
+
+    Does not alter the computed verdict, threshold, or any provisional-governance gate.
+    """
+    require_write_access(ctx)
+    deal = _get_deal_or_404(deal_id, db)
+    test = db.get(ComplianceTest, test_id)
+    if test is None or test.deal_id != deal_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compliance test not found.")
+
+    new_note = (payload.reviewer_note or "").strip() or None
+    before = {"reviewer_note": test.reviewer_note}
+    test.reviewer_note = new_note
+    db.flush()
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal.deal_id,
+            actor_id=payload.reviewer_id.strip() or ctx.effective_role,
+            role=ctx.effective_role,
+            action_type="COMPLIANCE_NOTE_UPDATED",
+            source_ref=f"{test.test_id}:{test.rule_id}",
+            before_json=json.dumps(before),
+            after_json=json.dumps({"reviewer_note": new_note}),
+            reason=(payload.reason or "Reviewer compliance note update").strip(),
+            version_tag=deal.active_ver,
+        )
+    )
+    db.commit()
+    db.refresh(test)
+    rule_names = {
+        r.rule_id: (r.uc2_verbatim_rule or r.rule_id)
+        for r in db.execute(select(PolicyRule)).scalars().all()
+    }
+    return _compliance_to_view(test, rule_names, ctx)
 
 
 @router.get("/api/cases/{deal_id}/audit-events")
