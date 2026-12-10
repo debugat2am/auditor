@@ -28,10 +28,10 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     application = FastAPI(
-        title="TraceNote API",
+        title="AUditor API",
         version="0.1.0-phase1",
         description=(
-            "TraceNote — AI-Powered IPO Note and Investment Working Automation "
+            "AUditor — AI-Powered IPO Note and Investment Working Automation "
             "(AU Small Finance Bank DCM / AUreka UC2)."
         ),
         lifespan=lifespan,

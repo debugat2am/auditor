@@ -397,7 +397,7 @@ class DocumentParser:
             if rows:
                 tables.append(rows)
 
-        preview_png = _render_text_preview_png(f"TraceNote Local Text View: {file_name}", text)
+        preview_png = _render_text_preview_png(f"AUditor Local Text View: {file_name}", text)
         return [
             ParsedPage(
                 pdf_page_index=1,

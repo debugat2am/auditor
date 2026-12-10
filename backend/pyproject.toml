@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tracenote-backend"
 version = "0.1.0"
-description = "TraceNote — AI-Powered IPO Note and Investment Working Automation Backend (AUreka UC2)"
+description = "AUditor — AI-Powered IPO Note and Investment Working Automation Backend (AUreka UC2)"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",

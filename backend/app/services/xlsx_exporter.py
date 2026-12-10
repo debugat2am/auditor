@@ -202,7 +202,7 @@ def export_ipo_working_xlsx(
     parity_cells: dict[str, tuple[str, str]] = {}
 
     # ---------------- 00_Control ----------------
-    r = _style_title_block(ws0, deal, "TraceNote — IPO Investment Working Control Sheet", 4)
+    r = _style_title_block(ws0, deal, "AUditor — IPO Investment Working Control Sheet", 4)
     ws0.column_dimensions["A"].width = 34
     ws0.column_dimensions["B"].width = 48
     ws0.column_dimensions["C"].width = 24

@@ -65,7 +65,7 @@ export function Layout({
         <div className="brand-box">
           <div className="brand-title">
             <ShieldCheck size={18} />
-            <span>TraceNote</span>
+            <span>AUditor</span>
           </div>
           <div className="brand-sub">
             AU Small Finance Bank · DCM IPO Note &amp; Investment Working Automation
@@ -145,7 +145,7 @@ export function Layout({
       <div className="main-area">
         <header className="topbar">
           <div className="topbar-meta">
-            <span className="pill">TRACENOTE · UC2 DECISION-SUPPORT WORKBENCH</span>
+            <span className="pill">AUDITOR · UC2 DECISION-SUPPORT WORKBENCH</span>
             <span>Number-Lock · Python Decimal · Local Policy/Exposure Isolation</span>
           </div>
           <div className="topbar-meta">

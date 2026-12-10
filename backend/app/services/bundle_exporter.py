@@ -85,7 +85,7 @@ def export_exception_report(
     ws_sum.title = "01_Exception_Summary"
     ws_det = wb.create_sheet("02_Exceptions_Detail")
 
-    ws_sum.cell(1, 1, "TraceNote — UC2 Unified Exception Report").font = Font(name="Calibri", size=12, bold=True)
+    ws_sum.cell(1, 1, "AUditor — UC2 Unified Exception Report").font = Font(name="Calibri", size=12, bold=True)
     ws_sum.cell(2, 1, f"Deal: {deal.issuer_name} ({deal.deal_id}) | Export Run: {export_run_id} | Synthetic: {deal.is_synthetic_demo}").font = Font(name="Calibri", size=9, italic=True, color="475569")
     ws_sum.column_dimensions["A"].width = 34
     ws_sum.column_dimensions["B"].width = 12
@@ -176,7 +176,7 @@ def export_exception_report(
     pdf_doc = pymupdf.open()
     page = pdf_doc.new_page(width=595, height=842)
     y = 48
-    page.insert_text((40, y), "TraceNote — UC2 Exception Report", fontsize=14, color=(0.06, 0.09, 0.16))
+    page.insert_text((40, y), "AUditor — UC2 Exception Report", fontsize=14, color=(0.06, 0.09, 0.16))
     y += 18
     page.insert_text(
         (40, y),

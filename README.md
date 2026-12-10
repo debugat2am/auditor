@@ -1,4 +1,4 @@
-# TraceNote — AI-Powered IPO Note and Investment Working Automation
+# AUditor — AI-Powered IPO Note and Investment Working Automation
 
 Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, implemented strictly from `AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf`.
 
@@ -56,7 +56,7 @@ Copy `.env.example` to `.env` for local configuration. Never commit `.env` or se
 
 | Variable | Scope | Default / Example | Purpose |
 |---|---|---|---|
-| `APP_NAME` | Backend | `TraceNote` | FastAPI application title |
+| `APP_NAME` | Backend | `AUditor` | FastAPI application title |
 | `APP_ENV` | Backend | `development` | Environment label (`development` / `production`) |
 | `DATABASE_URL` | Backend | `sqlite:///./storage/tracenote.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/tracenote.db` if unset on Railway) |
 | `STORAGE_ROOT` | Backend | `./storage` | Persistent root for uploaded docs, renders, crops, and exports |
@@ -109,7 +109,7 @@ cd backend
 
 ## Railway Deployment Architecture
 
-TraceNote deploys cleanly as two separate Railway services from this repository:
+AUditor deploys cleanly as two separate Railway services from this repository:
 
 1. **`backend` Service (Root Directory: `/backend`):**
    - Uses [`backend/Dockerfile`](backend/Dockerfile) (`python:3.12-slim` + headless LibreOffice Calc/Writer + OpenMP/ONNX Runtime for `RapidOCR` + Tesseract OCR) and exposes `/api/health`.

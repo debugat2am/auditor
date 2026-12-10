@@ -58,7 +58,7 @@ export function Dashboard({
         <div>
           <h1 className="page-title">IPO Appraisal Dashboard &amp; Case Portfolio</h1>
           <p className="page-subtitle">
-            TraceNote UC2 Decision-Support Workbench · Public filing citation extraction, deterministic Python Decimal math, configurable policy checks, versioned scenarios, and synchronized XLSX/DOCX/PDF/Audit deliverables.
+            AUditor UC2 Decision-Support Workbench · Public filing citation extraction, deterministic Python Decimal math, configurable policy checks, versioned scenarios, and synchronized XLSX/DOCX/PDF/Audit deliverables.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

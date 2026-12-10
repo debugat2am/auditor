@@ -10,7 +10,7 @@ DEFAULT_STORAGE = BASE_DIR / "storage"
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "TraceNote"
+    APP_NAME: str = "AUditor"
     APP_ENV: str = "development"
     DATABASE_URL: str = f"sqlite:///{(DEFAULT_STORAGE / 'tracenote.db').as_posix()}"
     STORAGE_ROOT: Path = DEFAULT_STORAGE

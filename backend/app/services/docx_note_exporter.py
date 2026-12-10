@@ -348,7 +348,7 @@ def export_ic_note_docx_and_pdf(
     hdr_p = sec.header.paragraphs[0]
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     r_hdr = hdr_p.add_run(
-        f"TraceNote IC Note Draft · {deal.issuer_name} ({deal.deal_id}) · {deal.active_ver}"
+        f"AUditor IC Note Draft · {deal.issuer_name} ({deal.deal_id}) · {deal.active_ver}"
         + (" [SYNTHETIC DEMO]" if deal.is_synthetic_demo else "")
     )
     r_hdr.font.name = "Calibri"
