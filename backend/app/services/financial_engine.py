@@ -731,8 +731,35 @@ def compute_and_store_financial_metrics(
             )
 
         if prop_shares is not None and post_shares and post_shares.is_usable_numeric and post_shares.dec_val and post_shares.dec_val > 0:
-            existing_sh = parse_decimal_safe(exp_snap.existing_shares) if exp_snap else Decimal("0")
-            if existing_sh is not None:
+            # Unit 3B anti-silent-zero: a MISSING ExposureSnapshot (or a snapshot without a parseable
+            # existing_shares) yields MISSING_INPUT — it is NEVER substituted with Decimal("0"). An
+            # explicitly recorded existing_shares (including "0") from a present snapshot computes normally.
+            existing_sh = parse_decimal_safe(exp_snap.existing_shares) if exp_snap else None
+            if exp_snap is None or existing_sh is None:
+                reason = (
+                    "exposure snapshot absent" if exp_snap is None else "existing_shares missing in snapshot"
+                )
+                results.append(
+                    {
+                        "metric_code": "scenario_bank_holding_pct",
+                        "scenario_id": scenario.scenario_id,
+                        "formula": "((existing_shares + proposed_shares) / post_issue_total_shares) * 100",
+                        "formula_variant": "PROPOSED_PC05_PENDING_VERIFICATION",
+                        "input_lineage": {
+                            "existing_shares": f"[DATA UNAVAILABLE — {reason}]",
+                            "proposed_shares": str(prop_shares),
+                            "post_issue_total_shares": post_shares.lineage_dict(),
+                        },
+                        "unrounded_dec_str": None,
+                        "rounded_display_str": "[DATA UNAVAILABLE]",
+                        "unit": "PERCENT",
+                        "period": "IPO_OFFER",
+                        "stub_flag": False,
+                        "excel_cell": "07_Policy_Compliance!E10",
+                        "exc_status": "MISSING_INPUT",
+                    }
+                )
+            else:
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
                     holding_pct = ((existing_sh + prop_shares) / post_shares.dec_val) * HUNDRED

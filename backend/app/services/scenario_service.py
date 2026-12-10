@@ -222,12 +222,12 @@ def approve_scenario(
     tests = evaluate_policy_compliance(db, deal, scenario=sc)
     clearance, blockers = compute_clearance_summary(db, deal.deal_id, tests)
 
+    # Unit 3B: a user acknowledgement NEVER bypasses a blocking control. Provisional/unverified
+    # clauses, open CRITICAL exceptions, policy FAILs, and Pre-IC MANUAL_REVIEW all block approval
+    # unconditionally (HTTP 409). `acknowledge_provisional_rules` is retained for API compatibility
+    # and recorded in the audit trail as an acknowledgement only — it does not verify any rule or
+    # lift any blocker.
     remaining_blockers = list(blockers)
-    if req.acknowledge_provisional_rules:
-        remaining_blockers = [
-            b for b in remaining_blockers if "Provisional unverified policy clauses" not in b
-        ]
-
     if remaining_blockers:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

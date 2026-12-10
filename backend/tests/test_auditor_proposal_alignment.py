@@ -1776,3 +1776,253 @@ def test_unit2c_fix_typed_assertions_usable_via_numberlock_bridge(tmp_path, monk
             assert r_down.passed is False  # inverted claim fails against real extracted data
     finally:
         eng.dispose()
+
+
+# ===========================================================================
+# Wave 3 — Unit 3B: policy-engine corrections (silent-zero, approval bypass, PC-07 breach)
+# ===========================================================================
+
+from uuid import uuid4 as _uuid4  # noqa: E402
+
+from fastapi import HTTPException  # noqa: E402
+
+from app.db.models import CalculatedMetric, InvestmentScenario  # noqa: E402
+from app.schemas.phase3 import ScenarioApproveRequest  # noqa: E402
+from app.services.financial_engine import compute_and_store_financial_metrics  # noqa: E402
+from app.services.policy_engine import evaluate_policy_compliance  # noqa: E402
+from app.services.scenario_service import approve_scenario  # noqa: E402
+
+
+def _seed_policy_deal(
+    db,
+    *,
+    with_exposure: bool,
+    existing_shares: str = "0",
+    post_listing_price: str | None = None,
+    bid_price: str = "100",
+    verify_pc07: bool = False,
+):
+    """Minimal deal + offer fields + scenario (+ optional ExposureSnapshot / Stage-B price) for
+    direct policy-engine tests. Does not touch shared helpers or the synthetic bundle."""
+    deal = Deal(
+        deal_id=f"deal-{_uuid4().hex[:8]}",
+        issuer_name="Synthetic Unit3B Ltd",
+        segment="MAINBOARD",
+        offer_type="MIXED",
+        appraisal_as_of_date="2026-10-15",
+        is_synthetic_demo=True,
+        prepared_by="unit3b_test",
+    )
+    db.add(deal)
+    db.flush()
+    doc = DocumentRecord(
+        doc_id=f"doc-{_uuid4().hex[:8]}",
+        deal_id=deal.deal_id,
+        file_name="unit3b_rhp.pdf",
+        doc_type="RHP",
+        source_tier=1,
+        version_dt="2026-10-15",
+        source_owner="unit3b_fixture",
+        confidentiality="PUBLIC_FILING",
+        sha256=_uuid4().hex * 2,
+        is_active=True,
+        is_synthetic_doc=True,
+        page_count=1,
+        file_path="synthetic/unit3b_rhp.pdf",
+    )
+    db.add(doc)
+    db.flush()
+
+    def add_f(name, dom, val, unit):
+        db.add(
+            ExtractedField(
+                field_id=f"fld-{_uuid4().hex[:8]}",
+                deal_id=deal.deal_id,
+                doc_id=doc.doc_id,
+                field_name=name,
+                domain=dom,
+                sot_domain="issuer_business_financials_ofs_objects",
+                raw_value=val,
+                raw_unit=unit,
+                norm_dec=val,
+                norm_unit=unit,
+                period="IPO_OFFER",
+                verbatim_quote=f"{name}: {val} {unit}",
+                extraction_method="SYNTHETIC_TEST_FIXTURE",
+                confidence=0.98,
+                val_status="EXTRACTED",
+            )
+        )
+
+    add_f("post_issue_total_shares", "valuation_peers", "250000000", "SHARES")  # 25 Cr shares
+    add_f("total_offer_shares", "offer_structure", "40000000", "SHARES")
+    if post_listing_price is not None:
+        add_f("post_listing_price_stage_b", "market_liquidity", post_listing_price, "INR")
+
+    if with_exposure:
+        db.add(
+            ExposureSnapshot(
+                snapshot_id=f"exp-{_uuid4().hex[:8]}",
+                deal_id=deal.deal_id,
+                as_of_date="2026-10-15",
+                sector_group_tag="SYNTHETIC_GROUP",
+                existing_shares=existing_shares,
+                existing_exposure_cr="42.00",
+                issuer_limit_cr="200.00",
+                annual_limit_cr="500.00",
+                overall_limit_cr="900.00",
+            )
+        )
+
+    sc = InvestmentScenario(
+        scenario_id=f"sc-{_uuid4().hex[:8]}",
+        deal_id=deal.deal_id,
+        input_mode="ALLOTMENT_CR",
+        lots_or_shares="10.00",
+        assumed_price_inr=bid_price,
+        proposed_shares_calc="1000000",   # 0.40% of 25 Cr shares
+        proposed_allotment_cr="10.00",
+        post_cutoff_mvmt="CONFIRMED_ZERO",
+        scenario_ver=1,
+        status="ACTIVE",
+        author="unit3b_test",
+    )
+    db.add(sc)
+    if verify_pc07:
+        db.get(PolicyRule, "PC-07").verified = True
+    db.commit()
+    return deal, sc
+
+
+def test_unit3b_missing_exposure_is_not_silent_zero(tmp_path, monkeypatch) -> None:
+    """3B-A: a MISSING ExposureSnapshot forces PC-05 MANUAL_REVIEW (never a false PASS) and the
+    scenario_bank_holding_pct metric is MISSING_INPUT, not a computed zero-based value."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal, sc = _seed_policy_deal(db, with_exposure=False)
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            compute_and_store_financial_metrics(db, deal, scenario=sc)
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            by_rule = {t.rule_id: t for t in tests}
+            assert by_rule["PC-05"].status_4state == "MANUAL_REVIEW"
+            assert by_rule["PC-05"].status_4state != "PASS"
+            assert "absent" in by_rule["PC-05"].explanation.lower()
+            # PC-06 / PC-08_10 also require the snapshot -> MANUAL_REVIEW, not zero-based pass.
+            assert by_rule["PC-06"].status_4state == "MANUAL_REVIEW"
+            assert by_rule["PC-08_10"].status_4state == "MANUAL_REVIEW"
+            holding = db.execute(
+                select(CalculatedMetric).where(
+                    CalculatedMetric.deal_id == deal_id,
+                    CalculatedMetric.metric_code == "scenario_bank_holding_pct",
+                )
+            ).scalars().first()
+            assert holding is not None
+            assert holding.exc_status == "MISSING_INPUT"
+            assert holding.unrounded_dec_str is None  # never a fabricated 0-based percentage
+    finally:
+        eng.dispose()
+
+
+def test_unit3b_explicit_zero_exposure_is_distinct_from_missing(tmp_path, monkeypatch) -> None:
+    """3B-A: an explicitly recorded existing_shares='0' from a present snapshot evaluates normally
+    (computed), distinct from a missing snapshot."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal, _ = _seed_policy_deal(db, with_exposure=True, existing_shares="0")
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            compute_and_store_financial_metrics(db, deal, scenario=sc)
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            pc05 = {t.rule_id: t for t in tests}["PC-05"]
+            # Explicit zero computes: 0 existing + 1,000,000 bid / 250,000,000 = 0.40% < 1% -> PASS.
+            assert pc05.status_4state == "PASS"
+            assert "absent" not in pc05.explanation.lower()
+            holding = db.execute(
+                select(CalculatedMetric).where(
+                    CalculatedMetric.deal_id == deal_id,
+                    CalculatedMetric.metric_code == "scenario_bank_holding_pct",
+                )
+            ).scalars().first()
+            assert holding is not None and holding.exc_status == "OK"
+    finally:
+        eng.dispose()
+
+
+def test_unit3b_acknowledgement_cannot_bypass_provisional_block(tmp_path, monkeypatch) -> None:
+    """3B-B: acknowledge_provisional_rules=True no longer strips the provisional-clause blocker;
+    approval is rejected with HTTP 409 and the scenario is not approved."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal, sc = _seed_policy_deal(db, with_exposure=True, existing_shares="0")
+            deal_id, sc_id = deal.deal_id, sc.scenario_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            req = ScenarioApproveRequest(
+                reviewer_id="reviewer_3b", role="REVIEWER", reason="Attempt bypass",
+                acknowledge_provisional_rules=True,
+            )
+            with pytest.raises(HTTPException) as ei:
+                approve_scenario(db, deal, sc_id, req)
+            assert ei.value.status_code == 409
+            detail = ei.value.detail
+            # The acknowledgement did NOT remove the provisional-clause blocker.
+            assert any("Provisional unverified policy clauses" in b for b in detail["blockers"])
+        with sf() as db:
+            sc = db.get(InvestmentScenario, sc_id)
+            assert sc.status != "APPROVED"  # unconditionally blocked
+            assert all(not r.verified for r in db.execute(select(PolicyRule)).scalars().all())  # still provisional
+    finally:
+        eng.dispose()
+
+
+def test_unit3b_pc07_confirmed_breach_fails(tmp_path, monkeypatch) -> None:
+    """3B-C: an observed Stage-B post-listing price below the 5% stop-loss trigger is a confirmed
+    breach -> FAIL (a factual breach fails even while the clause remains provisional)."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            # bid 100 -> trigger 95; observed post-listing 90 < 95 = breach. Clause left unverified.
+            deal, _ = _seed_policy_deal(db, with_exposure=True, post_listing_price="90", bid_price="100", verify_pc07=False)
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            pc07 = {t.rule_id: t for t in tests}["PC-07"]
+            assert pc07.status_4state == "FAIL"
+            assert "breach" in pc07.explanation.lower()
+            assert pc07.lifecycle_stage == "POST_LISTING"  # Stage B preserved
+            assert pc07.is_provisional_rule is True  # clause still unverified (not marked verified)
+    finally:
+        eng.dispose()
+
+
+def test_unit3b_pc07_missing_inputs_is_manual_review_not_invented(tmp_path, monkeypatch) -> None:
+    """3B-C: with no observed post-listing price, PC-07 stays MANUAL_REVIEW (not an invented
+    PASS/FAIL); Stage A pre-IC rules remain separated from the Stage B rule."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal, _ = _seed_policy_deal(db, with_exposure=True, post_listing_price=None, bid_price="100")
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            by_rule = {t.rule_id: t for t in tests}
+            assert by_rule["PC-07"].status_4state == "MANUAL_REVIEW"
+            assert by_rule["PC-07"].status_4state not in {"PASS", "FAIL"}
+            # Stage A / Stage B separation intact.
+            assert by_rule["PC-07"].lifecycle_stage == "POST_LISTING"
+            assert by_rule["PC-05"].lifecycle_stage == "PRE_IC"
+            assert by_rule["PC-02"].lifecycle_stage == "PRE_IC"
+    finally:
+        eng.dispose()

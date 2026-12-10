@@ -355,18 +355,30 @@ def evaluate_policy_compliance(
             lineage["scenario"] = scenario.scenario_id if scenario else None
             lineage["existing_shares"] = exp_snap.existing_shares if exp_snap else None
 
+            # Unit 3B anti-silent-zero: a MISSING ExposureSnapshot (exp_snap is None) must force
+            # MANUAL_REVIEW and must NEVER be treated as zero existing holding. An explicitly recorded
+            # existing_shares (including "0") from a present snapshot is valid and evaluates normally.
+            exp_shares_dec = parse_decimal_safe(exp_snap.existing_shares) if exp_snap else None
             if (
                 scenario is None
                 or prop_shares is None
                 or not (post_sh and post_sh.is_usable_numeric and post_sh.dec_val and post_sh.dec_val > 0)
-                or (exp_snap is not None and parse_decimal_safe(exp_snap.existing_shares) is None)
+                or exp_snap is None
+                or exp_shares_dec is None
             ):
                 status_4state = "MANUAL_REVIEW"
-                explanation = (
-                    "[PROPOSED LOGIC PENDING POLICY VERIFICATION] Missing active bid scenario, post_issue_total_shares, or existing_shares count."
-                )
+                if exp_snap is None:
+                    actual_val = "[DATA UNAVAILABLE — MISSING_INPUT]"
+                    explanation = (
+                        "[PROPOSED LOGIC PENDING POLICY VERIFICATION] Mandatory internal Exposure Snapshot absent; "
+                        "bank holding cannot be computed and must NOT be assumed to be zero."
+                    )
+                else:
+                    explanation = (
+                        "[PROPOSED LOGIC PENDING POLICY VERIFICATION] Missing active bid scenario, post_issue_total_shares, or existing_shares count."
+                    )
             else:
-                ex_sh = parse_decimal_safe(exp_snap.existing_shares) if exp_snap else Decimal("0")
+                ex_sh = exp_shares_dec  # present & parseable; explicit "0" is a legitimate value
                 assert ex_sh is not None and post_sh.dec_val is not None
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
@@ -426,30 +438,73 @@ def evaluate_policy_compliance(
 
         # ---------------- PC-07: Post-Listing Stop-Loss 5% [STAGE B] ----------------
         elif rid == "PC-07":
+            # Stage B (post-listing) stop-loss. Threshold (5% below acquisition price) is the
+            # existing provisional rule — not altered. A CONFIRMED breach (an observed post-listing
+            # price below the trigger) is a factual FAIL regardless of clause-verification status;
+            # missing inputs stay in MANUAL_REVIEW; an unverified clause without a confirmed breach
+            # stays in MANUAL_REVIEW; a verified clause without breach is CONDITIONAL (monitoring).
             threshold_str = "5% below acquisition price (Post-Listing Stage B)"
+            post_list_ev = _pick_usable(by_name, "post_listing_price_stage_b")
+            post_list_px = (
+                post_list_ev.dec_val
+                if (post_list_ev and post_list_ev.is_usable_numeric and post_list_ev.dec_val is not None)
+                else None
+            )
             lineage["scenario_assumed_price"] = str(sc_price) if sc_price is not None else None
-            if sc_price is not None:
-                trigger = sc_price * Decimal("0.95")
-                actual_val = f"Trigger INR {format_decimal_display(trigger, 'INR')} (at bid INR {format_decimal_display(sc_price, 'INR')})"
-            else:
-                actual_val = "Pending acquisition / bid price"
+            if post_list_ev:
+                lineage["post_listing_price_stage_b"] = post_list_ev.lineage_dict()
 
-            if not rule.verified:
+            if sc_price is None:
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
-                explanation = (
-                    "Stage B post-listing rule held in MANUAL_REVIEW while Day-1 policy trigger mode/owner remain unverified."
-                )
-            elif sc_price is None:
-                status_4state = "MANUAL_REVIEW"
-                auto_blocked = True
+                actual_val = "Pending acquisition / bid price"
                 explanation = "Acquisition / assumed bid price missing for stop-loss calculation."
             else:
-                status_4state = "CONDITIONAL"
-                auto_blocked = False
-                explanation = (
-                    f"Pre-IC gate satisfied conditionally: Post-Listing desk must monitor stop-loss trigger at {actual_val}."
+                trigger = sc_price * Decimal("0.95")
+                actual_val = (
+                    f"Trigger INR {format_decimal_display(trigger, 'INR')} "
+                    f"(at bid INR {format_decimal_display(sc_price, 'INR')})"
                 )
+                if post_list_px is not None and post_list_px < trigger:
+                    status_4state = "FAIL"
+                    auto_blocked = True
+                    headroom = (
+                        f"INR {format_decimal_display(post_list_px - trigger, 'INR')} "
+                        f"(post-listing {format_decimal_display(post_list_px, 'INR')} < trigger)"
+                    )
+                    explanation = (
+                        f"Confirmed Stage B post-listing breach: observed price "
+                        f"INR {format_decimal_display(post_list_px, 'INR')} is below the stop-loss {actual_val}."
+                    )
+                elif post_list_px is not None:
+                    headroom = f"+INR {format_decimal_display(post_list_px - trigger, 'INR')} above trigger"
+                    if not rule.verified:
+                        status_4state = "MANUAL_REVIEW"
+                        auto_blocked = True
+                        explanation = (
+                            f"Post-listing price INR {format_decimal_display(post_list_px, 'INR')} is at/above trigger, "
+                            "but Stage B rule is held in MANUAL_REVIEW while the Day-1 policy trigger mode/owner remain unverified."
+                        )
+                    else:
+                        status_4state = "CONDITIONAL"
+                        auto_blocked = False
+                        explanation = (
+                            f"No breach: post-listing price INR {format_decimal_display(post_list_px, 'INR')} >= trigger; "
+                            f"Post-Listing desk continues monitoring at {actual_val}."
+                        )
+                elif not rule.verified:
+                    status_4state = "MANUAL_REVIEW"
+                    auto_blocked = True
+                    explanation = (
+                        "Stage B post-listing rule held in MANUAL_REVIEW while Day-1 policy trigger mode/owner remain "
+                        "unverified (no observed post-listing price available to confirm a breach)."
+                    )
+                else:
+                    status_4state = "CONDITIONAL"
+                    auto_blocked = False
+                    explanation = (
+                        f"Pre-IC gate satisfied conditionally: Post-Listing desk must monitor stop-loss trigger at {actual_val}."
+                    )
 
         # ---------------- PC-08_10: Issuer, Annual & Overall Exposure Limits ----------------
         elif rid == "PC-08_10":
