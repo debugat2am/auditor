@@ -1427,6 +1427,7 @@ from app.services.extractor import parse_and_rank_risk_factors  # noqa: E402
 from app.services.llm_adapter import BaseLLMAdapter, LLMResponse  # noqa: E402
 from app.services.number_lock import (  # noqa: E402
     TypedComparisonAssertion,
+    build_comparison_observations,
     verify_comparison_assertions,
 )
 
@@ -1652,5 +1653,126 @@ def test_unit2c_offline_mode_zero_external_calls(tmp_path, monkeypatch) -> None:
             assert out["coverage"]["external_llm_calls_made"] == 0
             assert out["run"].cache_hit is False
             assert out["run"].token_usage_json is None
+    finally:
+        eng.dispose()
+
+
+# --- Unit 2C correction: confirm allocation/risk/typed-assertion are actually wired/traceable ---
+
+
+def test_unit2c_fix_allocation_validation_invoked_in_extraction_workflow(tmp_path, monkeypatch) -> None:
+    """Correction B7: validate_allocation_buckets is actually invoked during extraction and its
+    result is surfaced as a traceable per-run `allocation_check` (no bucket data yet -> honest
+    ALLOCATION_RULE_VERIFY, and NO allocation exception fabricated on the synthetic demo)."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            deal_id = _load_demo_and_full_extract(client, "Synthetic Unit2C Alloc Ltd")
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            out = run_deal_extraction(db=db, deal=deal)
+            check = out["allocation_check"]
+            assert check["segment"] == "MAINBOARD"
+            assert check["status"] == "ALLOCATION_RULE_VERIFY"  # no bucket data extracted -> review
+            assert check["verification_status"] == "SUBJECT_TO_RHP_AND_SEBI_ICDR_VERIFICATION"
+            # Sparse inputs must never fabricate an allocation exception.
+            excs = db.execute(
+                select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)
+            ).scalars().all()
+            assert not any("ALLOCATION_RULE_VERIFY" in (e.trigger_detail or "") for e in excs)
+    finally:
+        eng.dispose()
+
+
+def test_unit2c_fix_ranked_risks_retained_in_run_result(tmp_path, monkeypatch) -> None:
+    """Correction B8: structured risk ranking is retained as a traceable result (`out['ranked_risks']`),
+    not only computed and discarded into a confidence_basis marker."""
+    pdf = _build_pdf(
+        [
+            [
+                "=== Risk Factors ===",
+                "Issuer Legal Name: Synthetic Risk Co",
+                "1. Revenue concentration: top 3 customers are 68% of revenue in FY26.",
+                "2. Regulatory risk: a pending SEBI penalty could reach INR 50 crore.",
+                "3. High borrowings create financial risk with interest of INR 12 crore.",
+            ]
+        ]
+    )
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={"issuer_name": "Synthetic Risk Co", "segment": "MAINBOARD", "offer_type": "MIXED",
+                      "appraisal_as_of_date": "2026-10-15", "prepared_by": "unit2c_test", "is_synthetic_demo": False},
+            ).json()
+            deal_id = c["deal_id"]
+            assert client.post(
+                f"/api/cases/{deal_id}/documents",
+                files={"file": ("risk_rhp.pdf", pdf, "application/pdf")},
+                data={"doc_type": "RHP", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-08"},
+            ).status_code == 201
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            out = run_deal_extraction(db=db, deal=deal)
+            ranked = out["ranked_risks"]
+            assert ranked, "ranked risks must be retained in the run result"
+            all_risks = [r for block in ranked for r in block["risks"]]
+            assert len(all_risks) >= 3
+            # Materiality ordering + categories + citations are preserved in the traceable result.
+            assert all_risks[0]["inr_crore"] == "50" and all_risks[0]["category"] == "REGULATORY"
+            assert {"REGULATORY", "FINANCIAL", "CONCENTRATION"}.issubset({r["category"] for r in all_risks})
+            assert all(block["pdf_page_index"] == 1 for block in ranked)
+    finally:
+        eng.dispose()
+
+
+def _build_pdf_with_period_table(lines, table_rows):
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    y = 55
+    for ln in lines:
+        page.insert_text((42, y), ln, fontsize=10, color=(0, 0, 0))
+        y += 16
+    _draw_vector_table(page=page, x0=42, y0=y + 10, col_widths=[200, 90, 90], row_height=22, rows=table_rows)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_unit2c_fix_typed_assertions_usable_via_numberlock_bridge(tmp_path, monkeypatch) -> None:
+    """Correction B9: build_comparison_observations bridges the Number-Lock effective field map into
+    verify_comparison_assertions, so a genuine FY25->FY26 growth assertion resolves end-to-end."""
+    pdf = _build_pdf_with_period_table(
+        ["=== Restated Financial Information (CONSOLIDATED) ===", "Issuer Legal Name: Synthetic Assert Co"],
+        [["Metric (INR Crore)", "FY25", "FY26"], ["EBITDA", "510.00", "680.00"]],
+    )
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            c = client.post(
+                "/api/cases",
+                json={"issuer_name": "Synthetic Assert Co", "segment": "MAINBOARD", "offer_type": "MIXED",
+                      "appraisal_as_of_date": "2026-10-15", "prepared_by": "unit2c_test", "is_synthetic_demo": False},
+            ).json()
+            deal_id = c["deal_id"]
+            assert client.post(
+                f"/api/cases/{deal_id}/documents",
+                files={"file": ("fin_rhp.pdf", pdf, "application/pdf")},
+                data={"doc_type": "RHP", "confidentiality": "PUBLIC_FILING", "version_dt": "2026-10-08"},
+            ).status_code == 201
+            assert client.post(f"/api/cases/{deal_id}/extract", json={}).status_code == 200
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            obs = build_comparison_observations(db, deal)
+            assert ("ebitda", "FY25") in obs and ("ebitda", "FY26") in obs
+            (r_up,) = verify_comparison_assertions(
+                [TypedComparisonAssertion("ebitda", "FY25", "FY26", "UP")], obs
+            )
+            assert r_up.passed is True and r_up.observed_direction == "UP"
+            (r_down,) = verify_comparison_assertions(
+                [TypedComparisonAssertion("ebitda", "FY25", "FY26", "DOWN")], obs
+            )
+            assert r_down.passed is False  # inverted claim fails against real extracted data
     finally:
         eng.dispose()

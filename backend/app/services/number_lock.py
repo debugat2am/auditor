@@ -371,6 +371,25 @@ def _coerce_decimal(val: Any) -> Decimal | None:
         return None
 
 
+def build_comparison_observations(db: Session, deal: Deal) -> dict[tuple[str, str], dict[str, Any]]:
+    """Build the `(metric, period) -> {value, unit, basis}` map that `verify_comparison_assertions`
+    consumes, sourced from the SAME effective field map (override-aware) the Number-Lock registry uses.
+
+    This makes typed comparison assertions directly usable by the Number-Lock narrative workflow:
+        obs = build_comparison_observations(db, deal)
+        results = verify_comparison_assertions(assertions, obs)
+    """
+    by_key, _ = build_effective_field_map(db, deal.deal_id)
+    observations: dict[tuple[str, str], dict[str, Any]] = {}
+    for (field_name, period), ev in by_key.items():
+        observations[(field_name, period)] = {
+            "value": str(ev.dec_val) if ev.dec_val is not None else ev.value_text,
+            "unit": ev.unit,
+            "basis": ev.acct_basis,
+        }
+    return observations
+
+
 def verify_comparison_assertions(
     assertions: list[TypedComparisonAssertion],
     observations: dict[tuple[str, str], dict[str, Any]],

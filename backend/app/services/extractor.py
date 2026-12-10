@@ -44,6 +44,7 @@ from app.services.config_loader import (
     get_domain_to_sot_route,
     get_field_catalog,
     load_field_catalog_raw,
+    validate_allocation_buckets,
 )
 from app.services.conflict_detector import (
     CandidateObservation,
@@ -1205,6 +1206,7 @@ def run_deal_extraction(
         llm_cache_hits = 0
         llm_cache_keys: list[str] = []
         llm_token_usage: dict[str, Any] = {}
+        ranked_risks_acc: list[dict[str, Any]] = []  # traceable GAP-07 risk-ranking output per doc/page
 
         for doc in active_docs:
             is_restricted = doc.confidentiality in RESTRICTED_CONFIDENTIALITY
@@ -1269,6 +1271,32 @@ def run_deal_extraction(
 
                 chapter_hint = chapter_index.get(page.pdf_page_index)
                 sec_ref, p_basis, p_period = _detect_page_context(page_text, chapter_hint=chapter_hint)
+
+                # GAP-07: retain the objective risk ranking as a traceable, structured result
+                # (not merely the confidence_basis marker on top_quantified_risks). Deterministic &
+                # local; empty on pages without a risk-factor section.
+                page_ranked = parse_and_rank_risk_factors(page_text, page.pdf_page_index, page.printed_page_label)
+                if page_ranked:
+                    ranked_risks_acc.append(
+                        {
+                            "doc_id": doc.doc_id,
+                            "doc_name": doc.file_name,
+                            "pdf_page_index": page.pdf_page_index,
+                            "printed_page_label": page.printed_page_label,
+                            "risks": [
+                                {
+                                    "rank": r.rank,
+                                    "statutory_index": r.statutory_index,
+                                    "category": r.category,
+                                    "inr_crore": r.inr_crore,
+                                    "pct": r.pct,
+                                    "text": r.text,
+                                }
+                                for r in page_ranked
+                            ],
+                        }
+                    )
+
                 tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
                 all_candidates.extend(tbl_cands)
 
@@ -1513,6 +1541,21 @@ def run_deal_extraction(
         local_isolated_docs_count=len(local_only_docs),
         external_llm_calls_made=external_llm_calls,
     )
+
+    # GAP-08: run MAINBOARD/SME allocation-profile validation against any extracted allocation-bucket
+    # fields and surface the result as a traceable per-run check (never fabricating missing buckets).
+    # No allocation-bucket field is extracted yet, so the honest result is ALLOCATION_RULE_VERIFY
+    # (incomplete) and NO exception is emitted on sparse inputs. Promoting this to a live
+    # ExceptionRecord is deferred to the exceptions pipeline once a bucket-extraction source exists.
+    _alloc_categories = ("QIB", "ANCHOR_SUB_OF_QIB", "NII", "RETAIL", "EMPLOYEE_OUTSIDE_NET_OFFER", "MARKET_MAKER")
+    allocation_buckets = {
+        cat: f.raw_value
+        for f in stored_fields
+        for cat in _alloc_categories
+        if f.field_name == f"alloc_{cat.lower()}_pct" and f.raw_value is not None
+    }
+    allocation_check = validate_allocation_buckets(deal.segment, allocation_buckets)
+
     return {
         "run": run_row,
         "docs_by_id": docs_by_id,
@@ -1523,6 +1566,8 @@ def run_deal_extraction(
         "exceptions": stored_exceptions,
         "scope_domains": scope_label,
         "rebuilt_domains": sorted(dirty_domains),
+        "ranked_risks": ranked_risks_acc,
+        "allocation_check": allocation_check,
     }
 
 
