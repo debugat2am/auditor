@@ -20,6 +20,7 @@ from app.db.models import (
     PolicyRule,
 )
 from app.schemas.case import AuditEventSummary, CaseCreate, CaseDetail, CaseSummary
+from app.services.access_control import AccessContext, require_access_context, require_write_access
 from app.services.extractor import run_deal_extraction
 from app.services.financial_engine import compute_and_store_financial_metrics
 from app.services.page_indexer import DuplicateDocumentError, ingest_and_index_document
@@ -115,8 +116,13 @@ def list_cases(db: Session = Depends(get_db)) -> list[CaseSummary]:
 
 
 @router.post("", response_model=CaseSummary, status_code=status.HTTP_201_CREATED)
-def create_case(payload: CaseCreate, db: Session = Depends(get_db)) -> Deal:
+def create_case(
+    payload: CaseCreate,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> Deal:
     """Create a new IPO appraisal deal workspace and record an audit event."""
+    require_write_access(ctx)
     deal_id = f"deal-{uuid4().hex[:10]}"
     deal = Deal(
         deal_id=deal_id,
@@ -159,8 +165,12 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)) -> Deal:
 
 
 @router.post("/demo/ensure", response_model=CaseDetail)
-def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
+def ensure_synthetic_demo_case(
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> CaseDetail:
     """Create or retrieve the cleanly labeled `Synthetic Aero Optics Ltd (DEMO)` workspace."""
+    require_write_access(ctx)
     existing = (
         db.execute(
             select(Deal)

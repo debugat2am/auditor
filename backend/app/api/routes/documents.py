@@ -12,12 +12,19 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.database import get_db
-from app.db.models import Deal, DocumentPage, DocumentRecord
+from app.db.models import Deal, DocumentPage, DocumentRecord, ExtractedField
 from app.schemas.document import (
     DocumentDetail,
     DocumentPageInfo,
     DocumentSummary,
     DocumentUploadResponse,
+)
+from app.services.access_control import (
+    REDACTED,
+    AccessContext,
+    can_view_confidentiality,
+    require_access_context,
+    require_write_access,
 )
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.page_indexer import DuplicateDocumentError, ingest_and_index_document
@@ -37,7 +44,7 @@ def _get_deal_or_404(deal_id: str, db: Session) -> Deal:
     return deal
 
 
-def _doc_to_summary(doc: DocumentRecord, db: Session) -> DocumentSummary:
+def _doc_to_summary(doc: DocumentRecord, db: Session, ctx: AccessContext) -> DocumentSummary:
     ocr_count = (
         db.execute(
             select(func.count())
@@ -47,14 +54,16 @@ def _doc_to_summary(doc: DocumentRecord, db: Session) -> DocumentSummary:
         or 0
     )
     digital_count = max(0, int(doc.page_count or 0) - int(ocr_count))
+    # Mask restricted-document filename & owner for callers without restricted clearance (GAP-15).
+    visible = can_view_confidentiality(ctx, doc.confidentiality)
     return DocumentSummary(
         doc_id=doc.doc_id,
         deal_id=doc.deal_id,
-        file_name=doc.file_name,
+        file_name=doc.file_name if visible else REDACTED,
         doc_type=doc.doc_type,
         source_tier=doc.source_tier,
         version_dt=doc.version_dt,
-        source_owner=doc.source_owner,
+        source_owner=doc.source_owner if visible else REDACTED,
         confidentiality=doc.confidentiality,
         local_only_isolated=doc.confidentiality in RESTRICTED_CONFIDENTIALITY,
         sha256=doc.sha256,
@@ -70,7 +79,11 @@ def _doc_to_summary(doc: DocumentRecord, db: Session) -> DocumentSummary:
 
 
 @router.get("/documents", response_model=list[DocumentSummary])
-def list_documents(deal_id: str, db: Session = Depends(get_db)) -> list[DocumentSummary]:
+def list_documents(
+    deal_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> list[DocumentSummary]:
     """List all uploaded documents (active and superseded) for an IPO case."""
     _get_deal_or_404(deal_id, db)
     docs = (
@@ -82,7 +95,7 @@ def list_documents(deal_id: str, db: Session = Depends(get_db)) -> list[Document
         .scalars()
         .all()
     )
-    return [_doc_to_summary(d, db) for d in docs]
+    return [_doc_to_summary(d, db, ctx) for d in docs]
 
 
 @router.post("/documents", response_model=DocumentUploadResponse, status_code=status.HTTP_201_CREATED)
@@ -98,8 +111,10 @@ async def upload_document(
     is_synthetic_doc: bool = Form(False),
     allow_ocr: bool = Form(True),
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> DocumentUploadResponse:
     """Validate, classify, store locally, and page-index an uploaded document."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     content = await file.read()
 
@@ -137,7 +152,7 @@ async def upload_document(
 
     return DocumentUploadResponse(
         status="indexed",
-        document=_doc_to_summary(res.document, db),
+        document=_doc_to_summary(res.document, db, ctx),
         warnings=res.warnings,
         pages_indexed=len(res.pages),
         ocr_pages=res.ocr_pages,
@@ -148,13 +163,20 @@ async def upload_document(
 
 
 @router.get("/documents/{doc_id}", response_model=DocumentDetail)
-def get_document_detail(deal_id: str, doc_id: str, db: Session = Depends(get_db)) -> DocumentDetail:
+def get_document_detail(
+    deal_id: str,
+    doc_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> DocumentDetail:
     """Return full indexed pages (digital text / OCR text / rendered PNG links) for a document."""
     _get_deal_or_404(deal_id, db)
     doc = db.get(DocumentRecord, doc_id)
     if doc is None or doc.deal_id != deal_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
+    # Restricted documents: strip page text previews & PNG links for callers without clearance (GAP-15).
+    visible = can_view_confidentiality(ctx, doc.confidentiality)
     pages = (
         db.execute(
             select(DocumentPage)
@@ -168,12 +190,14 @@ def get_document_detail(deal_id: str, doc_id: str, db: Session = Depends(get_db)
     page_infos: list[DocumentPageInfo] = []
     for p in pages:
         preview = ""
-        if p.text_uri:
+        if visible and p.text_uri:
             txt_abs = settings.STORAGE_ROOT / p.text_uri
             if txt_abs.exists():
                 preview = txt_abs.read_text(encoding="utf-8")[:1600]
-        tables = json.loads(p.tables_json) if p.tables_json else []
-        png_url = f"/api/cases/{deal_id}/artifacts/{p.png_uri}" if p.png_uri else None
+        elif not visible:
+            preview = REDACTED
+        tables = json.loads(p.tables_json) if (visible and p.tables_json) else []
+        png_url = f"/api/cases/{deal_id}/artifacts/{p.png_uri}" if (visible and p.png_uri) else None
         page_infos.append(
             DocumentPageInfo(
                 page_id=p.page_id,
@@ -189,13 +213,18 @@ def get_document_detail(deal_id: str, doc_id: str, db: Session = Depends(get_db)
             )
         )
 
-    summary = _doc_to_summary(doc, db)
+    summary = _doc_to_summary(doc, db, ctx)
     return DocumentDetail(**summary.model_dump(), pages=page_infos)
 
 
 @router.post("/load-synthetic-demo", response_model=list[DocumentUploadResponse])
-def load_synthetic_demo_documents(deal_id: str, db: Session = Depends(get_db)) -> list[DocumentUploadResponse]:
+def load_synthetic_demo_documents(
+    deal_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> list[DocumentUploadResponse]:
     """Load the synthetic multi-document demo packet (allowed ONLY on `is_synthetic_demo=true` cases)."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     if not deal.is_synthetic_demo:
         raise HTTPException(
@@ -224,7 +253,7 @@ def load_synthetic_demo_documents(deal_id: str, db: Session = Depends(get_db)) -
             responses.append(
                 DocumentUploadResponse(
                     status="indexed",
-                    document=_doc_to_summary(res.document, db),
+                    document=_doc_to_summary(res.document, db, ctx),
                     warnings=res.warnings,
                     pages_indexed=len(res.pages),
                     ocr_pages=res.ocr_pages,
@@ -239,14 +268,46 @@ def load_synthetic_demo_documents(deal_id: str, db: Session = Depends(get_db)) -
     return responses
 
 
+def _artifact_owning_confidentiality(db: Session, deal_id: str, clean_rel: str) -> str | None:
+    """Resolve the confidentiality tier of the document owning a page PNG or citation crop.
+
+    Returns the tier string, or None if no owning document is found (caller then 404s as before).
+    """
+    page = db.execute(select(DocumentPage).where(DocumentPage.png_uri == clean_rel)).scalars().first()
+    if page is not None:
+        doc = db.get(DocumentRecord, page.doc_id)
+        if doc is not None and doc.deal_id == deal_id:
+            return doc.confidentiality
+    field = db.execute(select(ExtractedField).where(ExtractedField.crop_uri == clean_rel)).scalars().first()
+    if field is not None and field.doc_id:
+        doc = db.get(DocumentRecord, field.doc_id)
+        if doc is not None and doc.deal_id == deal_id:
+            return doc.confidentiality
+    return None
+
+
 @router.get("/artifacts/{asset_path:path}")
-def serve_deal_visual_artifact(deal_id: str, asset_path: str, db: Session = Depends(get_db)):
+def serve_deal_visual_artifact(
+    deal_id: str,
+    asset_path: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+):
     """Serve deal-scoped PNG page renders or citation crops cleanly without path traversal."""
     _get_deal_or_404(deal_id, db)
     clean_rel = asset_path.replace("\\", "/").lstrip("/")
     allowed_prefixes = (f"pages/{deal_id}/", f"crops/{deal_id}/")
     if ".." in clean_rel or not clean_rel.startswith(allowed_prefixes):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid artifact path.")
+
+    # GAP-15: PNGs/crops of INTERNAL_POLICY / RESTRICTED_EXPOSURE documents are 403 for callers
+    # without restricted clearance (unauthenticated / MASKED_VIEWER / AUDITOR).
+    owning_tier = _artifact_owning_confidentiality(db, deal_id, clean_rel)
+    if owning_tier is not None and not can_view_confidentiality(ctx, owning_tier):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Artifact belongs to a restricted-confidentiality document.",
+        )
 
     storage_root = settings.STORAGE_ROOT.resolve()
     target = (storage_root / clean_rel).resolve()

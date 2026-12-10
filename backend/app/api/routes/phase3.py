@@ -35,6 +35,13 @@ from app.schemas.phase3 import (
     ScenarioCreate,
     ScenarioView,
 )
+from app.services.access_control import (
+    EXPOSURE_DEPENDENT_RULE_IDS,
+    REDACTED,
+    AccessContext,
+    require_access_context,
+    require_write_access,
+)
 from app.services.financial_engine import compute_and_store_financial_metrics
 from app.services.override_service import (
     add_review_comment,
@@ -86,12 +93,25 @@ def _metric_to_view(m: CalculatedMetric) -> CalculatedMetricView:
     )
 
 
-def _compliance_to_view(t: ComplianceTest, rule_names: dict[str, str]) -> ComplianceTestView:
+def _compliance_to_view(
+    t: ComplianceTest, rule_names: dict[str, str], ctx: AccessContext
+) -> ComplianceTestView:
     try:
         lineage = json.loads(t.inputs_lineage_json or "{}")
     except Exception:
         lineage = {}
+    lineage = lineage if isinstance(lineage, dict) else {}
     st = t.status_4state if t.status_4state in {"PASS", "FAIL", "CONDITIONAL", "MANUAL_REVIEW"} else "MANUAL_REVIEW"
+    # GAP-15 (OQ-15 provisional): exposure-derived policy tests carry RESTRICTED_EXPOSURE evidence
+    # (existing exposure, issuer/instrument limits, sector group). Mask their quantitative payload for
+    # callers without restricted clearance while keeping rule id / stage / pass-fail verdict visible.
+    threshold, actual_val, headroom, explanation = t.threshold, t.actual_val, t.headroom, (t.explanation or "")
+    if t.rule_id in EXPOSURE_DEPENDENT_RULE_IDS and not ctx.can_view_restricted:
+        threshold = REDACTED
+        actual_val = REDACTED
+        headroom = REDACTED
+        explanation = REDACTED
+        lineage = {}
     return ComplianceTestView(
         test_id=t.test_id,
         deal_id=t.deal_id,
@@ -101,18 +121,18 @@ def _compliance_to_view(t: ComplianceTest, rule_names: dict[str, str]) -> Compli
         lifecycle_stage=t.lifecycle_stage,
         policy_clause=t.policy_clause,
         is_provisional_rule=bool(t.is_provisional_rule),
-        threshold=t.threshold,
-        actual_val=t.actual_val,
-        headroom=t.headroom,
+        threshold=threshold,
+        actual_val=actual_val,
+        headroom=headroom,
         status_4state=st,  # type: ignore[arg-type]
         auto_blocked_flag=bool(t.auto_blocked_flag),
-        explanation=t.explanation or "",
-        inputs_lineage=lineage if isinstance(lineage, dict) else {},
+        explanation=explanation,
+        inputs_lineage=lineage,
         reviewer_note=t.reviewer_note,
     )
 
 
-def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
+def _build_summary(db: Session, deal_id: str, ctx: AccessContext) -> Phase3EvaluationSummary:
     rule_names = {
         r.rule_id: (r.uc2_verbatim_rule or r.rule_id)
         for r in db.execute(select(PolicyRule)).scalars().all()
@@ -174,7 +194,7 @@ def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
         active_scenario=ScenarioView.model_validate(active_sc) if active_sc else None,
         scenarios=[ScenarioView.model_validate(s) for s in scenarios],
         metrics=[_metric_to_view(m) for m in metrics],
-        compliance_tests=[_compliance_to_view(t, rule_names) for t in tests],
+        compliance_tests=[_compliance_to_view(t, rule_names, ctx) for t in tests],
         overrides=[FieldOverrideView.model_validate(o) for o in overrides],
         comments=[ReviewCommentView.model_validate(c) for c in comments],
         overall_clearance_status=clearance,
@@ -187,10 +207,14 @@ def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
 
 
 @router.get("/api/cases/{deal_id}/phase3", response_model=Phase3EvaluationSummary)
-def get_phase3_summary(deal_id: str, db: Session = Depends(get_db)) -> Phase3EvaluationSummary:
+def get_phase3_summary(
+    deal_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> Phase3EvaluationSummary:
     """Return calculated metrics, compliance outcomes, scenario history, overrides & comments."""
     _get_deal_or_404(deal_id, db)
-    return _build_summary(db, deal_id)
+    return _build_summary(db, deal_id, ctx)
 
 
 @router.post("/api/cases/{deal_id}/evaluate", response_model=Phase3EvaluationSummary)
@@ -198,8 +222,10 @@ def evaluate_phase3(
     deal_id: str,
     payload: EvaluateRequest | None = None,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> Phase3EvaluationSummary:
     """Execute deterministic Python Decimal calculations and 4-state policy checks (0 LLM calls)."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     req = payload or EvaluateRequest()
     scenario = get_latest_scenario(db, deal_id, scenario_id=req.scenario_id)
@@ -212,7 +238,7 @@ def evaluate_phase3(
         strict_clause_verification=req.strict_clause_verification,
     )
     db.commit()
-    return _build_summary(db, deal_id)
+    return _build_summary(db, deal_id, ctx)
 
 
 @router.post(
@@ -224,11 +250,13 @@ def create_scenario(
     deal_id: str,
     payload: ScenarioCreate,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> Phase3EvaluationSummary:
     """Create initial bid scenario or fork a new version (preserving any APPROVED version)."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     create_or_fork_scenario(db, deal, payload)
-    return _build_summary(db, deal_id)
+    return _build_summary(db, deal_id, ctx)
 
 
 @router.post(
@@ -240,11 +268,13 @@ def approve_case_scenario(
     scenario_id: str,
     payload: ScenarioApproveRequest,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> Phase3EvaluationSummary:
     """Approve an active/awaiting-assessment scenario if no hard blockers remain."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     approve_scenario(db, deal, scenario_id, payload)
-    return _build_summary(db, deal_id)
+    return _build_summary(db, deal_id, ctx)
 
 
 @router.post(
@@ -256,11 +286,13 @@ def submit_field_override(
     deal_id: str,
     payload: FieldOverrideCreate,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> Phase3EvaluationSummary:
     """Override a field value or resolve a conflict while preserving original extractions."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     apply_field_override(db, deal, payload)
-    return _build_summary(db, deal_id)
+    return _build_summary(db, deal_id, ctx)
 
 
 @router.post("/api/cases/{deal_id}/exceptions/{exception_id}/resolve")
@@ -269,8 +301,10 @@ def resolve_exception_endpoint(
     exception_id: str,
     payload: ExceptionResolveRequest,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> dict[str, Any]:
     """Acknowledge or resolve a non-field exception and refresh policy evaluation."""
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     exc = resolve_exception_record(db, deal, exception_id, payload)
     active_sc = get_latest_scenario(db, deal_id)
@@ -292,7 +326,9 @@ def post_review_comment(
     deal_id: str,
     payload: ReviewCommentCreate,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> ReviewCommentView:
+    require_write_access(ctx)
     deal = _get_deal_or_404(deal_id, db)
     cmt = add_review_comment(db, deal, payload)
     return ReviewCommentView.model_validate(cmt)
@@ -304,8 +340,10 @@ def verify_policy_rule_endpoint(
     payload: PolicyRuleVerifyRequest,
     deal_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> dict[str, Any]:
     """Allow human reviewer Day-1 verification of a PolicyRule clause ref."""
+    require_write_access(ctx)
     rule = verify_policy_rule_clause(db, rule_id, payload, deal_id_for_audit=deal_id)
     return {
         "rule_id": rule.rule_id,
@@ -315,7 +353,11 @@ def verify_policy_rule_endpoint(
 
 
 @router.get("/api/cases/{deal_id}/audit-events")
-def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def get_deal_audit_events(
+    deal_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> list[dict[str, Any]]:
     """Return full immutable AuditEvent ledger for compliance & verification."""
     _get_deal_or_404(deal_id, db)
     rows = (
@@ -327,6 +369,10 @@ def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[d
         .scalars()
         .all()
     )
+    # GAP-15: audit payload fields (source_ref, before/after snapshots, reason) can embed restricted
+    # source paths and exposure values; redact them for callers without restricted clearance while
+    # keeping the tamper-evident event skeleton (who/what/when) visible.
+    show = ctx.can_view_restricted
     return [
         {
             "event_id": r.event_id,
@@ -335,10 +381,10 @@ def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[d
             "role": r.role,
             "action_type": r.action_type,
             "ts": r.ts.isoformat(),
-            "source_ref": r.source_ref,
-            "before_json": r.before_json,
-            "after_json": r.after_json,
-            "reason": r.reason,
+            "source_ref": r.source_ref if show else REDACTED,
+            "before_json": r.before_json if show else REDACTED,
+            "after_json": r.after_json if show else REDACTED,
+            "reason": r.reason if show else REDACTED,
             "version_tag": r.version_tag,
         }
         for r in rows

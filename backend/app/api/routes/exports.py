@@ -14,9 +14,21 @@ from app.config import settings
 from app.db.database import get_db
 from app.db.models import Deal
 from app.schemas.export import ExportBundleSummary, ExportGenerateRequest
+from app.services.access_control import AccessContext, require_access_context, require_write_access
 from app.services.bundle_exporter import generate_full_export_bundle
 
 router = APIRouter(prefix="/api/cases/{deal_id}/exports", tags=["phase4-exports"])
+
+
+def _require_export_clearance(ctx: AccessContext) -> None:
+    """Export bundles (XLSX/DOCX/PDF/Exception Report/Audit CSV-JSON/IC preview PNGs) mix restricted
+    exposure data, so the whole deliverable set is fail-closed to callers without restricted clearance.
+    """
+    if not ctx.can_view_restricted:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Export deliverables contain restricted-confidentiality data and require an authorized session.",
+        )
 
 _SAFE_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _MEDIA_TYPES = {
@@ -44,16 +56,24 @@ def generate_exports_bundle(
     deal_id: str,
     payload: ExportGenerateRequest | None = None,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ) -> ExportBundleSummary:
     """Build synchronized XLSX/DOCX/PDF/Exceptions/Audit pack & run COM parity/sync verification."""
+    require_write_access(ctx)
+    _require_export_clearance(ctx)
     deal = _get_deal_or_404(deal_id, db)
     req = payload or ExportGenerateRequest()
     return generate_full_export_bundle(db=db, deal=deal, actor_id=req.actor_id)
 
 
 @router.get("/latest", response_model=ExportBundleSummary | None)
-def get_latest_export_bundle(deal_id: str, db: Session = Depends(get_db)) -> ExportBundleSummary | None:
+def get_latest_export_bundle(
+    deal_id: str,
+    db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
+) -> ExportBundleSummary | None:
     """Return latest generated export manifest for this case without triggering regeneration."""
+    _require_export_clearance(ctx)
     _get_deal_or_404(deal_id, db)
     base_dir = settings.STORAGE_ROOT / "exports" / deal_id
     if not base_dir.exists():
@@ -71,8 +91,10 @@ def download_export_artifact(
     export_run_id: str,
     filename: str,
     db: Session = Depends(get_db),
+    ctx: AccessContext = Depends(require_access_context),
 ):
     """Safely serve generated XLSX/DOCX/PDF/CSV/JSON or preview PNG files."""
+    _require_export_clearance(ctx)
     _get_deal_or_404(deal_id, db)
     if not _SAFE_FILE_RE.fullmatch(export_run_id) or not _SAFE_FILE_RE.fullmatch(filename):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid filename or run ID.")
