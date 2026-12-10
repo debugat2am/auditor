@@ -2026,3 +2026,232 @@ def test_unit3b_pc07_missing_inputs_is_manual_review_not_invented(tmp_path, monk
             assert by_rule["PC-02"].lifecycle_stage == "PRE_IC"
     finally:
         eng.dispose()
+
+
+# ===========================================================================
+# Wave 3 — Unit 3A: EPS weighted-avg/basis guard, Fixed-₹ Fresh Issue, Price Sensitivity
+# ===========================================================================
+
+
+def _seed_fin_fields(db, fields: list[tuple]):
+    """fields: list of (field_name, domain, value, unit, period, acct_basis, eps_basis|None)."""
+    deal = Deal(
+        deal_id=f"deal-{_uuid4().hex[:8]}",
+        issuer_name="Synthetic Unit3A Ltd",
+        segment="MAINBOARD",
+        offer_type="MIXED",
+        appraisal_as_of_date="2026-10-15",
+        is_synthetic_demo=True,
+        prepared_by="unit3a_test",
+    )
+    db.add(deal)
+    db.flush()
+    doc = DocumentRecord(
+        doc_id=f"doc-{_uuid4().hex[:8]}",
+        deal_id=deal.deal_id,
+        file_name="unit3a_rhp.pdf",
+        doc_type="RHP",
+        source_tier=1,
+        version_dt="2026-10-15",
+        source_owner="unit3a_fixture",
+        confidentiality="PUBLIC_FILING",
+        sha256=_uuid4().hex * 2,
+        is_active=True,
+        is_synthetic_doc=True,
+        page_count=1,
+        file_path="synthetic/unit3a_rhp.pdf",
+    )
+    db.add(doc)
+    db.flush()
+    for name, dom, val, unit, period, basis, eps_basis in fields:
+        db.add(
+            ExtractedField(
+                field_id=f"fld-{_uuid4().hex[:8]}",
+                deal_id=deal.deal_id,
+                doc_id=doc.doc_id,
+                field_name=name,
+                domain=dom,
+                sot_domain="issuer_business_financials_ofs_objects",
+                raw_value=val,
+                raw_unit=unit,
+                norm_dec=val,
+                norm_unit=unit,
+                period=period,
+                acct_basis=basis,
+                eps_basis=eps_basis,
+                verbatim_quote=f"{name}: {val} {unit}",
+                extraction_method="SYNTHETIC_TEST_FIXTURE",
+                confidence=0.98,
+                val_status="EXTRACTED",
+            )
+        )
+    db.commit()
+    return deal
+
+
+def test_unit3a_basic_eps_reconciles_with_weighted_avg_denominator(tmp_path, monkeypatch) -> None:
+    """3A-A: Basic EPS reconciles against weighted_avg_shares (PAT_cr*1e7 / wavg). 42cr/42,000,000 = 10.00."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal = _seed_fin_fields(db, [
+                ("eps_basic_or_diluted", "financials_kpis", "10.00", "INR", "FY26", "CONSOLIDATED", "BASIC"),
+                ("pat", "financials_kpis", "42.00", "INR_CRORE", "FY26", "CONSOLIDATED", None),
+                ("weighted_avg_shares", "financials_kpis", "42000000", "SHARES", "FY26", "CONSOLIDATED", None),
+            ])
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            rows = {m.metric_code: m for m in compute_and_store_financial_metrics(db, deal)}
+            m = rows["eps_reconcile_basic_fy26"]
+            assert m.exc_status == "OK"
+            assert m.rounded_display_str == "10.00"
+            assert Decimal(m.unrounded_dec_str) == Decimal("10")
+    finally:
+        eng.dispose()
+
+
+def test_unit3a_true_eps_mismatch_vs_unavailable_denominator(tmp_path, monkeypatch) -> None:
+    """3A-A/4/9: with wavg present, Basic EPS 9.80 vs computed 10.00 -> SELF_RECONCILE_MISMATCH;
+    with wavg ABSENT the SAME 9.80 is UNAVAILABLE (never a false mismatch against pre/post shares,
+    and missing is distinct from a computed value)."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            d1 = _seed_fin_fields(db, [
+                ("eps_basic_or_diluted", "financials_kpis", "9.80", "INR", "FY26", "CONSOLIDATED", "BASIC"),
+                ("pat", "financials_kpis", "42.00", "INR_CRORE", "FY26", "CONSOLIDATED", None),
+                ("weighted_avg_shares", "financials_kpis", "42000000", "SHARES", "FY26", "CONSOLIDATED", None),
+            ]).deal_id
+            # Same EPS + PAT but NO weighted_avg_shares; add pre/post shares to prove they're NOT used.
+            d2 = _seed_fin_fields(db, [
+                ("eps_basic_or_diluted", "financials_kpis", "9.80", "INR", "FY26", "CONSOLIDATED", "BASIC"),
+                ("pat", "financials_kpis", "42.00", "INR_CRORE", "FY26", "CONSOLIDATED", None),
+                ("pre_post_issue_share_count", "financials_kpis", "42000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("post_issue_total_shares", "valuation_peers", "50000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+        with sf() as db:
+            r1 = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, d1))}
+            assert r1["eps_reconcile_basic_fy26"].exc_status == "SELF_RECONCILE_MISMATCH"
+            assert Decimal(r1["eps_reconcile_basic_fy26"].unrounded_dec_str) == Decimal("10")  # computed, not fabricated
+        with sf() as db:
+            r2 = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, d2))}
+            assert r2["eps_reconcile_basic_fy26"].exc_status == "UNAVAILABLE_MISSING_DENOMINATOR"
+            assert r2["eps_reconcile_basic_fy26"].unrounded_dec_str is None  # missing != zero/computed
+    finally:
+        eng.dispose()
+
+
+def test_unit3a_diluted_and_unknown_eps_not_silently_reconciled(tmp_path, monkeypatch) -> None:
+    """3A-A: Diluted and UNKNOWN EPS are never reconciled against the Basic weighted-avg denominator
+    (no basis substitution) -> UNAVAILABLE, even when weighted_avg_shares is present."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal_id = _seed_fin_fields(db, [
+                ("eps_basic_or_diluted", "financials_kpis", "9.50", "INR", "FY26", "CONSOLIDATED", "DILUTED"),
+                ("eps_basic_or_diluted", "financials_kpis", "9.70", "INR", "FY26", "CONSOLIDATED", "UNKNOWN"),
+                ("pat", "financials_kpis", "42.00", "INR_CRORE", "FY26", "CONSOLIDATED", None),
+                ("weighted_avg_shares", "financials_kpis", "42000000", "SHARES", "FY26", "CONSOLIDATED", None),
+            ]).deal_id
+        with sf() as db:
+            rows = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, deal_id))}
+            assert rows["eps_reconcile_diluted_fy26"].exc_status == "UNAVAILABLE_MISSING_DENOMINATOR"
+            assert rows["eps_reconcile_unknown_fy26"].exc_status == "UNAVAILABLE_MISSING_DENOMINATOR"
+    finally:
+        eng.dispose()
+
+
+def test_unit3a_fixed_rupee_fresh_issue_valid_and_missing(tmp_path, monkeypatch) -> None:
+    """3A-B/6: fixed-₹ fresh issue shares = amount_INR / price at floor & cap (crore->INR boundary);
+    a missing cap price yields MISSING_INPUT, not a fabricated number."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            # amount 20 cr = 200,000,000 INR; floor 100 -> 2,000,000 shares; cap 125 -> 1,600,000.
+            ok_id = _seed_fin_fields(db, [
+                ("fresh_issue_amount_inr", "offer_structure", "20.00", "INR_CRORE", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_floor", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_cap", "offer_structure", "125", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+            miss_id = _seed_fin_fields(db, [
+                ("fresh_issue_amount_inr", "offer_structure", "20.00", "INR_CRORE", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_floor", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+        with sf() as db:
+            r = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, ok_id))}
+            assert r["fixed_rupee_fresh_shares_at_floor"].exc_status == "OK"
+            assert Decimal(r["fixed_rupee_fresh_shares_at_floor"].unrounded_dec_str) == Decimal("2000000")
+            assert Decimal(r["fixed_rupee_fresh_shares_at_cap"].unrounded_dec_str) == Decimal("1600000")
+        with sf() as db:
+            r = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, miss_id))}
+            assert r["fixed_rupee_fresh_shares_at_floor"].exc_status == "OK"
+            assert r["fixed_rupee_fresh_shares_at_cap"].exc_status == "MISSING_INPUT"
+            assert r["fixed_rupee_fresh_shares_at_cap"].unrounded_dec_str is None
+    finally:
+        eng.dispose()
+
+
+def test_unit3a_price_sensitivity_valid_inapplicable_and_constant_share(tmp_path, monkeypatch) -> None:
+    """3A-C/8: price sensitivity computed only for a genuine floor<cap fixed-₹ issue; floor==cap is
+    INAPPLICABLE; a constant-share issue (no fresh_issue_amount_inr) emits NO fixed-₹/sensitivity rows."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            valid_id = _seed_fin_fields(db, [
+                ("fresh_issue_amount_inr", "offer_structure", "20.00", "INR_CRORE", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_floor", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_cap", "offer_structure", "125", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("pre_post_issue_share_count", "financials_kpis", "40000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+            flat_id = _seed_fin_fields(db, [
+                ("fresh_issue_amount_inr", "offer_structure", "20.00", "INR_CRORE", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_floor", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_cap", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("pre_post_issue_share_count", "financials_kpis", "40000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+            constant_id = _seed_fin_fields(db, [
+                ("fresh_issue_shares", "offer_structure", "2000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_floor", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_cap", "offer_structure", "125", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+        with sf() as db:
+            r = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, valid_id))}
+            ps = r["price_sensitivity_post_shares_floor_vs_cap"]
+            # floor 100 -> post 42,000,000; cap 125 -> post 41,600,000; swing 400,000.
+            assert ps.exc_status == "OK"
+            assert Decimal(ps.unrounded_dec_str) == Decimal("400000")
+            assert "floor" in ps.rounded_display_str and "cap" in ps.rounded_display_str
+        with sf() as db:
+            r = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, flat_id))}
+            assert r["price_sensitivity_post_shares_floor_vs_cap"].exc_status == "INAPPLICABLE"
+            assert r["price_sensitivity_post_shares_floor_vs_cap"].unrounded_dec_str is None  # inapplicable != zero
+        with sf() as db:
+            r = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, constant_id))}
+            # Constant-share issue: no fixed-₹ or price-sensitivity metrics at all.
+            assert not any(k.startswith("fixed_rupee_fresh_shares_at_") for k in r)
+            assert "price_sensitivity_post_shares_floor_vs_cap" not in r
+    finally:
+        eng.dispose()
+
+
+def test_unit3a_existing_metrics_unchanged_when_new_logic_inapplicable(tmp_path, monkeypatch) -> None:
+    """3A/10: a deal without weighted_avg/fresh-amount still produces existing metrics unchanged
+    (implied P/E, offer sizing), with only an UNAVAILABLE EPS-reconcile row added."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal_id = _seed_fin_fields(db, [
+                ("total_offer_shares", "offer_structure", "40000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("post_issue_total_shares", "valuation_peers", "250000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_cap", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("eps_basic_or_diluted", "financials_kpis", "8.50", "INR", "IPO_OFFER", "NOT_APPLICABLE", "BASIC"),
+            ]).deal_id
+        with sf() as db:
+            r = {m.metric_code: m for m in compute_and_store_financial_metrics(db, db.get(Deal, deal_id))}
+            assert r["implied_pe_cap"].rounded_display_str == "11.76"  # 100 / 8.50, unchanged
+            assert "issue_size_cap_cr" in r  # existing offer-sizing metric still present
+            # EPS reconcile present but UNAVAILABLE (no weighted_avg_shares) -> no silent substitution.
+            assert r["eps_reconcile_basic_ipo_offer"].exc_status == "UNAVAILABLE_MISSING_DENOMINATOR"
+    finally:
+        eng.dispose()

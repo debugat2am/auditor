@@ -358,6 +358,290 @@ def _guard_binary(
     }
 
 
+# ---------------------------------------------------------------------------
+# Wave 3 Unit 3A: EPS weighted-average denominator/basis guard, Fixed-₹ Fresh
+# Issue, and conditional Price Sensitivity. Engine-only metrics (no workbook
+# cell) so they add no Excel parity dependency and emit no ExceptionRecords.
+# ---------------------------------------------------------------------------
+
+_ENGINE_ONLY_CELL = "Engine Check (No Workbook Cell)"
+
+
+def _eps_unavailable(code: str, period: str, lineage: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "metric_code": code,
+        "scenario_id": None,
+        "formula": "(PAT_INR_crore * 1e7) / weighted_avg_shares  [Basic EPS reconciliation]",
+        "formula_variant": "EPS_BASIS_WEIGHTED_AVG_RECONCILIATION",
+        "input_lineage": {**lineage, "unavailable_reason": reason},
+        "unrounded_dec_str": None,
+        "rounded_display_str": f"[DATA UNAVAILABLE — {reason}]",
+        "unit": "INR",
+        "period": period,
+        "stub_flag": False,
+        "excel_cell": _ENGINE_ONLY_CELL,
+        "exc_status": "UNAVAILABLE_MISSING_DENOMINATOR",
+    }
+
+
+def _eps_rows_with_basis(db: Session, deal_id: str) -> list[dict[str, Any]]:
+    """Read EPS ExtractedField rows directly (carrying eps_basis, which the effective-field map
+    collapses). Overridden EPS is a documented edge case not handled here."""
+    rows = db.execute(
+        select(ExtractedField).where(
+            ExtractedField.deal_id == deal_id,
+            ExtractedField.field_name == "eps_basic_or_diluted",
+        )
+    ).scalars().all()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        if r.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "CONFLICTING"}:
+            continue
+        out.append(
+            {
+                "field_id": r.field_id,
+                "dec": parse_decimal_safe(r.norm_dec if r.norm_dec is not None else r.raw_value),
+                "basis": (r.eps_basis or "UNKNOWN"),
+                "period": r.period,
+                "acct_basis": r.acct_basis,
+                "raw": r.raw_value,
+                "doc_id": r.doc_id,
+            }
+        )
+    return out
+
+
+def _period_compatible(a: str, b: str) -> bool:
+    a_u, b_u = a.upper(), b.upper()
+    if a_u == b_u:
+        return True
+    # A generic (non-FY) period is treated as issuer-wide and compatible with an FY figure.
+    generic = {"IPO_OFFER", "NOT_APPLICABLE"}
+    return a_u in generic or b_u in generic
+
+
+def _basis_compatible(a: str, b: str) -> bool:
+    if a == "NOT_APPLICABLE" or b == "NOT_APPLICABLE":
+        return True
+    return a == b
+
+
+def _compute_eps_reconciliation(
+    db: Session, deal: Deal, by_name: dict[str, list[EffectiveValue]], pat_fys: list[EffectiveValue]
+) -> list[dict[str, Any]]:
+    """EPS reconciliation with strict weighted-average denominator & basis guards.
+
+    Basic EPS is reconciled ONLY against `weighted_avg_shares` (never pre/post-issue shares) for a
+    compatible period & accounting basis, and against a compatible PAT. Diluted/Unknown EPS yields
+    UNAVAILABLE (no diluted weighted-average shares input is defined in the proposal/catalog — a
+    documented ambiguity, OQ pending). Missing/incompatible inputs -> UNAVAILABLE_MISSING_DENOMINATOR;
+    a true divergence -> SELF_RECONCILE_MISMATCH.
+    """
+    results: list[dict[str, Any]] = []
+    wavg = _pick_single(by_name, "weighted_avg_shares")
+    for er in _eps_rows_with_basis(db, deal.deal_id):
+        basis, period, acct = er["basis"], er["period"], er["acct_basis"]
+        code = f"eps_reconcile_{basis.lower()}_{period.lower()}"
+        lineage: dict[str, Any] = {
+            "extracted_eps": er["raw"],
+            "eps_basis": basis,
+            "period": period,
+            "acct_basis": acct,
+            "eps_field_id": er["field_id"],
+        }
+        if basis != "BASIC":
+            results.append(
+                _eps_unavailable(
+                    code, period, lineage,
+                    "no compatible weighted-average denominator for this EPS basis "
+                    "(Basic reconciles against weighted_avg_shares; a diluted weighted-average shares "
+                    "input is not defined in the catalog — deferred, OQ/Day-1)",
+                )
+            )
+            continue
+        if er["dec"] is None:
+            results.append(_eps_unavailable(code, period, lineage, "extracted Basic EPS value is not numeric"))
+            continue
+        if not (wavg and wavg.is_usable_numeric and wavg.dec_val and wavg.dec_val > 0):
+            results.append(
+                _eps_unavailable(
+                    code, period, lineage,
+                    "weighted-average shares denominator absent/non-positive; never substituting "
+                    "pre/post-issue shares",
+                )
+            )
+            continue
+        if not _period_compatible(wavg.period, period):
+            results.append(
+                _eps_unavailable(code, period, lineage, f"weighted-average shares period {wavg.period} != EPS period {period}")
+            )
+            continue
+        pat_match = next(
+            (p for p in pat_fys if p.is_usable_numeric and _period_compatible(p.period, period) and _basis_compatible(p.acct_basis, acct)),
+            None,
+        )
+        if pat_match is None or pat_match.dec_val is None:
+            results.append(_eps_unavailable(code, period, lineage, "no comparable PAT (matching period/basis) to reconcile Basic EPS"))
+            continue
+        with localcontext() as ctx:
+            ctx.prec = settings.DECIMAL_PRECISION
+            computed = (pat_match.dec_val * ONE_CRORE) / wavg.dec_val  # PAT crore -> INR, / shares -> INR/share
+            extracted = er["dec"]
+            denom = max(abs(extracted), Decimal("1e-9"))
+            diff_pct = (abs(computed - extracted) / denom) * HUNDRED
+        tol_pct = Decimal(str(settings.RATIO_COMPARISON_TOLERANCE_PCT))
+        status = "OK" if diff_pct <= tol_pct else "SELF_RECONCILE_MISMATCH"
+        lineage.update(
+            {
+                "pat": pat_match.lineage_dict(),
+                "weighted_avg_shares": wavg.lineage_dict(),
+                "computed_eps_inr": str(computed),
+                "diff_pct_vs_extracted": str(diff_pct),
+                "tolerance_pct": str(tol_pct),
+            }
+        )
+        results.append(
+            {
+                "metric_code": code,
+                "scenario_id": None,
+                "formula": "(PAT_INR_crore * 1e7) / weighted_avg_shares  [Basic EPS reconciliation]",
+                "formula_variant": "EPS_BASIS_WEIGHTED_AVG_RECONCILIATION",
+                "input_lineage": lineage,
+                "unrounded_dec_str": str(computed),
+                "rounded_display_str": format_decimal_display(computed, "INR"),
+                "unit": "INR",
+                "period": period,
+                "stub_flag": False,
+                "excel_cell": _ENGINE_ONLY_CELL,
+                "exc_status": status,
+            }
+        )
+    return results
+
+
+def _compute_fixed_rupee_and_price_sensitivity(
+    by_name: dict[str, list[EffectiveValue]],
+    pre_shares: EffectiveValue | None,
+    floor_px: EffectiveValue | None,
+    cap_px: EffectiveValue | None,
+) -> list[dict[str, Any]]:
+    """Fixed-₹ Fresh Issue (share count varies with price) + conditional Price Sensitivity.
+
+    Only applies to a fixed-rupee issue, i.e. when `fresh_issue_amount_inr` is present. For a
+    share-count issue (amount absent) nothing is emitted (the existing fresh_issue_shares path
+    governs). fresh_shares(price) = fresh_issue_amount_inr(INR) / price. Price Sensitivity is produced
+    only when floor < cap and pre-issue shares exist; otherwise an explicit INAPPLICABLE/MISSING_INPUT
+    marker is emitted (never a fabricated number, never a silent zero).
+    """
+    results: list[dict[str, Any]] = []
+    amt = _pick_single(by_name, "fresh_issue_amount_inr")
+    if not (amt and amt.is_usable_numeric and amt.dec_val and amt.dec_val > 0):
+        return results  # not a fixed-rupee issue -> inapplicable, emit nothing
+
+    with localcontext() as ctx:
+        ctx.prec = settings.DECIMAL_PRECISION
+        amt_inr = amt.dec_val * ONE_CRORE  # fresh_issue_amount_inr is extracted in INR_CRORE
+
+    def _fresh_at(px_ev: EffectiveValue | None, tag: str, cell_hint: str) -> dict[str, Any]:
+        base = {
+            "metric_code": f"fixed_rupee_fresh_shares_at_{tag}",
+            "scenario_id": None,
+            "formula": f"fresh_issue_amount_inr / {tag}_price  [fixed-rupee fresh issue -> shares vary with price]",
+            "formula_variant": "FIXED_RUPEE_FRESH_ISSUE",
+            "unit": "SHARES",
+            "period": "IPO_OFFER",
+            "stub_flag": False,
+            "excel_cell": _ENGINE_ONLY_CELL,
+        }
+        if not (px_ev and px_ev.is_usable_numeric and px_ev.dec_val and px_ev.dec_val > 0):
+            return {
+                **base,
+                "input_lineage": {"fresh_issue_amount_inr": amt.lineage_dict(), f"{tag}_price": None},
+                "unrounded_dec_str": None,
+                "rounded_display_str": f"[REVIEW — {tag} price missing/non-positive]",
+                "exc_status": "MISSING_INPUT",
+            }
+        with localcontext() as ctx:
+            ctx.prec = settings.DECIMAL_PRECISION
+            shares = amt_inr / px_ev.dec_val
+        return {
+            **base,
+            "input_lineage": {"fresh_issue_amount_inr": amt.lineage_dict(), f"{tag}_price": px_ev.lineage_dict()},
+            "unrounded_dec_str": str(shares),
+            "rounded_display_str": format_decimal_display(shares, "SHARES"),
+            "exc_status": "OK",
+        }
+
+    results.append(_fresh_at(floor_px, "floor", "floor"))
+    results.append(_fresh_at(cap_px, "cap", "cap"))
+
+    # Conditional Price Sensitivity: only when the band is a genuine floor<cap range with pre-shares.
+    ps = {
+        "metric_code": "price_sensitivity_post_shares_floor_vs_cap",
+        "scenario_id": None,
+        "formula": "pre_issue_shares + (fresh_issue_amount_inr / price) evaluated at floor vs cap",
+        "formula_variant": "CONDITIONAL_PRICE_SENSITIVITY",
+        "unit": "SHARES",
+        "period": "IPO_OFFER",
+        "stub_flag": False,
+        "excel_cell": _ENGINE_ONLY_CELL,
+    }
+    floor_ok = floor_px and floor_px.is_usable_numeric and floor_px.dec_val and floor_px.dec_val > 0
+    cap_ok = cap_px and cap_px.is_usable_numeric and cap_px.dec_val and cap_px.dec_val > 0
+    if not (floor_ok and cap_ok) or floor_px.dec_val >= cap_px.dec_val:  # type: ignore[union-attr]
+        results.append(
+            {
+                **ps,
+                "input_lineage": {
+                    "floor_price": floor_px.lineage_dict() if floor_ok else None,
+                    "cap_price": cap_px.lineage_dict() if cap_ok else None,
+                },
+                "unrounded_dec_str": None,
+                "rounded_display_str": "[N/A — price band is not a genuine floor<cap range]",
+                "exc_status": "INAPPLICABLE",
+            }
+        )
+        return results
+    if not (pre_shares and pre_shares.is_usable_numeric and pre_shares.dec_val is not None):
+        results.append(
+            {
+                **ps,
+                "input_lineage": {"floor_price": floor_px.lineage_dict(), "cap_price": cap_px.lineage_dict()},  # type: ignore[union-attr]
+                "unrounded_dec_str": None,
+                "rounded_display_str": "[REVIEW — pre-issue shares missing]",
+                "exc_status": "MISSING_INPUT",
+            }
+        )
+        return results
+    with localcontext() as ctx:
+        ctx.prec = settings.DECIMAL_PRECISION
+        fresh_floor = amt_inr / floor_px.dec_val  # type: ignore[union-attr]
+        fresh_cap = amt_inr / cap_px.dec_val  # type: ignore[union-attr]
+        post_floor = pre_shares.dec_val + fresh_floor
+        post_cap = pre_shares.dec_val + fresh_cap
+        share_swing = post_floor - post_cap  # lower price (floor) -> more fresh shares
+    results.append(
+        {
+            **ps,
+            "input_lineage": {
+                "fresh_issue_amount_inr": amt.lineage_dict(),
+                "pre_issue_shares": pre_shares.lineage_dict(),
+                "floor_price": floor_px.lineage_dict(),  # type: ignore[union-attr]
+                "cap_price": cap_px.lineage_dict(),  # type: ignore[union-attr]
+                "post_issue_shares_at_floor": str(post_floor),
+                "post_issue_shares_at_cap": str(post_cap),
+            },
+            "unrounded_dec_str": str(share_swing),
+            "rounded_display_str": (
+                f"{format_decimal_display(post_floor, 'SHARES')} (floor) vs "
+                f"{format_decimal_display(post_cap, 'SHARES')} (cap)"
+            ),
+            "exc_status": "OK",
+        }
+    )
+    return results
+
+
 def compute_and_store_financial_metrics(
     db: Session,
     deal: Deal,
@@ -669,6 +953,10 @@ def compute_and_store_financial_metrics(
                 "exc_status": "STUB_ANNUALISATION_BLOCKED",
             }
         )
+
+    # 5b. Wave 3 Unit 3A: EPS weighted-average/basis guard, Fixed-₹ Fresh Issue, Price Sensitivity
+    results.extend(_compute_eps_reconciliation(db, deal, by_name, pat_fys))
+    results.extend(_compute_fixed_rupee_and_price_sensitivity(by_name, pre_shares, floor_px, cap_px))
 
     # 6. Active Scenario Ticket, Holding %, Exposure & Stop-Loss Calculations
     if scenario is not None:
