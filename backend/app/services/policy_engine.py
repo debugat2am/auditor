@@ -570,7 +570,63 @@ def evaluate_policy_compliance(
     for row in out_rows:
         db.add(row)
     db.flush()
+
+    _sync_policy_breach_exceptions(db, deal, out_rows, scenario)
+    db.flush()
     return out_rows
+
+
+def _sync_policy_breach_exceptions(
+    db: Session, deal: Deal, out_rows: list[ComplianceTest], scenario: Any | None
+) -> None:
+    """Category 6 (POLICY_BREACH_OR_AMBIGUITY) producer.
+
+    In this unit it captures a CONFIRMED Stage-B PC-07 breach (status_4state == FAIL): a Category 6
+    exception linked to rule PC-07 with the observed evidence. Idempotent & transaction-safe (keyed
+    by linked_entity_id="PC-07"): creates one OPEN record when none exists, resolves the OPEN record
+    when PC-07 is no longer a confirmed breach, and never overwrites RESOLVED/ACKNOWLEDGED records.
+    It never manufactures a breach from missing data (a MANUAL_REVIEW/incomplete PC-07 produces no
+    Category 6), preserves Stage A/Stage B separation, and does not alter any rule's `verified` flag.
+
+    Pre-IC rule FAILs (PC-02/03/04/06/08_10) are intentionally NOT emitted as Category 6 here so the
+    frozen Phase 5.1 synthetic baseline exception counts are preserved; extending Category 6 to those
+    is deferred pending explicit authorization (see Unit 3C report).
+    """
+    pc07 = next((t for t in out_rows if t.rule_id == "PC-07"), None)
+    confirmed_breach = pc07 is not None and pc07.status_4state == "FAIL"
+
+    existing = db.execute(
+        select(ExceptionRecord).where(
+            ExceptionRecord.deal_id == deal.deal_id,
+            ExceptionRecord.category == "POLICY_BREACH_OR_AMBIGUITY",
+            ExceptionRecord.linked_entity_type == "POLICY_RULE",
+            ExceptionRecord.linked_entity_id == "PC-07",
+        )
+    ).scalars().all()
+
+    if confirmed_breach:
+        assert pc07 is not None
+        if not existing:  # no prior record (any status) -> create one OPEN Category 6
+            db.add(
+                ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}",
+                    deal_id=deal.deal_id,
+                    category="POLICY_BREACH_OR_AMBIGUITY",
+                    severity="CRITICAL",
+                    linked_entity_type="POLICY_RULE",
+                    linked_entity_id="PC-07",
+                    conflict_candidates_json=pc07.inputs_lineage_json or "[]",
+                    trigger_detail=(
+                        f"PC-07 Stage B post-listing breach [{pc07.lifecycle_stage}] "
+                        f"(scenario {scenario.scenario_id if scenario else 'N/A'}): {pc07.explanation}"
+                    ),
+                    resolution_status="OPEN",
+                )
+            )
+    else:
+        for e in existing:
+            if e.resolution_status == "OPEN":
+                e.resolution_status = "RESOLVED"
 
 
 def compute_clearance_summary(

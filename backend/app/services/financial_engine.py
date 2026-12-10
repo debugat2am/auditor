@@ -25,10 +25,23 @@ from app.db.models import (
     CalculatedMetric,
     Deal,
     DocumentRecord,
+    ExceptionRecord,
     ExposureSnapshot,
     ExtractedField,
     FieldOverride,
     InvestmentScenario,
+)
+
+# Wave 3 Unit 3C: metric exc_status values that represent a genuinely UNSUPPORTED calculation
+# (Category 4). Missing-input / inapplicable states (MISSING_INPUT, UNAVAILABLE_MISSING_DENOMINATOR,
+# INAPPLICABLE, BLOCKED_CONFLICT already carried as a Category-2 conflict) are deliberately excluded.
+_CAT4_METRIC_TRIGGERS = frozenset(
+    {
+        "SELF_RECONCILE_MISMATCH",
+        "UNSUPPORTED_NON_POSITIVE_BASE",
+        "NON_COMPARABLE_PERIOD",
+        "STUB_ANNUALISATION_BLOCKED",
+    }
 )
 
 ONE_CRORE = Decimal("10000000")
@@ -1129,4 +1142,58 @@ def compute_and_store_financial_metrics(
         db.add(row)
         stored.append(row)
     db.flush()
+
+    _sync_unsupported_calculation_exceptions(db, deal.deal_id, stored)
+    db.flush()
     return stored
+
+
+def _sync_unsupported_calculation_exceptions(
+    db: Session, deal_id: str, stored: list[CalculatedMetric]
+) -> None:
+    """Category 4 (UNSUPPORTED_CALCULATION) producer for engine-level blocked calculations.
+
+    Idempotent & transaction-safe: keyed by metric_code (linked_entity_type="METRIC"), it creates an
+    OPEN exception for each currently-unsupported metric that has none, resolves OPEN ones whose
+    calculation now succeeds, and never touches WORKBOOK-parity exceptions or RESOLVED/ACKNOWLEDGED
+    records. Legitimate zero/optional/inapplicable/missing-input metrics do not trigger it.
+    """
+    triggers: dict[str, dict[str, str]] = {
+        m.metric_code: {
+            "detail": f"{m.metric_code} ({m.period}): {m.exc_status} — {m.rounded_display_str}",
+            "lineage": m.input_lineage_json,
+        }
+        for m in stored
+        if m.exc_status in _CAT4_METRIC_TRIGGERS
+    }
+    existing = db.execute(
+        select(ExceptionRecord).where(
+            ExceptionRecord.deal_id == deal_id,
+            ExceptionRecord.category == "UNSUPPORTED_CALCULATION",
+            ExceptionRecord.linked_entity_type == "METRIC",
+        )
+    ).scalars().all()
+    by_metric: dict[str, list[ExceptionRecord]] = {}
+    for e in existing:
+        by_metric.setdefault(e.linked_entity_id, []).append(e)
+
+    for metric_code, info in triggers.items():
+        if metric_code not in by_metric:  # no prior record (any status) -> create one
+            db.add(
+                ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}",
+                    deal_id=deal_id,
+                    category="UNSUPPORTED_CALCULATION",
+                    severity="HIGH",
+                    linked_entity_type="METRIC",
+                    linked_entity_id=metric_code,
+                    conflict_candidates_json=info["lineage"] or "[]",
+                    trigger_detail=info["detail"],
+                    resolution_status="OPEN",
+                )
+            )
+    for metric_code, recs in by_metric.items():
+        if metric_code not in triggers:  # calculation now supported -> resolve OPEN ones cleanly
+            for e in recs:
+                if e.resolution_status == "OPEN":
+                    e.resolution_status = "RESOLVED"

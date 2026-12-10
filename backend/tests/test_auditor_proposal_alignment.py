@@ -2255,3 +2255,192 @@ def test_unit3a_existing_metrics_unchanged_when_new_logic_inapplicable(tmp_path,
             assert r["eps_reconcile_basic_ipo_offer"].exc_status == "UNAVAILABLE_MISSING_DENOMINATOR"
     finally:
         eng.dispose()
+
+
+# ===========================================================================
+# Wave 3 — Unit 3C: exception producers (Category 4 UNSUPPORTED_CALCULATION, Category 6 POLICY_BREACH)
+# ===========================================================================
+
+
+def _cat_excs(db, deal_id, category, linked_type=None):
+    q = select(ExceptionRecord).where(
+        ExceptionRecord.deal_id == deal_id, ExceptionRecord.category == category
+    )
+    rows = db.execute(q).scalars().all()
+    if linked_type is not None:
+        rows = [e for e in rows if e.linked_entity_type == linked_type]
+    return rows
+
+
+def test_unit3c_cat4_self_reconcile_mismatch_emits_unsupported_calculation(tmp_path, monkeypatch) -> None:
+    """3C-A/1/2: an offer-share reconciliation mismatch emits a METRIC-linked UNSUPPORTED_CALCULATION
+    exception carrying the metric code and its lineage evidence."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            # fresh 8,000,000 + ofs 4,000,000 != total 11,000,000 -> delta 1,000,000 -> mismatch.
+            deal_id = _seed_fin_fields(db, [
+                ("fresh_issue_shares", "offer_structure", "8000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("ofs_shares", "offer_structure", "4000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("total_offer_shares", "offer_structure", "11000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+        with sf() as db:
+            compute_and_store_financial_metrics(db, db.get(Deal, deal_id))
+            excs = _cat_excs(db, deal_id, "UNSUPPORTED_CALCULATION", "METRIC")
+            codes = {e.linked_entity_id for e in excs}
+            assert "self_reconcile_offer_shares_delta" in codes
+            e = next(e for e in excs if e.linked_entity_id == "self_reconcile_offer_shares_delta")
+            assert e.severity == "HIGH" and e.resolution_status == "OPEN"
+            assert "self_reconcile_offer_shares_delta" in e.trigger_detail
+            assert "total_offer_shares" in e.conflict_candidates_json  # lineage evidence attached
+    finally:
+        eng.dispose()
+
+
+def test_unit3c_cat4_no_false_positive_and_idempotent_and_parity_untouched(tmp_path, monkeypatch) -> None:
+    """3C-A/3/4/5: clean reconciliations and legitimate MISSING_INPUT/INAPPLICABLE metrics create no
+    Category 4; reprocessing does not duplicate; a pre-existing WORKBOOK parity exception is untouched."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            # Clean offer split (delta 0) + a fixed-₹ issue missing the cap price (MISSING_INPUT) +
+            # floor==cap would be INAPPLICABLE; none are UNSUPPORTED_CALCULATION.
+            deal_id = _seed_fin_fields(db, [
+                ("fresh_issue_shares", "offer_structure", "8000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("ofs_shares", "offer_structure", "4000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("total_offer_shares", "offer_structure", "12000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("fresh_issue_amount_inr", "offer_structure", "20.00", "INR_CRORE", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("price_band_floor", "offer_structure", "100", "INR", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+            # Pre-existing WORKBOOK parity exception (as xlsx_exporter would create) must be preserved.
+            db.add(ExceptionRecord(
+                exception_id="exc-workbook-parity-3c", deal_id=deal_id, category="UNSUPPORTED_CALCULATION",
+                severity="CRITICAL", linked_entity_type="WORKBOOK", linked_entity_id="ipo_working.xlsx",
+                conflict_candidates_json="[]", trigger_detail="pre-existing parity failure", resolution_status="OPEN",
+            ))
+            db.commit()
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            compute_and_store_financial_metrics(db, deal)
+            compute_and_store_financial_metrics(db, deal)  # reprocess -> no duplicates
+        with sf() as db:
+            metric_excs = _cat_excs(db, deal_id, "UNSUPPORTED_CALCULATION", "METRIC")
+            assert metric_excs == []  # no false positive on clean/missing/inapplicable metrics
+            wb = _cat_excs(db, deal_id, "UNSUPPORTED_CALCULATION", "WORKBOOK")
+            assert len(wb) == 1 and wb[0].resolution_status == "OPEN"  # parity exception untouched
+    finally:
+        eng.dispose()
+
+
+def test_unit3c_cat4_idempotent_single_record_on_rerun(tmp_path, monkeypatch) -> None:
+    """3C-A/4: repeated evaluation of a genuine mismatch yields exactly one Category 4 record."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal_id = _seed_fin_fields(db, [
+                ("fresh_issue_shares", "offer_structure", "8000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("ofs_shares", "offer_structure", "4000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+                ("total_offer_shares", "offer_structure", "11000000", "SHARES", "IPO_OFFER", "NOT_APPLICABLE", None),
+            ]).deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            for _ in range(3):
+                compute_and_store_financial_metrics(db, deal)
+            db.commit()
+        with sf() as db:
+            excs = [e for e in _cat_excs(db, deal_id, "UNSUPPORTED_CALCULATION", "METRIC")
+                    if e.linked_entity_id == "self_reconcile_offer_shares_delta"]
+            assert len(excs) == 1
+    finally:
+        eng.dispose()
+
+
+def test_unit3c_cat6_pc07_breach_emits_policy_breach(tmp_path, monkeypatch) -> None:
+    """3C-B/6/9: a confirmed PC-07 Stage-B breach produces FAIL AND a CRITICAL POLICY_BREACH_OR_AMBIGUITY
+    exception linked to rule PC-07 (POLICY_RULE), with no Category 6 for any Pre-IC rule."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal, _ = _seed_policy_deal(db, with_exposure=True, post_listing_price="90", bid_price="100")
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            assert {t.rule_id: t for t in tests}["PC-07"].status_4state == "FAIL"
+            db.commit()
+        with sf() as db:
+            cat6 = _cat_excs(db, deal_id, "POLICY_BREACH_OR_AMBIGUITY")
+            assert len(cat6) == 1
+            e = cat6[0]
+            assert e.linked_entity_type == "POLICY_RULE" and e.linked_entity_id == "PC-07"
+            assert e.severity == "CRITICAL" and e.resolution_status == "OPEN"
+            assert "POST_LISTING" in e.trigger_detail  # Stage B evidence
+    finally:
+        eng.dispose()
+
+
+def test_unit3c_cat6_missing_price_and_unverified_no_fabricated_breach(tmp_path, monkeypatch) -> None:
+    """3C-B/7/8/11: with no observed post-listing price, PC-07 is MANUAL_REVIEW and NO Category 6 is
+    fabricated; the clause stays provisional (verified=False); missing-exposure PC-05 stays
+    MANUAL_REVIEW with no policy-breach exception (Unit 3B behavior intact)."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            no_price_id = _seed_policy_deal(db, with_exposure=True, post_listing_price=None, bid_price="100")[0].deal_id
+            no_exp_id = _seed_policy_deal(db, with_exposure=False)[0].deal_id
+        with sf() as db:
+            deal = db.get(Deal, no_price_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == no_price_id)).scalars().first()
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            assert {t.rule_id: t for t in tests}["PC-07"].status_4state == "MANUAL_REVIEW"
+            db.commit()
+            assert _cat_excs(db, no_price_id, "POLICY_BREACH_OR_AMBIGUITY") == []  # not fabricated
+            assert db.get(PolicyRule, "PC-07").verified is False  # still provisional
+        with sf() as db:
+            deal = db.get(Deal, no_exp_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == no_exp_id)).scalars().first()
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            assert {t.rule_id: t for t in tests}["PC-05"].status_4state == "MANUAL_REVIEW"  # 3B intact
+            db.commit()
+            assert _cat_excs(db, no_exp_id, "POLICY_BREACH_OR_AMBIGUITY") == []
+    finally:
+        eng.dispose()
+
+
+def test_unit3c_cat6_idempotent_and_resolves_when_breach_clears(tmp_path, monkeypatch) -> None:
+    """3C-B/10: repeated evaluation keeps exactly one PC-07 Category 6 record; if the breach later
+    clears (price raised above trigger) the OPEN record is resolved, not duplicated."""
+    app, sf, eng = _make_demo_env(tmp_path, monkeypatch)
+    try:
+        with sf() as db:
+            deal, _ = _seed_policy_deal(db, with_exposure=True, post_listing_price="90", bid_price="100")
+            deal_id = deal.deal_id
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            for _ in range(3):
+                evaluate_policy_compliance(db, deal, scenario=sc)
+            db.commit()
+        with sf() as db:
+            cat6 = _cat_excs(db, deal_id, "POLICY_BREACH_OR_AMBIGUITY")
+            assert len(cat6) == 1 and cat6[0].resolution_status == "OPEN"
+        # Clear the breach: observed post-listing price now above trigger (120 > 95).
+        with sf() as db:
+            f = db.execute(select(ExtractedField).where(
+                ExtractedField.deal_id == deal_id, ExtractedField.field_name == "post_listing_price_stage_b"
+            )).scalars().first()
+            f.raw_value = "120"
+            f.norm_dec = "120"
+            db.commit()
+        with sf() as db:
+            deal = db.get(Deal, deal_id)
+            sc = db.execute(select(InvestmentScenario).where(InvestmentScenario.deal_id == deal_id)).scalars().first()
+            tests = evaluate_policy_compliance(db, deal, scenario=sc)
+            assert {t.rule_id: t for t in tests}["PC-07"].status_4state != "FAIL"
+            db.commit()
+        with sf() as db:
+            cat6 = _cat_excs(db, deal_id, "POLICY_BREACH_OR_AMBIGUITY")
+            assert len(cat6) == 1 and cat6[0].resolution_status == "RESOLVED"  # resolved, not duplicated
+    finally:
+        eng.dispose()
