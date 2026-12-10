@@ -12,7 +12,9 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.db.models import AuditEvent, CalculatedMetric, ExceptionRecord
+from app.services.office_bridge import get_office_bridge
 from app.services.number_lock import (
     NumberLockViolationError,
     build_number_lock_registry,
@@ -274,5 +276,68 @@ def test_excel_parity_mismatch_is_flagged_never_silently_accepted(
                 .first()
             )
             assert evt is not None
+    finally:
+        eng.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Wave 5A — Environment-aware LibreOffice recalc/parity/sync companion.
+# Executes a REAL headless LibreOffice recalculation+conversion when `soffice` is installed,
+# preserving the Windows COM test above. On Windows without LibreOffice it SKIPS with an explicit
+# reason — a skip is NOT a LibreOffice PASS; the cross-platform requirement stays BLOCKED until this
+# test actually runs and passes in a LibreOffice environment (Linux/Docker). Reproduce there with:
+#   OFFICE_BACKEND=libreoffice python -m pytest -q \
+#     tests/test_phase4_exports.py::test_libreoffice_recalc_parity_docx_pdf_sync_when_available
+# ---------------------------------------------------------------------------
+
+def _libreoffice_available() -> bool:
+    try:
+        return get_office_bridge("libreoffice").is_available()
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(
+    not _libreoffice_available(),
+    reason="LibreOffice (soffice) not installed on this host — cross-platform parity remains BLOCKED "
+    "(Windows COM parity is verified separately). Run on Linux/Docker with OFFICE_BACKEND=libreoffice.",
+)
+def test_libreoffice_recalc_parity_docx_pdf_sync_when_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "OFFICE_BACKEND", "libreoffice", raising=False)
+    app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            with session_factory() as db:
+                deal, _ = _seed_deal_and_fields(
+                    db, floor_price="95", cap_price="100", existing_exp_cr="42.00", cap_conflict=False
+                )
+                deal_id = deal.deal_id
+            sc = client.post(
+                f"/api/cases/{deal_id}/scenarios",
+                json={
+                    "input_mode": "ALLOTMENT_CR", "lots_or_shares": "6.00", "assumed_price_inr": "100",
+                    "post_cutoff_mvmt": "CONFIRMED_ZERO", "author": "analyst_libreoffice",
+                },
+            )
+            assert sc.status_code == 201
+            bundle = client.post(f"/api/cases/{deal_id}/exports/generate", json={}).json()
+
+            # Real LibreOffice recalculation parity (not COM, not mocked).
+            parity = bundle["excel_parity"]
+            assert parity["recalc_backend"] == "libreoffice"
+            assert parity["recalc_succeeded"] is True
+            assert parity["all_parity_passed"] is True
+            assert parity["formula_error_cells"] == []
+            # Exact SHARES parity requirement preserved under LibreOffice.
+            share_checks = [p for p in parity["parity_checks"] if p.get("share_exact_enforced")]
+            assert share_checks and all(p["parity_ok"] for p in share_checks)
+
+            # LibreOffice Writer DOCX -> PDF conversion & heading sync.
+            sync = bundle["docx_pdf_sync"]
+            assert sync["conversion_backend"] == "libreoffice"
+            assert sync["headings_matched"] == sync["headings_total"] == 10
+            assert sync["sync_passed"] is True
     finally:
         eng.dispose()

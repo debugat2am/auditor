@@ -47,6 +47,7 @@ from app.services.pdf_parser import (
     build_toc_page_chapter_map,
     extract_toc_outline,
 )
+from tests.test_phase3_engine import _make_isolated_env, _seed_deal_and_fields
 
 
 def _create_pre_wave1_legacy_db(db_path: Path) -> dict[str, int]:
@@ -2442,5 +2443,121 @@ def test_unit3c_cat6_idempotent_and_resolves_when_breach_clears(tmp_path, monkey
         with sf() as db:
             cat6 = _cat_excs(db, deal_id, "POLICY_BREACH_OR_AMBIGUITY")
             assert len(cat6) == 1 and cat6[0].resolution_status == "RESOLVED"  # resolved, not duplicated
+    finally:
+        eng.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Wave 5A — Standalone isolated Page 9 Worked Example (authoritative plan §5A.1)
+# ---------------------------------------------------------------------------
+#
+# Proposal Page 9 parameters (AUDITOR_IMPLEMENTATION_PLAN.md:347-351):
+#   Price band Rs 80 - Rs 100; 25 Cr post-issue shares; Rs 42 Cr existing group exposure;
+#   issuer/annual/overall limits >= Rs 60 Cr so PC-06 (Rs 50 Cr industry/group cap) is the
+#   SOLE differentiator between versions.
+#     v1 (Rs 10 Cr @ Rs 100): PC-02 PASS (floor MCap Rs 2,000 / cap Rs 2,500 >= Rs 2,000 Cr);
+#                             PC-06 FAIL (42 + 10 = 52 > 50 -> headroom -2.00 Cr).
+#     v2 (Rs 6 Cr, forked after v1): v1 preserved in history (untouched);
+#                             PC-06 flips PASS (42 + 6 = 48 <= 50 -> headroom +2.00 Cr); PC-02 still PASS.
+#     Share-count conflict injected on post_issue_total_shares -> PC-02 -> MANUAL_REVIEW.
+#
+# HONEST RECONCILIATION: the authoritative plan states v1 FAILs PC-06, so v1 is preserved in
+# history as a SUPERSEDED version, NOT APPROVED. Approving a FAILing policy gate would require
+# bypassing policy, which is prohibited. The separate property "a fork never mutates an already
+# APPROVED version" is proven by
+# test_phase3_engine.test_scenario_forking_preserves_approved_and_overrides_preserve_citations.
+
+
+def test_wave5a_page9_worked_example_v1_fail_v2_pass_and_share_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            with session_factory() as db:
+                deal, f_map = _seed_deal_and_fields(
+                    db,
+                    issuer_name="Synthetic Page 9 Worked Example Ltd",
+                    floor_price="80",          # 80 * 25 Cr = 2,000 Cr (== PC-02 threshold -> PASS)
+                    cap_price="100",           # 100 * 25 Cr = 2,500 Cr
+                    existing_exp_cr="42.00",   # existing group exposure
+                    # post_issue_total_shares defaults to 25 Cr (250,000,000) in the helper
+                )
+                deal_id = deal.deal_id
+                post_sh_fid = f_map["post_issue_total_shares:IPO_OFFER"].field_id
+                # Isolate PC-06: raise issuer limit to >= Rs 60 Cr (helper hard-defaults 20) so PC-08_10
+                # passes (52/48 <= 60) and PC-06 (Rs 50 Cr cap) is the only version differentiator.
+                snap = (
+                    db.query(ExposureSnapshot)
+                    .filter(ExposureSnapshot.deal_id == deal_id)
+                    .first()
+                )
+                assert snap is not None
+                snap.issuer_limit_cr = "60.00"   # annual=100, overall=500 already >= 60
+                db.commit()
+
+            # ---- Version 1: Rs 10 Cr @ Rs 100 -> PC-02 PASS, PC-06 FAIL (-2.00) ----
+            sc1 = client.post(
+                f"/api/cases/{deal_id}/scenarios",
+                json={
+                    "input_mode": "ALLOTMENT_CR",
+                    "lots_or_shares": "10.00",
+                    "assumed_price_inr": "100",
+                    "post_cutoff_mvmt": "CONFIRMED_ZERO",
+                    "author": "analyst_worked_example",
+                    "notes": "Page 9 v1: Rs 10 Cr allotment",
+                },
+            )
+            assert sc1.status_code == 201
+            v1 = sc1.json()
+            v1_id = v1["active_scenario"]["scenario_id"]
+            r1 = {t["rule_id"]: t for t in v1["compliance_tests"]}
+            assert r1["PC-02"]["status_4state"] == "PASS"
+            assert r1["PC-06"]["status_4state"] == "FAIL"
+            assert "-2.00" in (r1["PC-06"]["headroom"] or "")
+            # PC-06 must be the sole differentiator: PC-08_10 isolated out (limits raised).
+            assert r1["PC-08_10"]["status_4state"] != "FAIL"
+
+            # ---- Version 2: fork Rs 6 Cr -> PC-06 PASS (+2.00); v1 preserved in history ----
+            sc2 = client.post(
+                f"/api/cases/{deal_id}/scenarios",
+                json={
+                    "input_mode": "ALLOTMENT_CR",
+                    "lots_or_shares": "6.00",
+                    "assumed_price_inr": "100",
+                    "post_cutoff_mvmt": "CONFIRMED_ZERO",
+                    "author": "analyst_worked_example",
+                    "notes": "Page 9 v2: Rs 6 Cr allotment",
+                },
+            )
+            assert sc2.status_code == 201
+            v2 = sc2.json()
+            assert v2["active_scenario"]["scenario_ver"] == 2
+            assert v2["active_scenario"]["parent_scenario_id"] == v1_id
+            # v1 preserved in history with its original Rs 10 Cr allotment (not deleted/mutated).
+            v1_row = next(s for s in v2["scenarios"] if s["scenario_id"] == v1_id)
+            assert v1_row["proposed_allotment_cr"] == "10.0000"
+            r2 = {t["rule_id"]: t for t in v2["compliance_tests"]}
+            assert r2["PC-02"]["status_4state"] == "PASS"
+            assert r2["PC-06"]["status_4state"] == "PASS"
+            hr2 = r2["PC-06"]["headroom"] or ""
+            assert "2.00" in hr2 and "-2.00" not in hr2   # +2.00 Cr (positive headroom)
+
+            # Citations/raw values on the original ExtractedField remain untouched across the fork.
+            with session_factory() as db:
+                shares_f = db.get(ExtractedField, post_sh_fid)
+                assert shares_f is not None
+                assert shares_f.raw_value == "250000000"
+                assert shares_f.verbatim_quote == "post_issue_total_shares: 250000000 SHARES"
+
+            # ---- Share-count conflict -> PC-02 MANUAL_REVIEW ----
+            with session_factory() as db:
+                shares_f = db.get(ExtractedField, post_sh_fid)
+                shares_f.val_status = "CONFLICTING"  # unresolved conflicting share count
+                db.commit()
+            ev = client.post(f"/api/cases/{deal_id}/evaluate", json={})
+            assert ev.status_code == 200
+            r3 = {t["rule_id"]: t for t in ev.json()["compliance_tests"]}
+            assert r3["PC-02"]["status_4state"] == "MANUAL_REVIEW"
     finally:
         eng.dispose()
