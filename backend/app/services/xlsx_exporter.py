@@ -342,6 +342,37 @@ def export_ipo_working_xlsx(
 
     _write_table_row(ws2, 14, ["Peer Benchmark P/E (Extracted)", "RATIO", _usable_num("peer_pe_ratio"), _src("peer_pe_ratio")[0], _src("peer_pe_ratio")[1], ""], numeric_cols={3})
 
+    # ---------------- Price-Sensitivity grid (Unit 4C) ----------------
+    # Conditional implied post-issue market cap across interpolated points between the linked price
+    # band floor (C8) and cap (C9), using explicit =IF N/A guards only. Interpolation fractions are
+    # analysis steps (not data); every figure derives from existing cells C6/C8/C9. Appended at row 18,
+    # safely below existing content, and NOT registered in parity_cells (illustrative sensitivity, not a
+    # reconciled Python metric), so no existing parity-cell coordinate is shifted.
+    _PS_START = 18
+    _write_table_row(ws2, _PS_START, [
+        "Price Sensitivity — Implied Post-Issue Market Cap (Conditional)", "", "", "", "", ""
+    ])
+    ws2.cell(_PS_START, 1).font = _FONT_FORMULA
+    _write_table_row(ws2, _PS_START + 1, ["Price Point", "Unit", "Implied Price (INR)", "Implied MCap (INR Cr)", "Basis", ""])
+    _style_header_row(ws2, _PS_START + 1, 6)
+    _ps_points = [("Floor (0%)", "0"), ("Floor +25%", "0.25"), ("Midpoint (50%)", "0.5"),
+                  ("Floor +75%", "0.75"), ("Cap (100%)", "1")]
+    for _i, (_label, _frac) in enumerate(_ps_points):
+        _row = _PS_START + 2 + _i
+        _price_f = (
+            f'=IF(OR(NOT(ISNUMBER(C8)),NOT(ISNUMBER(C9)),C8<=0,C9<=0),'
+            f'"N/A - Missing Price Band",C8+(C9-C8)*{_frac})'
+        )
+        _mcap_f = (
+            f'=IF(OR(NOT(ISNUMBER(C6)),NOT(ISNUMBER(C8)),NOT(ISNUMBER(C9)),C6<=0,C8<=0,C9<=0),'
+            f'"N/A - Missing Post-Shares/Band",(C6*(C8+(C9-C8)*{_frac}))/10000000)'
+        )
+        _write_table_row(ws2, _row, [_label, "INR", _price_f, _mcap_f, "Interpolated floor->cap", ""])
+        ws2.cell(_row, 3).font = _FONT_FORMULA
+        ws2.cell(_row, 3).number_format = "#,##0.00"
+        ws2.cell(_row, 4).font = _FONT_FORMULA
+        ws2.cell(_row, 4).number_format = "#,##0.00"
+
     # ---------------- 03_Restated_Financials ----------------
     _style_title_block(ws3, deal, "03 · Normalized Historical Financials (INR Crore, Cross-Basis Guarded)", 6)
     ws3.column_dimensions["A"].width = 34
@@ -715,14 +746,22 @@ def verify_workbook_recalculation(
                 })
             else:
                 py_dec = Decimal(py_metric.unrounded_dec_str)
+                is_share_metric = (py_metric.unit or "").strip().upper() == "SHARES"
                 try:
                     ex_dec = Decimal(str(excel_val))
-                    if py_dec == 0:
+                    abs_diff = abs(ex_dec - py_dec)
+                    if is_share_metric:
+                        # Unit 4C: share counts MUST reconcile EXACTLY (zero delta) — never within a
+                        # floating-point tolerance. A whole-share divergence is a real integrity failure.
+                        rel_diff = abs_diff
+                        matched = abs_diff == 0
+                    elif py_dec == 0:
                         rel_diff = abs(ex_dec)
+                        matched = rel_diff <= max(tol, Decimal("1e-9"))
                     else:
-                        rel_diff = abs(ex_dec - py_dec) / max(abs(py_dec), Decimal("1"))
-                    # Excel stores IEEE-754 double floats (~15 significant digits); tolerate <= max(1e-9, tol)
-                    matched = rel_diff <= max(tol, Decimal("1e-9"))
+                        rel_diff = abs_diff / max(abs(py_dec), Decimal("1"))
+                        # Excel stores IEEE-754 double floats (~15 significant digits); tolerate <= max(1e-9, tol)
+                        matched = rel_diff <= max(tol, Decimal("1e-9"))
                 except (InvalidOperation, ValueError):
                     rel_diff = None
                     matched = False
@@ -736,6 +775,7 @@ def verify_workbook_recalculation(
                     "python_unrounded": str(py_dec),
                     "excel_evaluated": str(excel_val),
                     "rel_diff": str(rel_diff) if rel_diff is not None else "NON_NUMERIC",
+                    "share_exact_enforced": is_share_metric,
                     "parity_ok": matched,
                 })
     finally:
@@ -798,7 +838,7 @@ def verify_workbook_recalculation(
                 "formula_errors": len(error_cells),
                 "all_parity_passed": all_ok,
             }),
-            reason="Windows Excel COM recalculation & Decimal read-back check",
+            reason=f"Spreadsheet recalculation & Decimal read-back check via {bridge.name} backend",
             version_tag=deal.active_ver,
         )
     )

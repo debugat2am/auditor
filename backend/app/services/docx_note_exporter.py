@@ -13,6 +13,7 @@ Strictly implements FINAL.pdf Section 6, 8, and Requirements #4-#10:
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,13 +46,80 @@ from decimal import Decimal
 from app.services.financial_engine import build_effective_field_map, format_decimal_display
 from app.services.number_lock import (
     NumberLockEntry,
+    TypedComparisonAssertion,
+    build_comparison_observations,
     build_number_lock_registry,
     resolve_number_lock_template,
+    verify_comparison_assertions,
 )
 from app.services.office_bridge import get_office_bridge
 
 _INK_BLACK = RGBColor(15, 23, 42)
 _INK_MUTED = RGBColor(71, 85, 105)
+
+# Unit 4C: curated restated-financial metrics whose cross-period trend the IC Note presents and whose
+# directional consistency is verified via TypedComparisonAssertion against stored observations.
+_IC_TREND_METRICS = (
+    "revenue_from_operations",
+    "total_revenue",
+    "total_income",
+    "ebitda",
+    "profit_after_tax",
+    "pat",
+    "net_worth",
+    "total_assets",
+)
+
+
+def _period_sort_key(period: str) -> tuple[int, str]:
+    """Order period labels by trailing year (2-digit FY normalized to 4-digit); lexical fallback."""
+    nums = re.findall(r"\d+", period or "")
+    yr = int(nums[-1]) if nums else -1
+    if 0 <= yr < 100:
+        yr += 2000
+    return (yr, period or "")
+
+
+def _build_ic_comparison_assertions(
+    observations: dict[tuple[str, str], dict[str, object]],
+) -> list[TypedComparisonAssertion]:
+    """Build directional assertions for the two most-recent periods of each present trend metric.
+
+    The claimed direction is derived from the stored observations themselves, so a PASS confirms both
+    operands resolve to numeric values with compatible unit/accounting-basis across periods; missing,
+    non-numeric, or unit/basis-incompatible operands are surfaced as recorded FAILURES by the verifier.
+    No operand values are fabricated — metrics absent or single-period are simply not asserted.
+    """
+    periods_by_metric: dict[str, list[str]] = {}
+    for metric, period in observations.keys():
+        periods_by_metric.setdefault(metric, []).append(period)
+
+    assertions: list[TypedComparisonAssertion] = []
+    for metric in _IC_TREND_METRICS:
+        periods = periods_by_metric.get(metric)
+        if not periods or len(set(periods)) < 2:
+            continue
+        ordered = sorted(set(periods), key=_period_sort_key)
+        base_p, target_p = ordered[-2], ordered[-1]
+
+        def _num(v: object) -> Decimal | None:
+            try:
+                return Decimal(str(v))
+            except Exception:
+                return None
+
+        bv = _num((observations.get((metric, base_p)) or {}).get("value"))
+        tv = _num((observations.get((metric, target_p)) or {}).get("value"))
+        if bv is None or tv is None:
+            direction = "FLAT"
+        else:
+            direction = "FLAT" if tv == bv else ("UP" if tv > bv else "DOWN")
+        assertions.append(
+            TypedComparisonAssertion(
+                metric=metric, base_period=base_p, target_period=target_p, direction=direction
+            )
+        )
+    return assertions
 
 SECTION_TITLES = [
     "1. Executive Appraisal Summary & Recommendation Status",
@@ -355,8 +423,25 @@ def export_ic_note_docx_and_pdf(
     # Persist ICNoteSection records cleanly for UC2 Object 4
     db.execute(delete(ICNoteSection).where(ICNoteSection.deal_id == deal.deal_id))
     section_rows_to_save: list[ICNoteSection] = []
+    # Cursor into `all_tokens_referenced`: tokens appended since the previous section boundary belong
+    # to the section being recorded now (narrative `_bind` and `_reg_row` calls precede `_record_section`).
+    _section_token_cursor = {"start": 0}
 
     def _record_section(idx: int, title: str, narrative_txt: str, facts_rows: list[list[str]]) -> None:
+        # Unit 4C: populate calculated_facts_json from the CALCULATED-badge Number-Lock registry entries
+        # this section actually referenced — strictly stored CalculatedMetric data, never fabricated.
+        section_tokens = all_tokens_referenced[_section_token_cursor["start"]:]
+        _section_token_cursor["start"] = len(all_tokens_referenced)
+        calc_facts: dict[str, dict[str, str | None]] = {}
+        for tok in dict.fromkeys(section_tokens):
+            entry = registry.get(tok)
+            if entry is not None and entry.badge == "CALCULATED":
+                calc_facts[tok] = {
+                    "display_text": entry.display_text,
+                    "unrounded_value": entry.unrounded_value,
+                    "unit": entry.unit,
+                    "citation": entry.citation,
+                }
         section_rows_to_save.append(
             ICNoteSection(
                 section_id=f"sec-{uuid4().hex[:10]}",
@@ -364,7 +449,7 @@ def export_ic_note_docx_and_pdf(
                 section_name=title,
                 order_idx=idx,
                 verified_facts_json=json.dumps(facts_rows, ensure_ascii=False),
-                calculated_facts_json="{}",
+                calculated_facts_json=json.dumps(calc_facts, ensure_ascii=False),
                 narrative_placeholders=narrative_txt,
                 sources_json=json.dumps([r[3] for r in facts_rows if len(r) > 3], ensure_ascii=False),
                 rev_status="DRAFT",
@@ -666,10 +751,73 @@ def export_ic_note_docx_and_pdf(
                 "number_lock_passed": nl_result.number_lock_passed,
                 "backend": sync_result.conversion_backend,
             }),
-            reason="Word COM field/TOC update + PDF export & structural verification",
+            reason=f"DOCX field/TOC update + PDF export & structural verification via {sync_result.conversion_backend} backend",
             version_tag=deal.active_ver,
         )
     )
+
+    # Unit 4C: build & verify typed directional comparison assertions for the restated-financial trends
+    # the IC Note presents, and record the results non-blockingly in the audit ledger. Assertions are
+    # built ONLY from stored observations (no fabricated operands); missing/incompatible operands are
+    # recorded as failures and are never labeled verified. Number-Lock enforcement above is unchanged.
+    try:
+        _observations = build_comparison_observations(db, deal)
+        _assertions = _build_ic_comparison_assertions(_observations)
+        _assertion_results = verify_comparison_assertions(_assertions, _observations)
+        _results_payload = [
+            {
+                "metric": r.assertion.metric,
+                "base_period": r.assertion.base_period,
+                "target_period": r.assertion.target_period,
+                "claimed_direction": r.assertion.direction,
+                "observed_direction": r.observed_direction,
+                "base_value": r.base_value,
+                "target_value": r.target_value,
+                "passed": r.passed,
+                "reason": r.reason,
+            }
+            for r in _assertion_results
+        ]
+        _failed = [p for p in _results_payload if not p["passed"]]
+        db.add(
+            AuditEvent(
+                event_id=f"evt-{uuid4().hex[:12]}",
+                deal_id=deal.deal_id,
+                actor_id="system_comparison_verifier",
+                role="SYSTEM",
+                action_type="IC_NOTE_COMPARISON_ASSERTIONS_VERIFIED",
+                source_ref=f"{docx_path.name} typed_comparison_assertions",
+                after_json=json.dumps(
+                    {
+                        "assertions_checked": len(_results_payload),
+                        "assertions_passed": len(_results_payload) - len(_failed),
+                        "assertions_failed": len(_failed),
+                        "results": _results_payload,
+                    },
+                    ensure_ascii=False,
+                ),
+                reason=(
+                    "Cross-period typed comparison assertions for restated-financial metrics "
+                    f"({len(_failed)} failure(s) recorded, non-blocking; failures are NOT marked verified)."
+                ),
+                version_tag=deal.active_ver,
+            )
+        )
+    except Exception as _assert_exc:  # pragma: no cover - never block note generation on assertion audit
+        db.add(
+            AuditEvent(
+                event_id=f"evt-{uuid4().hex[:12]}",
+                deal_id=deal.deal_id,
+                actor_id="system_comparison_verifier",
+                role="SYSTEM",
+                action_type="IC_NOTE_COMPARISON_ASSERTIONS_WARNING",
+                source_ref=f"{docx_path.name} typed_comparison_assertions",
+                after_json=json.dumps({"error": str(_assert_exc)}),
+                reason="Typed comparison assertion verification skipped due to a non-fatal error.",
+                version_tag=deal.active_ver,
+            )
+        )
+
     db.flush()
     return docx_path, pdf_path, nl_result, sync_result
 
