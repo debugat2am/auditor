@@ -127,3 +127,15 @@ AUditor deploys cleanly as two separate Railway services from this repository:
 2. **Pending AU Bank & Tonbo Data-Room Inputs:** As audited in [`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md) and [`SOURCE_DATA_REQUEST_CHECKLIST.md`](SOURCE_DATA_REQUEST_CHECKLIST.md), `16 of 17` atomic UC2 Section 3 sources (+ conditional RHP Addenda) remain missing (`554`-p Tonbo RHP, FE & *Jansatta* scanned ads, Anchor Letter, NSE files, Rating Rationale, scanned `13`-page Investment Policy, `30-Sep-2026` Exposure Summary, `Detailed Data Document`, `Read Me`, `Sample IPO Working Excel`, and `Sample IC Note Word`).
 3. **Synthetic Data & Incomplete Benchmark Scaffold:** `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` retains `0/70` real Tonbo ground-truth fields (`BLOCKED`). Zero real Tonbo figures or verified AU Bank policy clauses exist in this repository.
 4. **Unreconciled Provisional Rules & Deferred Items:** All `70` catalog slots and `8` policy rules (`PC-01`–`PC-08_10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).
+5. **Authorization is NOT production authentication/SSO:** The access-control layer (fail-closed role/confidentiality gating and `MASKED_VIEWER` redaction) is an **authorization** mechanism only. It is **not** production authentication: there is no identity provider, no `AD`/`SSO`, and no signed session management. Production or multi-user deployment **requires** an upstream authenticated identity provider (`AD`/`SSO`) plus the other outstanding prerequisites (verified AU Bank policy clauses, the complete Tonbo data room, AU reference workbooks, and LibreOffice cross-platform parity). See [`docs/AUDITOR_OPEN_QUESTIONS.md`](docs/AUDITOR_OPEN_QUESTIONS.md) (OQ-15).
+
+---
+
+## Governance, Testing & Traceability
+
+Wave 4–5 governance documents (synthetic-only; see each file's disclaimer):
+
+- [`docs/AUDITOR_TEST_REPORT.md`](docs/AUDITOR_TEST_REPORT.md) — latest verified results (**115 passed, 2 skipped**; frontend build success; Windows COM verified, LibreOffice BLOCKED; frozen-bundle integrity).
+- [`docs/AUDITOR_REQUIREMENTS_TRACEABILITY.md`](docs/AUDITOR_REQUIREMENTS_TRACEABILITY.md) — L1–L6 and M1–M10 traceability with evidence classes and the Table 9.1 weighted scorecard (synthetic readiness 67.5%; real-world acceptance `NOT_COMPUTABLE_BLOCKED`).
+- [`docs/AUDITOR_OPEN_QUESTIONS.md`](docs/AUDITOR_OPEN_QUESTIONS.md) — consolidated OQ-01 … OQ-18 register (all unresolved; authoritative source: [`docs/AUDITOR_PROPOSAL_GAP_ANALYSIS.md`](docs/AUDITOR_PROPOSAL_GAP_ANALYSIS.md)).
+- [`docs/AUDITOR_CHANGELOG.md`](docs/AUDITOR_CHANGELOG.md) — per-unit migration history (commit hashes, scope, verified tests).
