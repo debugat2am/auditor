@@ -57,9 +57,30 @@ def test_number_lock_enforces_tokens_and_rejects_unbound_literals(
         eng.dispose()
 
 
+def _com_available() -> bool:
+    """True only when Windows Word & Excel COM automation genuinely exist on this host.
+
+    Uses the application's own OfficeCOMBridge.is_available() (win32 + pywin32 + registered
+    Word.Application & Excel.Application ProgIDs), so on a Windows host with Office the COM test
+    below always runs with every assertion enforced.
+    """
+    try:
+        return get_office_bridge("com").is_available()
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(
+    not _com_available(),
+    reason="Windows Excel/Word COM not available on this host (non-Windows, no pywin32, or Office not "
+    "registered). LibreOffice parity is verified separately by "
+    "test_libreoffice_recalc_parity_docx_pdf_sync_when_available. A skip is NOT a COM PASS.",
+)
 def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Pin the COM backend explicitly so this test can never silently exercise a different backend.
+    monkeypatch.setattr(settings, "OFFICE_BACKEND", "com", raising=False)
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
         with TestClient(app) as client:
@@ -339,5 +360,75 @@ def test_libreoffice_recalc_parity_docx_pdf_sync_when_available(
             assert sync["conversion_backend"] == "libreoffice"
             assert sync["headings_matched"] == sync["headings_total"] == 10
             assert sync["sync_passed"] is True
+    finally:
+        eng.dispose()
+
+
+# ---------------------------------------------------------------------------
+# LibreOffice IC Note navigation regression: refreshed TOC, bookmarks, page numbers, headers/footers.
+# Verified INDEPENDENTLY from the rendered PDF (does not reuse the exporter's validator).
+# ---------------------------------------------------------------------------
+
+@pytest.mark.skipif(
+    not _libreoffice_available(),
+    reason="LibreOffice (soffice) not installed on this host — LibreOffice TOC refresh not verifiable here. "
+    "Run on Linux/Docker with OFFICE_BACKEND=libreoffice.",
+)
+def test_libreoffice_ic_note_toc_bookmarks_and_page_fields_refreshed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+
+    from app.services.docx_note_exporter import SECTION_TITLES, TOC_FIELD_PLACEHOLDER
+
+    monkeypatch.setattr(settings, "OFFICE_BACKEND", "libreoffice", raising=False)
+    app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            with session_factory() as db:
+                deal, _ = _seed_deal_and_fields(
+                    db, floor_price="95", cap_price="100", existing_exp_cr="42.00", cap_conflict=False
+                )
+                deal_id = deal.deal_id
+            bundle = client.post(f"/api/cases/{deal_id}/exports/generate", json={}).json()
+
+        sync = bundle["docx_pdf_sync"]
+        assert sync["conversion_backend"] == "libreoffice"
+        assert sync["toc_updated"] is True, sync["issues"]
+        assert sync["headers_footers_updated"] is True, sync["issues"]
+        assert sync["bookmarks_exported"] is True
+        assert sync["sync_passed"] is True, sync["issues"]
+
+        exp_dir = Path(settings.STORAGE_ROOT) / "exports" / deal_id / bundle["export_run_id"]
+        arts = {a["key"]: exp_dir / a["file_name"] for a in bundle["artifacts"]}
+        pdf = pymupdf.open(str(arts["ic_note_pdf"]))
+        try:
+            n = pdf.page_count
+            pages = [" ".join(pdf.load_page(i).get_text("text").split()) for i in range(n)]
+            bookmarks = {title: page for _lvl, title, page in pdf.get_toc()}
+            toc_page_idx = next(i for i, t in enumerate(pages) if "TABLE OF CONTENTS" in t)
+            toc_links = [lk for lk in pdf.load_page(toc_page_idx).get_links() if lk.get("kind") == pymupdf.LINK_GOTO]
+        finally:
+            pdf.close()
+
+        assert n == sync["pdf_page_count"] and n > 0
+        # 1. Cached placeholder gone everywhere.
+        assert not any(TOC_FIELD_PLACEHOLDER in t for t in pages)
+        # 2. All 10 TOC entries present, each page number == the PDF bookmark page of that heading,
+        #    and that heading really is printed on that page.
+        toc_text = pages[toc_page_idx]
+        for title in SECTION_TITLES:
+            # (?![\d.]): a number followed by "." is the NEXT entry's section number, never a page number.
+            m = re.search(re.escape(title) + r"\s*(?:\.\s*)*(\d+)(?![\d.])", toc_text)
+            assert m is not None, f"TOC entry missing: {title}"
+            assert title in bookmarks, f"PDF bookmark missing: {title}"
+            assert int(m.group(1)) == bookmarks[title], f"TOC page {m.group(1)} != bookmark {bookmarks[title]} for {title}"
+            assert title in pages[bookmarks[title] - 1], f"{title} not printed on PDF page {bookmarks[title]}"
+        # 3. Clickable TOC (\h switch): one internal link per section entry.
+        assert len(toc_links) >= len(SECTION_TITLES)
+        # 4. Running header and evaluated 'Page i of N' footer on every page.
+        for i, t in enumerate(pages):
+            assert "AUditor IC Note Draft · " in t, f"running header missing on page {i + 1}"
+            assert re.search(rf"(?<!\d)Page {i + 1} of {n}(?!\d)", t), f"footer 'Page {i + 1} of {n}' missing on page {i + 1}"
     finally:
         eng.dispose()

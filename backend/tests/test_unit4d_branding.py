@@ -23,7 +23,48 @@ from app.db.models import ExtractionRun
 from app.services.office_bridge import get_office_bridge
 from tests.test_phase4_exports import _make_isolated_env, _seed_deal_and_fields
 
-BASE_DIR = Path(__file__).resolve().parents[2]  # repo root (…/tracenote)
+import os
+
+BASE_DIR = Path(__file__).resolve().parents[2]  # repo root (…/tracenote) in a normal checkout
+BACKEND_DIR = Path(__file__).resolve().parents[1]  # backend root: …/tracenote/backend, or /app in Docker
+
+
+def _repo_root() -> Path | None:
+    """Locate the repository root holding the non-backend files (frontend/, README.md, .env.example …).
+
+    In a normal checkout this is two levels above this file. The backend Docker image copies only the
+    backend directory to /app, so repository-level files are absent there; supply them by mounting the
+    repository read-only and pointing AUDITOR_REPO_ROOT at it (e.g. `-v <repo>:/repo:ro
+    -e AUDITOR_REPO_ROOT=/repo`). Returns None when no candidate looks like the repository root.
+    """
+    candidates = [os.environ.get("AUDITOR_REPO_ROOT", "").strip(), str(BASE_DIR)]
+    for cand in candidates:
+        if cand and (Path(cand) / "frontend").is_dir() and (Path(cand) / "README.md").is_file():
+            return Path(cand)
+    return None
+
+
+def _resolve_repo_file(rel: str) -> Path:
+    """Map a repository-relative path to the file on disk in either a checkout or the Docker image.
+
+    `backend/...` paths resolve against the backend root (present in both layouts); every other path
+    resolves against the repository root. Raises an explicit AssertionError — never a skip — when the
+    file cannot be found, so a missing input can never make the branding guards pass vacuously.
+    """
+    if rel.startswith("backend/"):
+        path = BACKEND_DIR / rel[len("backend/"):]
+    else:
+        root = _repo_root()
+        if root is None:
+            raise AssertionError(
+                f"Cannot verify {rel!r}: repository root not found (this looks like the backend-only Docker "
+                "image). Mount the repository read-only and set AUDITOR_REPO_ROOT, e.g. "
+                "`docker run -v <repo>:/repo:ro -e AUDITOR_REPO_ROOT=/repo ...`."
+            )
+        path = root / rel
+    if not path.is_file():
+        raise AssertionError(f"Branding guard input file missing: {rel!r} (resolved to {path})")
+    return path
 
 
 def _office_available() -> bool:
@@ -232,7 +273,7 @@ _PRESERVED: dict[str, list[str]] = {
 def test_4d_branding_guard_approved_locations_rebranded() -> None:
     problems: list[str] = []
     for rel, spec in _APPROVED_LOCATIONS.items():
-        text = (BASE_DIR / rel).read_text(encoding="utf-8")
+        text = _resolve_repo_file(rel).read_text(encoding="utf-8")
         for bad in spec["forbidden"]:
             if bad in text:
                 problems.append(f"{rel}: still contains forbidden user-facing string: {bad!r}")
@@ -245,10 +286,9 @@ def test_4d_branding_guard_approved_locations_rebranded() -> None:
 def test_4d_branding_guard_preserves_intentional_identifiers() -> None:
     problems: list[str] = []
     for rel, must_keep in _PRESERVED.items():
-        path = BASE_DIR / rel
-        if not path.exists():  # defensive: skip any path that is not present
-            continue
-        text = path.read_text(encoding="utf-8")
+        # Every preserved-identifier file must be present: a missing file fails loudly instead of being
+        # skipped, so this guard can never pass vacuously (e.g. inside the backend-only Docker image).
+        text = _resolve_repo_file(rel).read_text(encoding="utf-8")
         for token in must_keep:
             if token not in text:
                 problems.append(f"{rel}: intentionally preserved identifier was removed: {token!r}")

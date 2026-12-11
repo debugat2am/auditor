@@ -15,6 +15,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
+from app.services.libreoffice_uno import find_uno_python, run_uno_export_script
+
 
 class OfficeBridge(ABC):
     """Abstract interface for Office conversion and formula recalculation."""
@@ -155,6 +157,11 @@ class LibreOfficeBridge(OfficeBridge):
 
     name = "libreoffice"
 
+    def __init__(self) -> None:
+        # Records which DOCX->PDF path ran last: "uno_toc_refresh" or "convert_to_fallback".
+        self.last_pdf_method: str | None = None
+        self.last_pdf_fallback_reason: str | None = None
+
     @staticmethod
     def _find_binary() -> str | None:
         from app.config import settings
@@ -166,12 +173,17 @@ class LibreOfficeBridge(OfficeBridge):
     def is_available(self) -> bool:
         return self._find_binary() is not None
 
+    def _find_uno_python(self) -> str | None:
+        """Interpreter that can `import uno` (see libreoffice_uno.find_uno_python), or None."""
+        return find_uno_python(self._find_binary())
+
     def describe(self) -> dict[str, Any]:
         binary = self._find_binary()
         return {
             "backend": self.name,
             "available": binary is not None,
             "binary": binary,
+            "uno_toc_refresh_available": binary is not None and self._find_uno_python() is not None,
         }
 
     @staticmethod
@@ -179,6 +191,13 @@ class LibreOfficeBridge(OfficeBridge):
         return f"-env:UserInstallation={profile_dir.resolve().as_uri()}"
 
     def convert_docx_to_pdf(self, docx_path: Path, pdf_path: Path) -> Path:
+        """DOCX -> PDF with TOC/index and field refresh via UNO; `--convert-to` only as a fallback.
+
+        `soffice --convert-to pdf` renders cached field results and never rebuilds a Table of Contents, so
+        the UNO path is preferred. When no UNO-capable interpreter exists, or the UNO export fails, the
+        previous `--convert-to` method runs instead; the exporter then validates the PDF and reports an
+        un-refreshed TOC honestly (never as PASS).
+        """
         import tempfile
 
         binary = self._find_binary()
@@ -186,6 +205,30 @@ class LibreOfficeBridge(OfficeBridge):
             raise RuntimeError("LibreOffice (`soffice`) is not installed.")
         out_dir = pdf_path.resolve().parent
         out_dir.mkdir(parents=True, exist_ok=True)
+
+        uno_python = self._find_uno_python()
+        if uno_python:
+            try:
+                with tempfile.TemporaryDirectory(prefix="lo_uno_profile_") as tmp_profile:
+                    if pdf_path.exists():
+                        pdf_path.unlink()
+                    run_uno_export_script(
+                        uno_python,
+                        [binary, str(docx_path.resolve()), str(pdf_path.resolve()),
+                         Path(tmp_profile).resolve().as_uri()],
+                    )
+                if pdf_path.exists() and pdf_path.stat().st_size > 0:
+                    self.last_pdf_method = "uno_toc_refresh"
+                    self.last_pdf_fallback_reason = None
+                    return pdf_path.resolve()
+                self.last_pdf_fallback_reason = "UNO export produced no PDF"
+            except Exception as exc:  # fall back to the previous method; validation reports the outcome
+                detail = getattr(exc, "stderr", "") or str(exc)
+                self.last_pdf_fallback_reason = f"UNO export failed: {str(detail).strip()[-300:]}"
+        else:
+            self.last_pdf_fallback_reason = "No UNO-capable Python interpreter found (python3-uno absent)"
+
+        self.last_pdf_method = "convert_to_fallback"
         with tempfile.TemporaryDirectory(prefix="lo_profile_") as tmp_profile:
             subprocess.run(
                 [

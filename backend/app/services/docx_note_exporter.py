@@ -134,6 +134,12 @@ SECTION_TITLES = [
     "10. Bank Exposure Headroom, Scenarios & IC Sign-Off",
 ]
 
+# Cached result text of the TOC field before any Office backend refreshes it. Its presence in the PDF
+# proves the TOC was NOT rebuilt (e.g. plain `soffice --convert-to`).
+TOC_FIELD_PLACEHOLDER = "Table of Contents updated on Word export."
+TOC_PAGE_HEADING = "TABLE OF CONTENTS"
+RUNNING_HEADER_PREFIX = "AUditor IC Note Draft · "
+
 
 def _set_cell_bg(cell, hex_color: str) -> None:
     shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hex_color}"/>')
@@ -412,12 +418,12 @@ def export_ic_note_docx_and_pdf(
     # Page 2: Native Word Table of Contents (updated cleanly by Word COM before PDF save)
     doc.add_page_break()
     p_toc_h = doc.add_paragraph()
-    r_th = p_toc_h.add_run("TABLE OF CONTENTS")
+    r_th = p_toc_h.add_run(TOC_PAGE_HEADING)
     r_th.bold = True
     r_th.font.size = Pt(11)
     r_th.font.color.rgb = _INK_BLACK
     p_toc_field = doc.add_paragraph()
-    _add_word_field(p_toc_field, 'TOC \\o "1-2" \\h \\z \\u', "Table of Contents updated on Word export.")
+    _add_word_field(p_toc_field, 'TOC \\o "1-2" \\h \\z \\u', TOC_FIELD_PLACEHOLDER)
     doc.add_page_break()
 
     # Persist ICNoteSection records cleanly for UC2 Object 4
@@ -822,6 +828,75 @@ def export_ic_note_docx_and_pdf(
     return docx_path, pdf_path, nl_result, sync_result
 
 
+def validate_ic_note_pdf_navigation(
+    pdf_pages_text: list[str], bookmarks: list[list[Any]]
+) -> dict[str, Any]:
+    """Measure — never assume — whether the rendered PDF has a refreshed TOC and live header/footer fields.
+
+    TOC is "updated" only when ALL hold: the cached placeholder text is absent from every page; a page
+    headed TABLE OF CONTENTS exists; and each of the 10 SECTION_TITLES appears on that page followed
+    (after optional dot leaders) by a page number EQUAL to the PDF bookmark page of that heading. A number
+    followed by "." is a section number (e.g. the next entry's "3."), never a page number, so an entry
+    printed without its page number cannot borrow the following entry's section number.
+    Headers/footers are "updated" only when every page i (1-based) carries the running header and the
+    evaluated footer "Page i of N" where N is the real PDF page count and is not the prefix of a longer
+    number (so "Page 1 of 8" never matches "Page 1 of 80").
+    """
+    issues: list[str] = []
+    norm_pages = [" ".join(t.split()) for t in pdf_pages_text]
+    page_cnt = len(norm_pages)
+
+    # --- Table of Contents ---
+    placeholder_pages = [i + 1 for i, t in enumerate(norm_pages) if TOC_FIELD_PLACEHOLDER in t]
+    if placeholder_pages:
+        issues.append(f"TOC not refreshed: placeholder text present on PDF page(s) {placeholder_pages}")
+    toc_idx = next((i for i, t in enumerate(norm_pages) if TOC_PAGE_HEADING in t), None)
+    bookmark_pages = {str(b[1]).strip(): int(b[2]) for b in bookmarks if len(b) >= 3}
+    toc_entries_verified = 0
+    if toc_idx is None:
+        issues.append(f"TOC page ('{TOC_PAGE_HEADING}') not found in PDF")
+    else:
+        toc_text = norm_pages[toc_idx]
+        for title in SECTION_TITLES:
+            m = re.search(re.escape(title) + r"\s*(?:\.\s*)*(\d+)(?![\d.])", toc_text)
+            bm_page = bookmark_pages.get(title)
+            if m is None:
+                issues.append(f"TOC entry missing or without page number: '{title}'")
+            elif bm_page is None:
+                issues.append(f"PDF bookmark missing for heading: '{title}'")
+            elif int(m.group(1)) != bm_page:
+                issues.append(
+                    f"TOC page number mismatch for '{title}': TOC says {m.group(1)}, PDF bookmark page {bm_page}"
+                )
+            else:
+                toc_entries_verified += 1
+    toc_updated = (
+        not placeholder_pages and toc_idx is not None and toc_entries_verified == len(SECTION_TITLES)
+    )
+
+    # --- Running header & "Page N of M" footer on every page ---
+    hf_bad_pages: list[int] = []
+    for i, t in enumerate(norm_pages):
+        footer_re = rf"(?<!\d)Page {i + 1} of {page_cnt}(?!\d)"
+        if RUNNING_HEADER_PREFIX not in t or re.search(footer_re, t) is None:
+            hf_bad_pages.append(i + 1)
+    if page_cnt == 0:
+        issues.append("PDF has no pages; header/footer fields cannot be verified")
+    elif hf_bad_pages:
+        issues.append(
+            f"Header/footer fields not evaluated correctly (running header or 'Page i of {page_cnt}') "
+            f"on PDF page(s) {hf_bad_pages}"
+        )
+    headers_footers_updated = page_cnt > 0 and not hf_bad_pages
+
+    return {
+        "toc_updated": toc_updated,
+        "toc_entries_verified": toc_entries_verified,
+        "headers_footers_updated": headers_footers_updated,
+        "issues": issues,
+    }
+
+
 def synchronize_docx_and_pdf(
     *,
     docx_path: Path,
@@ -884,6 +959,13 @@ def synchronize_docx_and_pdf(
         if deal_id not in pdf_full_norm:
             issues.append(f"Deal ID '{deal_id}' missing from exported PDF text.")
 
+        # Measured TOC / header-footer validation (replaces backend-name assumptions). Any failure is
+        # recorded as an issue, so sync_passed can never be PASS with a stale TOC or unevaluated fields.
+        nav_check = validate_ic_note_pdf_navigation(pdf_pages_text, toc_entries)
+        issues.extend(nav_check["issues"])
+        if not nav_check["toc_updated"] and getattr(bridge, "last_pdf_fallback_reason", None):
+            issues.append(f"LibreOffice TOC refresh unavailable: {bridge.last_pdf_fallback_reason}")
+
         # Render up to 10 pages as PNG previews for instant browser viewing & verification
         for p_idx in range(min(10, page_cnt)):
             pix = pdf_doc.load_page(p_idx).get_pixmap(matrix=pymupdf.Matrix(1.6, 1.6), alpha=False)
@@ -898,8 +980,8 @@ def synchronize_docx_and_pdf(
         )
         return DocxPdfSyncResult(
             conversion_backend=bridge.name,
-            toc_updated=(bridge.name == "com"),
-            headers_footers_updated=(bridge.name == "com"),
+            toc_updated=nav_check["toc_updated"],
+            headers_footers_updated=nav_check["headers_footers_updated"],
             bookmarks_exported=len(toc_entries) > 0,
             docx_sections_count=len(SECTION_TITLES),
             pdf_page_count=page_cnt,

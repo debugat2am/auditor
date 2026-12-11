@@ -24,6 +24,21 @@ from app.services.policy_engine import _parse_rating_grade
 from tests.test_phase3_engine import _make_isolated_env, _seed_deal_and_fields
 
 
+def _contains_cell_ref(text: str, ref: str) -> bool:
+    """Wrap-tolerant exact match for a workbook cell reference inside extracted PDF text.
+
+    PDF renderers may break a long reference such as ``02_Valuation_&_Peers!C11`` across lines inside a
+    table cell (LibreOffice Writer does; Word COM does not), so page-text extraction yields
+    ``02_Valuation_&_Peers! C11``. Whitespace is tolerated ONLY between the reference's own characters —
+    every character must still appear in exact order. The reference must not be glued to a preceding
+    word character, and must not be followed by a further digit (so ``...!C1`` never matches ``...!C11``).
+    """
+    import re
+
+    body = r"\s*".join(re.escape(ch) for ch in ref)
+    return re.search(rf"(?<![\w!]){body}(?!\s*\d)", text) is not None
+
+
 def _isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_path = tmp_path / "phase5_1_test.db"
     storage_dir = tmp_path / "storage"
@@ -288,19 +303,33 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
             # 3. Verify IC Note PDF: Section 1 == 12 open CRITICAL, Bid Close Date present,
             #    exact cell coordinates, untruncated Section 8 & both historical overrides, PC-01 BBB+, PC-02 FAIL!
             pdf_ic = pymupdf.open(str(arts["ic_note_pdf"]))
-            ic_txt = " ".join(" ".join(pdf_ic.load_page(i).get_text("text").split()) for i in range(pdf_ic.page_count))
+            ic_pages = [" ".join(pdf_ic.load_page(i).get_text("text").split()) for i in range(pdf_ic.page_count)]
             pdf_ic.close()
+            # Pagination normalization: the running page header/footer ("AUditor IC Note Draft · … · Page N of M")
+            # is extracted inline with body text. When a sentence crosses a page break (LibreOffice Writer
+            # paginates differently from Word COM), that boilerplate lands mid-sentence. Strip ONLY that fixed
+            # running-header pattern before content assertions — and first prove it is present on every page,
+            # so the stripping can never mask a missing header.
+            import re
+
+            running_header = re.compile(r"AUditor IC Note Draft · .*?· Page \d+ of \d+")
+            pages_with_header = sum(1 for page_txt in ic_pages if running_header.search(page_txt))
+            assert pages_with_header == len(ic_pages), (
+                f"running header found on {pages_with_header}/{len(ic_pages)} IC Note PDF pages"
+            )
+            ic_txt = " ".join(" ".join(running_header.sub(" ", page_txt).split()) for page_txt in ic_pages)
 
             assert "12 open CRITICAL exception(s)" in ic_txt
             assert "13 open CRITICAL exception(s)" not in ic_txt
             assert "Bid Open Date" in ic_txt and "2026-10-12" in ic_txt
             assert "Bid Close Date" in ic_txt and "2026-10-14" in ic_txt
-            assert "01_Offer_Summary!C14" in ic_txt
-            assert "02_Valuation_&_Peers!C11" in ic_txt
-            assert "02_Valuation_&_Peers!C13" in ic_txt
-            assert "03_Restated_Financials!E16" in ic_txt
+            # Exact cell coordinates must be cited; line wrapping inside a reference is tolerated (see
+            # _contains_cell_ref) because LibreOffice Writer wraps long references in table cells.
+            for cell_ref in ("01_Offer_Summary!C14", "02_Valuation_&_Peers!C11", "02_Valuation_&_Peers!C13", "03_Restated_Financials!E16"):
+                assert _contains_cell_ref(ic_txt, cell_ref), f"IC Note PDF does not cite {cell_ref}"
             for stale_ref in ("01_Offer_Summary!D10", "02_Valuation!D12", "02_Valuation!D15", "03_Restated_Fin!G10", "08_Lineage_&_Sources!E6"):
                 assert stale_ref not in ic_txt
+                assert not _contains_cell_ref(ic_txt, stale_ref), f"IC Note PDF still cites stale {stale_ref}"
             assert "28 open exception(s) (12 CRITICAL:" in ic_txt
             assert "1 open / 3 total non-missing" in ic_txt
             assert "1 unique overridden field(s) across 2 historical override event(s)" in ic_txt

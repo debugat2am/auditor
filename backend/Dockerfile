@@ -2,10 +2,13 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install LibreOffice (non-Windows headless Excel/DOCX fallback), fonts, OpenMP (ONNX), & optional Tesseract CLI
+# Install LibreOffice (non-Windows headless Excel/DOCX fallback), fonts, OpenMP (ONNX), & optional Tesseract CLI.
+# python3-uno (same Debian LibreOffice release) lets the system /usr/bin/python3 drive soffice over UNO so the
+# IC Note Table of Contents and fields are refreshed before PDF export (see office_bridge.py).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-calc \
     libreoffice-writer \
+    python3-uno \
     fonts-liberation \
     fonts-dejavu-core \
     tesseract-ocr \
