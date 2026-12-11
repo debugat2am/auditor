@@ -4,8 +4,8 @@ Maps the FINAL AUreka UC2 proposal's acceptance levels (**L1–L6**) and milesto
 implementation files, **actual test names**, evidence classes and honest statuses, as of branch
 `feat/auditor-migration`, HEAD `7da0f4c` (Unit 5A).
 
-Authoritative sources: [`AUDITOR_IMPLEMENTATION_PLAN.md`](AUDITOR_IMPLEMENTATION_PLAN.md),
-[`AUDITOR_PROPOSAL_GAP_ANALYSIS.md`](AUDITOR_PROPOSAL_GAP_ANALYSIS.md) (M1–M10 register §4, OQ §5),
+Authoritative sources: `AUDITOR_IMPLEMENTATION_PLAN.md` and
+`AUDITOR_PROPOSAL_GAP_ANALYSIS.md` (M1–M10 register §4, OQ §5) — internal planning document, kept outside this repositorys —
 L1–L6 definitions in [`../SOURCE_DATA_RECONCILIATION_REPORT.md`](../SOURCE_DATA_RECONCILIATION_REPORT.md) §10.
 
 > **Synthetic ≠ real acceptance.** Passing synthetic/local tests prove the software machinery, not

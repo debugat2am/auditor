@@ -1,6 +1,7 @@
 # AUditor — Migration Changelog
 
-Branch: `feat/auditor-migration` (local; not pushed; no upstream configured).
+Branch: `feat/auditor-migration`, pushed to the private repository `debugat2am/auditor`
+(remote name `auditor`; `main` there is the TraceNote baseline `3c2126b` and is unchanged).
 Baseline before migration: `main` Phase 5.1 frozen handover.
 
 All commit hashes, scopes and file counts below are taken directly from `git log` / `git show`
@@ -14,6 +15,34 @@ each unit; the authoritative fresh snapshot is in
 > [`AUDITOR_OPEN_QUESTIONS.md`](AUDITOR_OPEN_QUESTIONS.md).
 
 ---
+
+## Documentation — README, handover, deployment guide, test report refresh
+- **Commit:** the documentation commit directly after `f3e904c` (see `git log`).
+- **Scope:** Rewrote `README.md` for new team members; added `docs/AUDITOR_TEAM_HANDOVER.md` and
+  `docs/AUDITOR_DEPLOYMENT.md`; refreshed `docs/AUDITOR_TEST_REPORT.md` (current suites, export validation,
+  live Railway checks); removed links to planning documents that are not in the repository; marked the
+  Phase 5.1 handover as historical. No code or test changes.
+
+## Unit 5C — LibreOffice TOC refresh, measured PDF navigation validation, deployment
+- **Commit:** `f3e904c` — `fix: harden LibreOffice PDF export and navigation validation`
+- **Files changed:** 9 — `backend/Dockerfile`, `backend/app/services/office_bridge.py`,
+  `backend/app/services/docx_note_exporter.py`, new `backend/app/services/libreoffice_uno.py`,
+  `backend/tests/test_phase4_exports.py`, `backend/tests/test_phase5_1_regression.py`,
+  `backend/tests/test_unit4d_branding.py`, new `backend/tests/test_libreoffice_uno.py`, new
+  `backend/tests/test_ic_note_navigation_validator.py`.
+- **Scope:**
+  - Root cause: `soffice --convert-to pdf` never rebuilds the IC Note TOC field, so LibreOffice PDFs showed
+    the placeholder "Table of Contents updated on Word export." Fixed by exporting over UNO (`python3-uno`):
+    update all indexes and refresh fields twice, then `writer_pdf_Export`; `--convert-to` kept as fallback.
+  - UNO export runs in its own process group with an in-script watchdog (100 s) and a caller timeout
+    (120 s); the whole `soffice` tree is killed on timeout (guaranteed on POSIX; best-effort on Windows).
+  - `toc_updated` / `headers_footers_updated` are now measured from the PDF (10 TOC entries vs bookmark
+    pages; running header and exact `Page i of N` on every page) instead of assumed from the backend name;
+    failures make `sync_passed` false.
+  - Tests: Linux-safe COM skip, wrap-tolerant cell-reference matching for LibreOffice PDFs, running-header
+    normalization, branding guards that resolve repository files inside Docker (and fail instead of skipping).
+- **Verified tests:** Windows 126 passed / 4 skipped; Linux Docker 129 passed / 1 skipped; frontend 15/15 and
+  build. Deployed to a new Railway project `auditor` (see `AUDITOR_DEPLOYMENT.md`).
 
 ## Unit 5A — Page 9 Worked Example & Table 9.1 Weighted Scorecard
 - **Commit:** `7da0f4c641e9fa83485dbb57590f15e7b93f99eb`

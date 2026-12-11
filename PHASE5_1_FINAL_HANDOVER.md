@@ -1,5 +1,11 @@
 # TraceNote (UC2) — Phase 5.1 Formal Closure & Final Handover Document
 
+> **Historical document (TraceNote Phase 5.1, frozen).** Branch, test counts, paths and deployment details
+> below are out of date. For the current AUditor state see [`README.md`](README.md) and
+> [`docs/AUDITOR_TEAM_HANDOVER.md`](docs/AUDITOR_TEAM_HANDOVER.md).
+> Links below to `backend/storage/…` export files and to `../FINAL_SUBMISSION/…` refer to local runtime
+> artifacts and submission files that are not stored in this repository.
+
 **Status:** **PHASE 5.1 CLOSED & FROZEN** (`9 / 9` Read-Only Acceptance Checks PASSED on [`exp-ef0af45431`](backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/))  
 **Repository Root:** [`C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\`](.)  
 **Authoritative Design Spec:** [`AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf`](../FINAL_SUBMISSION/AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf)  

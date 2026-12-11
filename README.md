@@ -1,141 +1,303 @@
 # AUditor — AI-Powered IPO Note and Investment Working Automation
 
-Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, implemented strictly from `AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf`.
+AUditor is a **human-in-the-loop IPO analysis and audit-support prototype** built for the AUreka Hackathon 2026
+(UC2 — AU Small Finance Bank, DCM team). It turns an IPO document set into a cited, reviewable investment
+working: extracted fields with page-level evidence, deterministic financial calculations, provisional policy
+checks, scenario versioning, and a synchronized export bundle (Excel workbook, IC Note DOCX/PDF, Exception
+Report, Audit Trail).
 
-> **Current Stage:** Accepted **Phase 5.1 Baseline** (see [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md)) packaged with an end-to-end monochrome React + Vite & FastAPI workbench across **9 views** (Dashboard, Deal Workspace, Multi-Document Vault, Domain-Grouped Extraction & Evidence Review, Financial Analysis, Policy Checks, Scenario Comparison & Approval, Synchronized Reports & Exports, and Consolidated Audit Trail).
-> All active benchmarks run strictly on clearly labeled synthetic demonstration data (`Synthetic Aero Optics Ltd (DEMO)`), while real Tonbo Imaging & AU Bank data-room documents remain `BLOCKED` pending organizer release ([`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md)).
+> **Decision-support only.** AUditor never makes or executes an investment decision. Every scenario approval,
+> override and sign-off is a recorded human action; policy results are inputs to a human Investment Committee,
+> not decisions.
+>
+> **Synthetic data only.** All current results use the clearly labelled synthetic issuer
+> **Synthetic Aero Optics Ltd (DEMO)**. No real Tonbo Imaging data and no verified AU Bank policy clauses are
+> in this repository, and no result here is evidence of real-world extraction accuracy or AU Bank compliance.
 
----
-
-## Architecture Overview
-
-**"AI Reads, Python Calculates, LibreOffice / Excel COM Verifies, Humans Decide"**
-
-1. **Frontend (`frontend/`, React 18 + Vite 6 + TypeScript):**
-   - Banking-grade monochrome workspace serving the 9 UC2 workflow views.
-   - Connects to the FastAPI backend via `/api` Vite dev proxy locally, or via build-time `VITE_API_BASE_URL` on cross-origin deployments (e.g., Railway Nginx static service).
-2. **Backend (`backend/`, FastAPI + SQLAlchemy 2.x + SQLite WAL):**
-   - **Vault & Cited Extraction:** Multi-format ingestion (`.pdf`, `.png`, `.jpg`, `.csv`, `.txt`, `.xlsx`), `SHA-256` deduplication (`409`), `PyMuPDF` + `pdfplumber` + 300-DPI `RapidOCR` scanned fallback, dual PDF/printed page indexing, cropped PNG evidence verification, UC2 6-tier/Field-SOT conflict resolution, `[DATA UNAVAILABLE]` markers, and local isolation blocking `INTERNAL_POLICY` / `RESTRICTED_EXPOSURE` documents from external LLMs.
-   - **Deterministic Financial & Policy Engines:** 28-digit Python `Decimal` math (`ROUND_HALF_UP` display formatting; zero LLM financial math) with `Div/0`, negative-EPS, basis-mismatch, and stub guards (`financial_engine.py`); Stage A Pre-IC (`PC-01`–`PC-06`, `PC-08_10`) & Stage B Post-Listing (`PC-07`) 4-state policy gates (`PASS`, `FAIL`, `CONDITIONAL`, `MANUAL_REVIEW` + deal-level `BLOCKED`) marked `PROVISIONAL` until verified against AU Bank's Investment Policy (`policy_engine.py`).
-   - **Scenarios, Overrides & Number-Lock Export Bundle:** Non-destructive bid scenario versioning (`scenario_service.py`), immutable human `FieldOverride` audit logging (`override_service.py`), strict Number-Lock token verification (`number_lock.py`), 10-tab IPO Working `.xlsx` (`xlsx_exporter.py`), 10-section `.docx`/`.pdf` IC Note (`docx_note_exporter.py`), and synchronized Exception Report & `.csv`/`.json` Audit Trail under a single `export_run_id` (`bundle_exporter.py`).
-3. **Persistence & Governance Configs (`backend/app/configs/` & `benchmarks/`):**
-   - Provisional YAML governance packs (`field_catalog.yaml`, `sot_matrix.yaml`, `policy_rules.yaml`, `allocation_profiles.yaml`) and Day-1 source readiness documentation (`PHASE5_1_FINAL_HANDOVER.md`, `SOURCE_DATA_RECONCILIATION_REPORT.md`, `SOURCE_DATA_REQUEST_CHECKLIST.md`).
+**New to the project?** Start with [`docs/AUDITOR_TEAM_HANDOVER.md`](docs/AUDITOR_TEAM_HANDOVER.md).
 
 ---
 
-## Repository Layout
+## 1. Problem statement
+
+Preparing an IPO note and investment working for a bank's Investment Committee means reading a 500+ page
+Red Herring Prospectus and related documents, re-keying figures into Excel, checking them against internal
+investment-policy limits and exposure headroom, and writing an IC Note — manually, under a short bid window,
+with little traceability from a number in the note back to its source page.
+
+AUditor's principle: **"AI reads, Python calculates, Office verifies, humans decide."**
+
+- Every extracted value carries its source document, PDF page, printed page label, verbatim quote and an
+  evidence crop image.
+- Every financial figure is computed by deterministic Python `Decimal` code — never by an LLM.
+- Every number in the IC Note is bound to a calculated value (Number-Lock) and cross-checked against the
+  recalculated Excel workbook (parity check).
+- Every human action (override, scenario, approval, comment, export) is written to an audit trail.
+
+## 2. Key features and workflow
+
+The web workbench has nine views that follow the analyst's workflow:
+
+| # | View | What happens |
+|---|---|---|
+| 1 | Dashboard | List IPO cases; open the synthetic demo or create a new case |
+| 2 | Deal Workspace | Case metadata, clearance status, blockers |
+| 3 | Document Vault | Upload PDF / image / CSV / TXT / XLSX; SHA-256 de-duplication; confidentiality tier per document |
+| 4 | Extraction & Evidence Review | 70-field catalogue across 8 domains; source citations, evidence crops, conflicts, missing-field exceptions, re-OCR, reviewer overrides |
+| 5 | Financial Analysis | Deterministic metrics (valuation, market cap, ratios) with input lineage and Excel cell references |
+| 6 | Policy Checks | 8 **provisional** rules (`PC-01`…`PC-07`, `PC-08_10`) with 4-state results: PASS / FAIL / CONDITIONAL / MANUAL_REVIEW |
+| 7 | Scenario Comparison & Approval | Versioned bid scenarios; approval is an explicit, audit-logged human action and is refused (HTTP 409) while any rule is provisional, a CRITICAL exception is open, a gate FAILs or needs MANUAL_REVIEW |
+| 8 | Reports & Exports | One export run: 10-tab IPO Working `.xlsx`, 10-section IC Note `.docx` + `.pdf`, Exception Report `.xlsx` + `.pdf`, Audit Trail `.csv` + `.json` |
+| 9 | Audit Trail | Every case, document, extraction, override, scenario and export event |
+
+Typical flow: create case → upload documents → run extraction → review evidence and resolve exceptions →
+evaluate metrics and policy checks → create scenarios → human review/approval → generate the export bundle.
+
+## 3. System architecture
 
 ```text
-tracenote/
-├── .env.example                           # Environment variable template (safe placeholders only)
-├── .gitignore                             # Excludes .env*, SQLite DBs, storage/, exports, venv, node_modules
-├── docker-compose.yml                     # Local multi-container packaging
-├── PHASE5_1_FINAL_HANDOVER.md             # Formal frozen Phase 5.1 handover document
-├── SOURCE_DATA_RECONCILIATION_REPORT.md   # UC2 source-data audit
-├── SOURCE_DATA_REQUEST_CHECKLIST.md       # Data-room acquisition readiness checklist
-├── benchmarks/                            # Tonbo benchmark schema & INCOMPLETE scaffold
-├── backend/
-│   ├── Dockerfile                         # Python 3.12 + LibreOffice Calc/Writer + RapidOCR/ONNX + Tesseract
-│   ├── railway.toml                       # Backend Railway Docker & /api/health configuration
-│   ├── pyproject.toml & requirements.txt
-│   ├── app/                               # FastAPI routes, SQLAlchemy models, services, YAML configs
-│   ├── scripts/                           # Phase 5 evaluation runner
-│   └── tests/                             # Automated backend unit, integration & workflow suites
-└── frontend/
-    ├── Dockerfile                         # Multi-stage Node 22 build -> Nginx static runtime ($PORT)
-    ├── nginx.default.conf.template        # Dynamic $PORT SPA Nginx config
-    ├── railway.toml                       # Frontend Railway Docker configuration
-    └── src/                               # React views, typed API client (VITE_API_BASE_URL), components
+ Browser ──► Frontend (React + Vite SPA, served by Nginx)
+               │  HTTPS JSON API (VITE_API_BASE_URL)
+               ▼
+           Backend (FastAPI)
+             ├─ Document vault & page indexer ─ PyMuPDF / pdfplumber, RapidOCR fallback for scans
+             ├─ Extraction & citation validator ─ offline deterministic by default; optional LLM for
+             │                                     public filings only (internal/restricted docs never leave)
+             ├─ Financial engine ─ Python Decimal (28 digits), no LLM math
+             ├─ Policy engine ─ provisional YAML rules, 4-state results
+             ├─ Scenario / override / access-control services ─ audit-logged, fail-closed authorization
+             ├─ Exporters ─ openpyxl workbook, python-docx IC Note, Number-Lock, parity & DOCX/PDF sync
+             └─ Office bridge ─ Windows: Excel/Word COM · Linux/Docker: headless LibreOffice (+ UNO)
+               │
+               ▼
+           SQLite (WAL) + file storage (uploads, page renders, evidence crops, exports)
 ```
 
----
+- **Windows with Microsoft Office:** Excel COM recalculates the workbook; Word COM refreshes the IC Note
+  table of contents and converts DOCX → PDF.
+- **Linux / Docker / Railway:** headless LibreOffice recalculates the workbook; IC Note PDFs are exported
+  over UNO (`python3-uno`) so the table of contents, bookmarks and `Page i of N` fields are refreshed. If UNO
+  is unavailable it falls back to `soffice --convert-to`, and the PDF validator then reports the stale TOC
+  as a failure instead of a pass.
+- The table of contents, bookmarks and header/footer flags in each export are **measured from the rendered
+  PDF**, not assumed.
 
-## Environment Variables
+## 4. Technology stack
 
-Copy `.env.example` to `.env` for local configuration. Never commit `.env` or secret credentials.
+| Layer | Technology |
+|---|---|
+| Backend | Python 3.12+, FastAPI, SQLAlchemy 2.x, SQLite (WAL), Pydantic settings |
+| Documents | PyMuPDF, pdfplumber, RapidOCR (ONNX Runtime), optional Tesseract |
+| Exports | openpyxl, python-docx, Excel/Word COM (Windows) or LibreOffice Calc/Writer + UNO (Linux) |
+| Frontend | React 18, Vite 6, TypeScript, Vitest |
+| Packaging | Docker (backend: `python:3.12-slim` + LibreOffice; frontend: Node 22 build → Nginx), Docker Compose, Railway |
 
-| Variable | Scope | Default / Example | Purpose |
+## 5. Repository structure
+
+```text
+.
+├── README.md                     # This file
+├── .env.example                  # Environment variable template (placeholders only)
+├── docker-compose.yml            # Local two-container run
+├── backend/
+│   ├── Dockerfile                # Python 3.12 + LibreOffice Calc/Writer + python3-uno + OCR libraries
+│   ├── railway.toml              # Railway build/health-check config for the backend service
+│   ├── requirements.txt, pyproject.toml
+│   ├── app/
+│   │   ├── main.py, config.py    # FastAPI app and settings
+│   │   ├── api/routes/           # cases, documents, extraction, phase3 (metrics/policy/scenarios), exports, health
+│   │   ├── services/             # extraction, financial/policy engines, exporters, office bridge, access control
+│   │   ├── configs/              # Provisional YAML: field catalogue, SOT matrix, policy rules, allocation profiles
+│   │   └── db/                   # SQLAlchemy models and seeding
+│   ├── scripts/                  # run_phase5_evaluation.py (synthetic scorecard)
+│   └── tests/                    # pytest suites
+├── frontend/
+│   ├── Dockerfile, nginx.default.conf.template, railway.toml
+│   └── src/                      # React views, API client, components, Vitest tests
+├── benchmarks/                   # Tonbo benchmark schema + INCOMPLETE scaffold (0/70 real fields)
+└── docs/                         # Handover, deployment, test report, changelog, traceability, open questions
+```
+
+Historical TraceNote-era reports (`PHASE5_*`, `SOURCE_DATA_*`) are kept at the repository root for reference.
+The SQLite file is still called `tracenote.db` and the package names are `tracenote-backend` /
+`tracenote-frontend` on purpose (data and tooling compatibility).
+
+## 6. Environment variables
+
+Copy `.env.example` to `.env` for local work. **Never commit `.env` or real credentials.** No secret is
+required to run the demo.
+
+| Variable | Scope | Default / example | Purpose |
 |---|---|---|---|
-| `APP_NAME` | Backend | `AUditor` | FastAPI application title |
-| `APP_ENV` | Backend | `development` | Environment label (`development` / `production`) |
-| `DATABASE_URL` | Backend | `sqlite:///./storage/tracenote.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/tracenote.db` if unset on Railway) |
-| `STORAGE_ROOT` | Backend | `./storage` | Persistent root for uploaded docs, renders, crops, and exports |
-| `RAILWAY_VOLUME_MOUNT_PATH` | Backend | *(auto-injected on Railway)* | Persistent volume mount path fallback (e.g. `/data`) when `STORAGE_ROOT` / `DATABASE_URL` are unset |
-| `LLM_PROVIDER` | Backend | `offline` | `offline` (deterministic local) \| `gemini` \| `openai_compat` |
-| `GEMINI_API_KEY` | Backend | *(empty)* | Optional public-filing LLM key (strictly isolated from `INTERNAL_POLICY` / `RESTRICTED_EXPOSURE`) |
+| `APP_NAME` | Backend | `AUditor` | Application title |
+| `APP_ENV` | Backend | `development` | `development` or `production` |
+| `DATABASE_URL` | Backend | `sqlite:///./storage/tracenote.db` | SQLAlchemy URI. If unset on Railway, `$RAILWAY_VOLUME_MOUNT_PATH/storage/tracenote.db` is used |
+| `STORAGE_ROOT` | Backend | `./storage` | Uploads, page renders, crops, exports |
+| `RAILWAY_VOLUME_MOUNT_PATH` | Backend | injected by Railway | Volume mount (e.g. `/data`) used when `DATABASE_URL` / `STORAGE_ROOT` are unset |
+| `CONFIDENCE_PROVISIONAL_THRESHOLD` | Backend | `0.85` | Extraction confidence below which a value is provisional |
+| `RATIO_COMPARISON_TOLERANCE_PCT` | Backend | `0.05` | Tolerance for comparing reported vs. calculated ratios |
+| `EXCEL_PARITY_REL_TOLERANCE` | Backend | `1e-9` | Python ↔ Excel parity tolerance |
+| `DECIMAL_PRECISION` | Backend | `28` | Decimal context precision |
+| `LLM_PROVIDER` | Backend | `offline` | `offline` (deterministic, no external calls) \| `gemini` \| `openai_compat` |
+| `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_CACHE_ENABLED` | Backend | `gemini-2.5-flash`, `0.0`, `true` | Only used when an external LLM is enabled |
+| `GEMINI_API_KEY` | Backend | empty | Optional; only public-filing documents can ever be sent externally |
 | `OCR_BACKEND` | Backend | `auto` | `auto` \| `rapidocr` \| `tesseract` \| `paddleocr` |
-| `OFFICE_BACKEND` | Backend | `auto` | `auto` \| `com_win32` \| `libreoffice` \| `none` (`libreoffice` recommended on Linux containers) |
-| `CORS_ORIGINS` | Backend | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed frontend origins; set to your deployed frontend `https://...` URL in production |
-| `PORT` | Backend / Frontend | `8000` (backend) / `80` (nginx) | HTTP bind port injected dynamically by Railway at runtime |
-| `VITE_API_BASE_URL` | Frontend build | *(empty locally)* | Backend origin baked at Vite build time for cross-origin deployments (e.g. `https://<backend>.up.railway.app`) |
-| `VITE_API_PROXY` | Frontend dev | `http://127.0.0.1:8000` | Local Vite dev-server proxy target for `/api` |
+| `OFFICE_BACKEND` | Backend | `auto` | `auto` \| `com_win32` \| `libreoffice` \| `none` (`libreoffice` on Linux) |
+| `SOFFICE_PATH`, `TESSERACT_CMD` | Backend | empty | Optional explicit binary paths |
+| `CORS_ORIGINS` | Backend | `http://localhost:5173,http://127.0.0.1:5173` | Allowed frontend origins (comma-separated) |
+| `AUDITOR_PRINCIPAL_USER_ID` | Backend | unset | Optional server-side demo identity (e.g. `analyst_default`). Unset = fail-closed read-only. **Not authentication** — see §12 |
+| `PORT` | Both | `8000` backend / `80` Nginx | Injected by Railway |
+| `VITE_API_BASE_URL` | Frontend build | empty locally | Backend origin baked in at build time for cross-origin deployments |
+| `VITE_API_PROXY` | Frontend dev | `http://127.0.0.1:8000` | Vite dev-server proxy target for `/api` |
 
----
+| Product name | Value |
+|---|---|
+| `AUditor` | Application and UI name (`APP_NAME`) |
 
-## Local Setup & Run Commands (Windows PowerShell)
+## 7. Local setup
+
+Prerequisites: Python 3.12+, Node.js 22 + npm, Git. Optional: Microsoft Office on Windows (COM path) or
+LibreOffice (Linux path); without either, exports still generate but recalculation/PDF conversion is
+reported as unavailable.
+
+### Backend (FastAPI on http://127.0.0.1:8000)
+
+Windows PowerShell:
 
 ```powershell
-# 1. Backend setup & FastAPI launch (http://127.0.0.1:8000)
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
-# 2. Frontend setup & Vite dev server (http://127.0.0.1:5173) in a second terminal
+macOS / Linux:
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+For a local writable demo, set `AUDITOR_PRINCIPAL_USER_ID=analyst_default` in `.env` (or the shell) before
+starting the backend; otherwise the app is read-only by design.
+
+### Frontend (Vite dev server on http://127.0.0.1:5173)
+
+```bash
 cd frontend
 npm ci
 npm run dev
 ```
 
-Open **`http://127.0.0.1:5173`** in your browser and click **`Open Synthetic Demo`** to launch **`Synthetic Aero Optics Ltd (DEMO)`** (or **`New IPO Case`** to upload documents).
+The dev server proxies `/api` to `VITE_API_PROXY` (default `http://127.0.0.1:8000`).
 
-### Automated Verification & Build Commands
+### API startup and health check
+
+```bash
+curl http://127.0.0.1:8000/api/health
+```
+
+Expect HTTP 200 with `"status": "ok"`, `"app_name": "AUditor"`, database/storage status and the selected
+OCR, Office and LLM backends. Interactive API docs: http://127.0.0.1:8000/docs
+
+### Docker (both services)
+
+```bash
+docker compose up --build
+```
+
+Backend on http://127.0.0.1:8000, frontend on http://127.0.0.1:5173. The backend container uses LibreOffice;
+data is stored in `backend/storage/` on the host.
+
+## 8. Demo workflow (Synthetic Aero Optics Ltd)
+
+1. Open the frontend and click **Open Synthetic Demo** — this creates/loads
+   **Synthetic Aero Optics Ltd (DEMO)** with five synthetic documents.
+2. **Extraction & Evidence Review:** 82 field rows (55 populated with citations and evidence crops; missing
+   mandatory fields raise CRITICAL exceptions).
+3. **Financial Analysis / Policy Checks:** 19 calculated metrics; 8 provisional policy rules. In the demo,
+   **PC-02 (minimum post-issue market cap) FAILS**, so the case shows `BLOCKED_POLICY_FAIL` — this is the
+   intended demonstration of a blocking gate.
+4. **Scenarios:** create and fork bid scenarios. Approval is an explicit human action and is refused while
+   any rule is provisional, a CRITICAL exception is open or a gate fails — so with today's provisional rules
+   **no scenario can be approved**, by design.
+5. **Reports & Exports:** generate the bundle and download the workbook, IC Note DOCX/PDF, Exception Report
+   and Audit Trail. The export panel shows parity, Number-Lock and DOCX/PDF sync results.
+6. **Audit Trail:** review every recorded action.
+
+All demo documents and exports are labelled synthetic.
+
+## 9. Running tests
 
 ```powershell
-# 1. Complete Automated Backend Test Suite
+# Backend (Windows; COM tests run when Excel/Word are installed, LibreOffice tests skip without soffice)
 cd backend
-.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m pytest -q -rs
 
-# 2. Frontend TypeScript Check & Production Build
+# Frontend unit tests and production build
 cd frontend
+npm test
 npm run build
 
-# 3. Reproducible Phase 5 L1-L6 Synthetic Scorecard CLI
+# Synthetic L1–L6 scorecard
 cd backend
 .\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py
 ```
 
----
+Linux / LibreOffice suite inside the backend image (the read-only repo mount is needed by the branding tests):
 
-## Railway Deployment Architecture
+```bash
+docker build -t auditor-backend backend/
+docker run --rm --network none -v "$PWD:/repo:ro" -e AUDITOR_REPO_ROOT=/repo auditor-backend \
+  python -m pytest -p no:cacheprovider -q -rs
+```
 
-AUditor deploys cleanly as two separate Railway services from this repository:
+Latest results are in [`docs/AUDITOR_TEST_REPORT.md`](docs/AUDITOR_TEST_REPORT.md).
 
-1. **`backend` Service (Root Directory: `/backend`):**
-   - Uses [`backend/Dockerfile`](backend/Dockerfile) (`python:3.12-slim` + headless LibreOffice Calc/Writer + OpenMP/ONNX Runtime for `RapidOCR` + Tesseract OCR) and exposes `/api/health`.
-   - Attach a **Railway Persistent Volume** mounted at `/data` so SQLite WAL storage, document uploads, PNG evidence crops, and generated bundles persist across redeploys (`RAILWAY_VOLUME_MOUNT_PATH=/data` is detected automatically).
-   - Set environment variables: `APP_ENV=production`, `OFFICE_BACKEND=libreoffice`, `OCR_BACKEND=auto`, and `CORS_ORIGINS=https://<your-frontend-domain>.up.railway.app` (plus `GEMINI_API_KEY` if enabling external LLM mode).
-2. **`frontend` Service (Root Directory: `/frontend`):**
-   - Uses multi-stage [`frontend/Dockerfile`](frontend/Dockerfile) (Node 22 Vite static build -> Nginx listening dynamically on `$PORT` with SPA routing fallback).
-   - Set build/service variable `VITE_API_BASE_URL=https://<your-backend-domain>.up.railway.app` and redeploy so API calls, PNG evidence crops, and deliverable downloads target your backend service directly.
+## 10. Current validation status (synthetic data)
 
----
+| Check | Result |
+|---|---|
+| Backend, Windows (Excel/Word COM) | 126 passed, 4 skipped (LibreOffice-only / POSIX-only tests) |
+| Backend, Linux Docker (LibreOffice + UNO) | 129 passed, 1 skipped (COM-only test) |
+| Frontend | 15/15 Vitest tests; production build OK |
+| IC Note PDF (LibreOffice and COM) | 10/10 TOC entries match PDF bookmarks; header and `Page i of N` on every page; `sync_passed` true |
+| Workbook parity | All cells within tolerance; 0 formula errors |
+| Hosted demo (Railway) | Health, CORS, demo workflow, exports, upload/extraction and persistence verified — see the test report |
 
-## Known Limitations & Platform Notes
+## 11. Deployment
 
-1. **Windows Office COM vs. Linux / Railway LibreOffice Fallback:** Native Microsoft Excel COM (`CalculateFullRebuild`) and Microsoft Word COM TOC/Bookmark PDF sync run **only on Windows with Microsoft Office installed** (`OFFICE_BACKEND=auto` -> `com_win32`). Linux Docker and Railway containers run headless LibreOffice (`OFFICE_BACKEND=libreoffice`) for workbook recalculation and DOCX-to-PDF conversion; Word COM bookmark synchronization and full Excel COM parity are unavailable on Linux and are not simulated.
-2. **Pending AU Bank & Tonbo Data-Room Inputs:** As audited in [`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md) and [`SOURCE_DATA_REQUEST_CHECKLIST.md`](SOURCE_DATA_REQUEST_CHECKLIST.md), `16 of 17` atomic UC2 Section 3 sources (+ conditional RHP Addenda) remain missing (`554`-p Tonbo RHP, FE & *Jansatta* scanned ads, Anchor Letter, NSE files, Rating Rationale, scanned `13`-page Investment Policy, `30-Sep-2026` Exposure Summary, `Detailed Data Document`, `Read Me`, `Sample IPO Working Excel`, and `Sample IC Note Word`).
-3. **Synthetic Data & Incomplete Benchmark Scaffold:** `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` retains `0/70` real Tonbo ground-truth fields (`BLOCKED`). Zero real Tonbo figures or verified AU Bank policy clauses exist in this repository.
-4. **Unreconciled Provisional Rules & Deferred Items:** All `70` catalog slots and `8` policy rules (`PC-01`–`PC-08_10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).
-5. **Authorization is NOT production authentication/SSO:** The access-control layer (fail-closed role/confidentiality gating and `MASKED_VIEWER` redaction) is an **authorization** mechanism only. It is **not** production authentication: there is no identity provider, no `AD`/`SSO`, and no signed session management. Production or multi-user deployment **requires** an upstream authenticated identity provider (`AD`/`SSO`) plus the other outstanding prerequisites (verified AU Bank policy clauses, the complete Tonbo data room, AU reference workbooks, and LibreOffice cross-platform parity). See [`docs/AUDITOR_OPEN_QUESTIONS.md`](docs/AUDITOR_OPEN_QUESTIONS.md) (OQ-15).
+AUditor deploys cleanly as two Railway services from this repository (backend from `backend/`, frontend from
+`frontend/`), with a persistent volume on the backend. Full steps, variables and verification:
+[`docs/AUDITOR_DEPLOYMENT.md`](docs/AUDITOR_DEPLOYMENT.md).
 
----
+## 12. Known limitations
 
-## Governance, Testing & Traceability
+1. **Synthetic data only.** The Tonbo golden benchmark is incomplete (**0/70** real fields); **16** core UC2
+   source documents remain outstanding. No real-world extraction accuracy is claimed.
+2. **Provisional policy.** All **8** policy rules are provisional until verified against AU Bank's
+   authoritative (13-page) Investment Policy, which has not been provided or verified. No AU Bank compliance
+   is claimed.
+3. **No authentication.** Access control is fail-closed authorization only. `AUDITOR_PRINCIPAL_USER_ID` gives
+   every visitor of a deployment the same server-side identity; production use needs SSO/identity-provider
+   integration (OQ-15).
+4. **Templates are proposed.** The 10-tab workbook and 10-section IC Note are proposed layouts, not
+   reconciled with AU Bank sample files (OQ-13).
+5. **Platform differences.** Excel/Word COM runs only on Windows with Office; Linux uses LibreOffice, whose
+   pagination differs slightly from Word.
+6. **Other gaps:** the health endpoint still reports version `0.1.0-phase1`; Tesseract is installed in the
+   image but not detected (RapidOCR is used); there is no automated browser end-to-end test; the productivity
+   (time-saved) baseline is unmeasured.
 
-Wave 4–5 governance documents (synthetic-only; see each file's disclaimer):
+Open questions OQ-01 … OQ-18: [`docs/AUDITOR_OPEN_QUESTIONS.md`](docs/AUDITOR_OPEN_QUESTIONS.md).
 
-- [`docs/AUDITOR_TEST_REPORT.md`](docs/AUDITOR_TEST_REPORT.md) — latest verified results (**115 passed, 2 skipped**; frontend build success; Windows COM verified, LibreOffice BLOCKED; frozen-bundle integrity).
-- [`docs/AUDITOR_REQUIREMENTS_TRACEABILITY.md`](docs/AUDITOR_REQUIREMENTS_TRACEABILITY.md) — L1–L6 and M1–M10 traceability with evidence classes and the Table 9.1 weighted scorecard (synthetic readiness 67.5%; real-world acceptance `NOT_COMPUTABLE_BLOCKED`).
-- [`docs/AUDITOR_OPEN_QUESTIONS.md`](docs/AUDITOR_OPEN_QUESTIONS.md) — consolidated OQ-01 … OQ-18 register (all unresolved; authoritative source: [`docs/AUDITOR_PROPOSAL_GAP_ANALYSIS.md`](docs/AUDITOR_PROPOSAL_GAP_ANALYSIS.md)).
-- [`docs/AUDITOR_CHANGELOG.md`](docs/AUDITOR_CHANGELOG.md) — per-unit migration history (commit hashes, scope, verified tests).
+## 13. Documentation index
+
+- [`docs/AUDITOR_TEAM_HANDOVER.md`](docs/AUDITOR_TEAM_HANDOVER.md) — team handover: what exists, how to run it, what is missing
+- [`docs/AUDITOR_DEPLOYMENT.md`](docs/AUDITOR_DEPLOYMENT.md) — Railway / Docker deployment
+- [`docs/AUDITOR_TEST_REPORT.md`](docs/AUDITOR_TEST_REPORT.md) — latest test and live-deployment results
+- [`docs/AUDITOR_CHANGELOG.md`](docs/AUDITOR_CHANGELOG.md) — migration history by commit
+- [`docs/AUDITOR_REQUIREMENTS_TRACEABILITY.md`](docs/AUDITOR_REQUIREMENTS_TRACEABILITY.md) — L1–L6 / M1–M10 traceability
+- [`docs/AUDITOR_OPEN_QUESTIONS.md`](docs/AUDITOR_OPEN_QUESTIONS.md) — unresolved questions needing bank / organizer input

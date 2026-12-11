@@ -2,7 +2,7 @@
 
 > **Consolidated reference copy.** This document restates the Open-Question register for quick
 > reference. The **authoritative source** remains
-> [`docs/AUDITOR_PROPOSAL_GAP_ANALYSIS.md`](AUDITOR_PROPOSAL_GAP_ANALYSIS.md) §5 (lines 305–328);
+> `AUDITOR_PROPOSAL_GAP_ANALYSIS.md` §5 (lines 305–328; internal planning document, kept outside this repository);
 > questions are copied faithfully from there. Where the two ever diverge, the gap-analysis register
 > governs.
 >
