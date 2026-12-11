@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   Upload,
 } from "lucide-react";
-import { apiClient, apiUrl } from "../api/client";
+import { apiClient, apiUrl, classifyFailure } from "../api/client";
 import type { CaseTab } from "../components/Layout";
 import { FinancialAnalysisView } from "../components/FinancialAnalysisView";
 import { Phase4Panel } from "../components/Phase4Panel";
@@ -145,7 +145,13 @@ export function CaseDetailView({
         apiClient.listExtractedFields(detail.deal_id),
         apiClient.listExceptions(detail.deal_id),
         apiClient.getPhase3Summary(detail.deal_id),
-        apiClient.getLatestExportBundle(detail.deal_id),
+        // Export manifests are clearance-gated (401/403 for unauthorized sessions, GAP-15).
+        // A restricted export lookup means "no visible bundle" and must not blank the rest of
+        // the workspace. Network and server errors are re-thrown, not suppressed.
+        apiClient.getLatestExportBundle(detail.deal_id).catch((err: unknown) => {
+          if (classifyFailure(err) === "auth") return null;
+          throw err;
+        }),
         apiClient.getAuditEvents(detail.deal_id),
       ]);
       setDocs(docList);
