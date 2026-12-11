@@ -29,26 +29,57 @@ export function apiUrl(path: string): string {
   return rawApiBase ? `${rawApiBase}${normalized}` : normalized;
 }
 
+/**
+ * Error carrying the HTTP status code of a non-OK API response, so callers can
+ * distinguish authorization (401/403), client (4xx) and server (5xx) failures
+ * from transport/network failures (which surface as a plain TypeError from fetch).
+ */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export type ApiFailureKind = "auth" | "client" | "server" | "network";
+
+/**
+ * Classify a caught error WITHOUT swallowing it.
+ * - "auth":    HTTP 401/403 (authorization / read-only restriction) — NOT a connectivity failure.
+ * - "client":  other 4xx.
+ * - "server":  5xx (backend reachable but failing).
+ * - "network": no HTTP response at all (fetch threw: unreachable backend, DNS, CORS, offline).
+ */
+export function classifyFailure(err: unknown): ApiFailureKind {
+  if (err instanceof ApiError) {
+    if (err.status === 401 || err.status === 403) return "auth";
+    if (err.status >= 500) return "server";
+    if (err.status >= 400) return "client";
+    return "server";
+  }
+  return "network";
+}
+
 async function parseError(res: Response): Promise<never> {
   const text = await res.text();
-  try {
-    const data = JSON.parse(text);
-    const detail = data?.detail;
-    if (typeof detail === "string") {
-      throw new Error(detail);
-    }
-    if (detail && typeof detail === "object" && detail.message) {
-      throw new Error(String(detail.message));
-    }
-  } catch (e) {
-    if (e instanceof Error && !text.startsWith("{")) {
-      throw e;
-    }
-    if (e instanceof Error && e.message && e.message !== text) {
-      throw e;
+  let message = `HTTP ${res.status}: ${text || res.statusText}`;
+  if (text) {
+    try {
+      const data = JSON.parse(text);
+      const detail = data?.detail;
+      if (typeof detail === "string") {
+        message = detail;
+      } else if (detail && typeof detail === "object" && typeof detail.message === "string") {
+        message = detail.message;
+      }
+    } catch {
+      // non-JSON body: keep the `HTTP <status>: <text>` fallback above
     }
   }
-  throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  throw new ApiError(message, res.status);
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {

@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Database, FilePlus2, Play, RefreshCw, ShieldAlert } from "lucide-react";
-import type { CaseTab } from "../components/Layout";
+import type { ActionNotice, CaseTab, Connectivity } from "../components/Layout";
 import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/tracenote";
 
 interface DashboardProps {
   health: HealthResponse | null;
-  healthError: string | null;
+  connectivity: Connectivity;
+  actionNotice: ActionNotice | null;
   cases: CaseSummary[];
   policyRules: PolicyRuleSummary[];
   loading: boolean;
@@ -23,7 +24,8 @@ function gatePillClass(status: string): string {
 
 export function Dashboard({
   health,
-  healthError,
+  connectivity,
+  actionNotice,
   cases,
   policyRules,
   loading,
@@ -82,9 +84,28 @@ export function Dashboard({
         <strong>Data-Room &amp; Governance Boundary:</strong> Real AU Bank internal templates, the scanned 13-page Investment Policy, 30-Sep-2026 Exposure Summary, and complete Tonbo RHP filings are not in this workspace. All active evaluations run on cleanly labeled <strong>SYNTHETIC TEST DATA</strong> (never real Tonbo or AU Bank figures) and enforce <strong>PROVISIONAL / MANUAL_REVIEW</strong> safeguards until verified Day-1 sources are supplied.
       </div>
 
-      {healthError && (
+      {connectivity.state === "offline" && (
         <div className="banner banner-critical">
-          <strong>Backend Connection Error:</strong> {healthError}. Ensure FastAPI is running on port 8000.
+          <strong>Backend Offline:</strong> {connectivity.message}. The backend could not be reached — check that it is running and reachable.
+        </div>
+      )}
+
+      {connectivity.state === "degraded" && (
+        <div className="banner banner-critical">
+          <strong>Backend Degraded:</strong> {connectivity.message}. The backend responded but reported a problem.
+        </div>
+      )}
+
+      {connectivity.state === "read-only" && (
+        <div className="banner">
+          <strong>Read-Only Session:</strong> The backend is online and data is viewable. Write actions require an authorized ANALYST or REVIEWER session.
+        </div>
+      )}
+
+      {actionNotice && (
+        <div className={actionNotice.kind === "auth" ? "banner" : "banner banner-critical"}>
+          <strong>{actionNotice.kind === "auth" ? "Authorized session required:" : "Action failed:"}</strong>{" "}
+          {actionNotice.message}
         </div>
       )}
 

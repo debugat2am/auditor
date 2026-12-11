@@ -25,6 +25,24 @@ export type CaseTab =
   | "exports"
   | "audit";
 
+/**
+ * Backend connectivity as derived from the health probe (GET /api/health) and the
+ * read baseline — deliberately separate from write-action outcomes.
+ * - "online":    health 200/ok and reads succeeded.
+ * - "read-only": health 200/ok but reads returned 401/403 (authorization restriction, NOT offline).
+ * - "degraded":  backend reachable but health not ok / 5xx.
+ * - "offline":   backend unreachable (network/transport failure).
+ */
+export type Connectivity =
+  | { state: "connecting" }
+  | { state: "online" }
+  | { state: "read-only" }
+  | { state: "degraded"; message: string }
+  | { state: "offline"; message: string };
+
+/** A write-action result surfaced to the user, independent of connectivity. */
+export type ActionNotice = { kind: "auth" | "error"; message: string };
+
 interface LayoutProps {
   activeView: ActiveView;
   activeCaseTab: CaseTab;
@@ -32,7 +50,7 @@ interface LayoutProps {
   selectedCaseName: string | null;
   selectedCaseIsSynthetic?: boolean;
   health: HealthResponse | null;
-  healthError: string | null;
+  connectivity: Connectivity;
   children: ReactNode;
 }
 
@@ -43,10 +61,9 @@ export function Layout({
   selectedCaseName,
   selectedCaseIsSynthetic = false,
   health,
-  healthError,
+  connectivity,
   children,
 }: LayoutProps) {
-  const apiConnected = health !== null && health.status === "ok";
 
   const dealNavItems: Array<{ tab: CaseTab; label: string; icon: ReactNode; stepNum: string }> = [
     { tab: "overview", label: "Deal Workspace", icon: <Activity size={15} />, stepNum: "01" },
@@ -149,13 +166,21 @@ export function Layout({
             <span>Number-Lock · Python Decimal · Local Policy/Exposure Isolation</span>
           </div>
           <div className="topbar-meta">
-            {healthError ? (
-              <span className="pill pill-err">Backend Offline: {healthError}</span>
-            ) : apiConnected ? (
+            {connectivity.state === "online" && health ? (
               <span className="pill pill-dark">
                 API Online · Office: {health.capabilities.office.selected} · SQLite{" "}
                 {health.database.journal_mode.toUpperCase()}
               </span>
+            ) : connectivity.state === "read-only" ? (
+              <span className="pill pill-warn" title="Backend reachable (health 200). Write actions require an authorized ANALYST or REVIEWER session.">
+                API Online · Read-Only
+              </span>
+            ) : connectivity.state === "connecting" ? (
+              <span className="pill">Connecting…</span>
+            ) : connectivity.state === "degraded" ? (
+              <span className="pill pill-warn">Backend Degraded: {connectivity.message}</span>
+            ) : connectivity.state === "offline" ? (
+              <span className="pill pill-err">Backend Offline: {connectivity.message}</span>
             ) : (
               <span className="pill pill-warn">Backend Degraded</span>
             )}
