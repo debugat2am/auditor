@@ -1,7 +1,7 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, Play, ShieldAlert, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface PolicyReviewViewProps {
   dealId: string;
@@ -90,7 +90,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
         <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
         <strong>Verified Rules vs. Provisional Assumptions:</strong>{" "}
         {summary?.provisional_policy_notice ??
-          "All PC-01 to PC-08_10 checks evaluate deterministically from configurable rules. Any rule without Day-1 Investment Policy verification stays marked PROVISIONAL and blocks final IC clearance. TraceNote never makes or executes investment decisions."}
+          "All PC-01 to PC-08_10 checks evaluate deterministically from configurable rules. Any rule without Day-1 Investment Policy verification stays marked PROVISIONAL and blocks final IC clearance. AUditor never makes or executes investment decisions."}
       </div>
 
       {msg && <div className="banner">{msg}</div>}

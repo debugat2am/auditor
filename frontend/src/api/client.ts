@@ -16,7 +16,7 @@ import type {
   FieldOverrideCreate,
   ReviewCommentView,
   ExportBundleSummary,
-} from "../types/tracenote";
+} from "../types/auditor";
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
 

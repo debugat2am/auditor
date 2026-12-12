@@ -1,6 +1,6 @@
 """Reviewer Override, Conflict Resolution, and Audit Trail Service (M10).
 
-Enforces TraceNote Task 6 & Requirement #7:
+Enforces AUditor Task 6 & Requirement #7:
 - Mandatory non-empty rationale, reviewer identity, and timestamp.
 - Preserves original extracted values and page citations untouched in `extracted_fields`.
 - Automatically resolves linked field exceptions & triggers zero-LLM recalculation.

@@ -1,6 +1,6 @@
-# TraceNote — AI-Powered IPO Note and Investment Working Automation
+# AUditor — AI-Powered IPO Note and Investment Working Automation
 
-Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, implemented strictly from `AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf`.
+Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, implemented strictly from the submitted Phase 3 proposal.
 
 > **Current Stage:** Accepted **Phase 5.1 Baseline** (see [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md)) packaged with an end-to-end monochrome React + Vite & FastAPI workbench across **9 views** (Dashboard, Deal Workspace, Multi-Document Vault, Domain-Grouped Extraction & Evidence Review, Financial Analysis, Policy Checks, Scenario Comparison & Approval, Synchronized Reports & Exports, and Consolidated Audit Trail).
 > All active benchmarks run strictly on clearly labeled synthetic demonstration data (`Synthetic Aero Optics Ltd (DEMO)`), while real Tonbo Imaging & AU Bank data-room documents remain `BLOCKED` pending organizer release ([`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md)).
@@ -26,7 +26,7 @@ Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank,
 ## Repository Layout
 
 ```text
-tracenote/
+auditor/
 ├── .env.example                           # Environment variable template (safe placeholders only)
 ├── .gitignore                             # Excludes .env*, SQLite DBs, storage/, exports, venv, node_modules
 ├── docker-compose.yml                     # Local multi-container packaging
@@ -56,9 +56,9 @@ Copy `.env.example` to `.env` for local configuration. Never commit `.env` or se
 
 | Variable | Scope | Default / Example | Purpose |
 |---|---|---|---|
-| `APP_NAME` | Backend | `TraceNote` | FastAPI application title |
+| `APP_NAME` | Backend | `AUditor` | FastAPI application title |
 | `APP_ENV` | Backend | `development` | Environment label (`development` / `production`) |
-| `DATABASE_URL` | Backend | `sqlite:///./storage/tracenote.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/tracenote.db` if unset on Railway) |
+| `DATABASE_URL` | Backend | `sqlite:///./storage/auditor.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/auditor.db` if unset on Railway) |
 | `STORAGE_ROOT` | Backend | `./storage` | Persistent root for uploaded docs, renders, crops, and exports |
 | `RAILWAY_VOLUME_MOUNT_PATH` | Backend | *(auto-injected on Railway)* | Persistent volume mount path fallback (e.g. `/data`) when `STORAGE_ROOT` / `DATABASE_URL` are unset |
 | `LLM_PROVIDER` | Backend | `offline` | `offline` (deterministic local) \| `gemini` \| `openai_compat` |
@@ -109,7 +109,7 @@ cd backend
 
 ## Railway Deployment Architecture
 
-TraceNote deploys cleanly as two separate Railway services from this repository:
+AUditor deploys cleanly as two separate Railway services from this repository:
 
 1. **`backend` Service (Root Directory: `/backend`):**
    - Uses [`backend/Dockerfile`](backend/Dockerfile) (`python:3.12-slim` + headless LibreOffice Calc/Writer + OpenMP/ONNX Runtime for `RapidOCR` + Tesseract OCR) and exposes `/api/health`.

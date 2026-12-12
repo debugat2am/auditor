@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { Calculator, ChevronDown, ChevronRight, Play } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface FinancialAnalysisViewProps {
   dealId: string;

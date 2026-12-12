@@ -1,6 +1,6 @@
 """Configurable 4-State Investment Policy & Exposure Compliance Engine (M7).
 
-Follows AUreka UC2 TraceNote Phase 3 Final Design Proposal (Section 7 Table 7.1):
+Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 7 Table 7.1):
 - Strict 4-state outputs: PASS | FAIL | CONDITIONAL | MANUAL_REVIEW
 - Zero LLM usage for any threshold test or exposure calculation.
 - Unverified policy clauses remain explicitly tagged as PROVISIONAL.

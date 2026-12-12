@@ -1,1 +1,1 @@
-# TraceNote backend package
+# AUditor backend package

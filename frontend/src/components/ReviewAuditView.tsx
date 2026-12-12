@@ -7,7 +7,7 @@ import type {
   ExportBundleSummary,
   ExtractedFieldView,
   Phase3EvaluationSummary,
-} from "../types/tracenote";
+} from "../types/auditor";
 
 interface ReviewAuditViewProps {
   dealId: string;

@@ -266,7 +266,7 @@ def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
     try:
         with TestClient(app) as client:
             with session_factory() as db:
-                # Seed FINAL.pdf Worked Example: MCap = 25 Cr * 100 = 2,500 Cr (>= 2,000 PASS);
+                # Seed the submitted Phase 3 proposal Worked Example: MCap = 25 Cr * 100 = 2,500 Cr (>= 2,000 PASS);
                 # Group Cap: existing 42 Cr + bid 10 Cr = 52 Cr (> 50 FAIL);
                 # Floor below 2000 (75 * 25 Cr = 1875) & Cap above 2000 (100 * 25 Cr = 2500) -> CONDITIONAL on PC-02!
                 deal, _ = _seed_deal_and_fields(

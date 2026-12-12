@@ -1,4 +1,4 @@
-"""Number-Lock Registry & Post-Drafting Unbound-Literal Validator (M9 / FINAL.pdf 4.1 #4).
+"""Number-Lock Registry & Post-Drafting Unbound-Literal Validator (M9 / the submitted Phase 3 proposal 4.1 #4).
 
 Guarantees:
 1. Every number, currency, share count, percentage, ratio, or policy status rendered

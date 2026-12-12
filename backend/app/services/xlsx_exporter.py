@@ -1,6 +1,6 @@
 """Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
 
-Architecture aligned to FINAL.pdf Section 6 & Section 8:
+Architecture aligned to the submitted Phase 3 proposal Section 6 & Section 8:
 - Strictly labelled PROPOSED 10-TAB WORKBOOK STRUCTURE pending Day-1 reconciliation
   with AU Small Finance Bank's sample Excel template.
 - Pure minimal monochrome banking typography: white canvas, black/slate text,
@@ -202,7 +202,7 @@ def export_ipo_working_xlsx(
     parity_cells: dict[str, tuple[str, str]] = {}
 
     # ---------------- 00_Control ----------------
-    r = _style_title_block(ws0, deal, "TraceNote — IPO Investment Working Control Sheet", 4)
+    r = _style_title_block(ws0, deal, "AUditor — IPO Investment Working Control Sheet", 4)
     ws0.column_dimensions["A"].width = 34
     ws0.column_dimensions["B"].width = 48
     ws0.column_dimensions["C"].width = 24

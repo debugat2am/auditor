@@ -1,4 +1,4 @@
-# Grounded in FINAL.pdf Section 4 Table 4.1 (~66-field initial target, 60-80 range)
+# Grounded in the submitted Phase 3 proposal Section 4 Table 4.1 (~66-field initial target, 60-80 range)
 # Mandatory field denominators must be reconciled on Day 1 against AU Bank's Detailed Data Document & Sample templates.
 catalog_version: "0.1-initial-target"
 reconciled_with_detailed_data_doc: false

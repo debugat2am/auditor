@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, GitBranch, ShieldAlert } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface ScenariosViewProps {
   dealId: string;

@@ -1,6 +1,6 @@
 """Versioned Investment Bid Scenarios & Approval Service (M7).
 
-Strict non-destructive rule from FINAL.pdf Section 7:
+Strict non-destructive rule from the submitted Phase 3 proposal Section 7:
 - Changing bid inputs creates a new `scenario_ver` rather than mutating history.
 - Editing/creating a scenario after an APPROVED version forks with
   `status = 'AWAITING_ASSESSMENT'`, keeping the approved scenario intact.

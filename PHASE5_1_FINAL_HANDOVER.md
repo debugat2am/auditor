@@ -1,15 +1,15 @@
-# TraceNote (UC2) — Phase 5.1 Formal Closure & Final Handover Document
+# AUditor (UC2) — Phase 5.1 Formal Closure & Final Handover Document
 
 **Status:** **PHASE 5.1 CLOSED & FROZEN** (`9 / 9` Read-Only Acceptance Checks PASSED on [`exp-ef0af45431`](backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/))  
-**Repository Root:** [`C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\`](.)  
-**Authoritative Design Spec:** [`AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf`](../FINAL_SUBMISSION/AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf)  
+**Repository Root:** [`C:\Users\ayush\OneDrive\Documents\AUreka\auditor\`](.)  
+**Authoritative Design Spec:** [the submitted Phase 3 proposal](../FINAL_SUBMISSION/AUreka_UC2_Phase3_Solution_Design_Proposal_the submitted Phase 3 proposal)  
 **Primary Demo Workspace:** `deal-a9f4e40568` — `Synthetic Aero Optics Ltd (DEMO)` (`is_synthetic_demo = true`, `v2.0`, `BLOCKED_POLICY_FAIL`)
 
 ---
 
 ## 1. Final Architecture & Implemented Modules Across Phases 1–5.1
 
-TraceNote implements an audit-first local-first FastAPI + SQLAlchemy (SQLite WAL) + Microsoft Office COM (`pywin32`) + React/Vite decision-support workbench enforcing strict separation between document citation/extraction, deterministic Python `Decimal` math, configurable policy checks, and synchronized deliverables.
+AUditor implements an audit-first local-first FastAPI + SQLAlchemy (SQLite WAL) + Microsoft Office COM (`pywin32`) + React/Vite decision-support workbench enforcing strict separation between document citation/extraction, deterministic Python `Decimal` math, configurable policy checks, and synchronized deliverables.
 
 ### 1.1 Backend Architecture (`backend/app/`)
 - **Core & Persistence (`16` SQLite WAL tables):**
@@ -23,7 +23,7 @@ TraceNote implements an audit-first local-first FastAPI + SQLAlchemy (SQLite WAL
   - Loaded via [`services/config_loader.py`](backend/app/services/config_loader.py).
 - **Document Intake, OCR, Page Indexing & Cited Extraction (Phases 1–2):**
   - [`services/document_classifier.py`](backend/app/services/document_classifier.py) (`PUBLIC_FILING`, `INTERNAL_POLICY`, `RESTRICTED_EXPOSURE` isolation boundaries)
-  - [`services/ocr_provider.py`](backend/app/services/ocr_provider.py) (modular `RapidOCRProvider` running on Python 3.13 ONNX Runtime)
+  - [`services/ocr_provider.py`](backend/app/services/ocr_provider.py) (modular `RapidOCRProvider` running on Python 3.12 ONNX Runtime)
   - [`services/pdf_parser.py`](backend/app/services/pdf_parser.py) & [`services/page_indexer.py`](backend/app/services/page_indexer.py) (PyMuPDF + pdfplumber + 300-DPI RapidOCR fallback, SHA-256 deduplication `409`, dual PDF/printed page indexing, rendered PNGs)
   - [`services/llm_adapter.py`](backend/app/services/llm_adapter.py) (provider-agnostic `OfflineDeterministicAdapter` default + optional `GeminiAdapter` via `google-genai`; zero external LLM calls allowed for restricted docs or Phase 3–4 math/policy)
   - [`services/extractor.py`](backend/app/services/extractor.py), [`services/citation_validator.py`](backend/app/services/citation_validator.py), [`services/conflict_detector.py`](backend/app/services/conflict_detector.py), [`services/synthetic_bundle.py`](backend/app/services/synthetic_bundle.py)
@@ -44,7 +44,7 @@ TraceNote implements an audit-first local-first FastAPI + SQLAlchemy (SQLite WAL
 
 ### 1.2 Frontend Architecture (`frontend/src/`)
 Monochrome grayscale React 18 + TypeScript + Vite 6 application:
-- Core: [`App.tsx`](frontend/src/App.tsx), [`main.tsx`](frontend/src/main.tsx), [`index.css`](frontend/src/index.css), [`api/client.ts`](frontend/src/api/client.ts), [`types/tracenote.ts`](frontend/src/types/tracenote.ts), [`components/Layout.tsx`](frontend/src/components/Layout.tsx)
+- Core: [`App.tsx`](frontend/src/App.tsx), [`main.tsx`](frontend/src/main.tsx), [`index.css`](frontend/src/index.css), [`api/client.ts`](frontend/src/api/client.ts), [`types/auditor.ts`](frontend/src/types/auditor.ts), [`components/Layout.tsx`](frontend/src/components/Layout.tsx)
 - Pages: [`Dashboard.tsx`](frontend/src/pages/Dashboard.tsx), [`CreateCase.tsx`](frontend/src/pages/CreateCase.tsx), [`CaseDetail.tsx`](frontend/src/pages/CaseDetail.tsx)
 - Views & Panels: [`FinancialAnalysisView.tsx`](frontend/src/components/FinancialAnalysisView.tsx), [`PolicyReviewView.tsx`](frontend/src/components/PolicyReviewView.tsx), [`ScenariosView.tsx`](frontend/src/components/ScenariosView.tsx), [`ReviewAuditView.tsx`](frontend/src/components/ReviewAuditView.tsx), [`Phase3Panel.tsx`](frontend/src/components/Phase3Panel.tsx), [`Phase4Panel.tsx`](frontend/src/components/Phase4Panel.tsx)
 
@@ -79,7 +79,7 @@ Monochrome grayscale React 18 + TypeScript + Vite 6 application:
 - **Complete Backend Test Suite (`.\.venv\Scripts\python.exe -m pytest -v`):**
   - **Result:** **`31 passed` in `219.39s` (`0:03:39`)**, `0` failed, `0` skipped across all 7 test modules (`test_phase1_setup.py`, `test_phase2_pipeline.py`, `test_phase3_engine.py`, `test_phase4_exports.py`, `test_phase5_evaluation.py`, `test_phase5_1_regression.py` [14 tests], and `test_phase6_workflow.py`).
 - **Phase 5 L1–L6 Synthetic Evaluation (`.\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py`):**
-  - **Result:** Exit **`0`** in **`48.02s`**: `L1_ocr_status = PASS (RapidOCR extracted scanned FE ad on Python 3.13)`, `L2 = 43/70 populated fields (100.0% cited, reconciled_with_detailed_data_doc: false)`, `L3 = 16/16 COM parity cells checked (0 errors, all_parity_passed: true)`, `L4 = 8 policy gates executed`, `L5 = number_lock_passed: true, 0 unbound literals, docx_pdf_sync_passed: true (10/10 headings matched), 2 local-only docs, 0 external LLM calls`.
+  - **Result:** Exit **`0`** in **`48.02s`**: `L1_ocr_status = PASS (RapidOCR extracted scanned FE ad on Python 3.12)`, `L2 = 43/70 populated fields (100.0% cited, reconciled_with_detailed_data_doc: false)`, `L3 = 16/16 COM parity cells checked (0 errors, all_parity_passed: true)`, `L4 = 8 policy gates executed`, `L5 = number_lock_passed: true, 0 unbound literals, docx_pdf_sync_passed: true (10/10 headings matched), 2 local-only docs, 0 external LLM calls`.
 - **Read-Only Acceptance Verification (`exp-ef0af45431`):** **`9 / 9` checks PASSED** ([`PHASE5_1_FINAL_ACCEPTANCE_REPORT.md`](PHASE5_1_FINAL_ACCEPTANCE_REPORT.md)).
 - **Frontend Production Build (`npm run build`):** Built cleanly with `0` TypeScript/Vite errors (`1587 modules transformed`, `13.09s`) prior to Phase 5.1 backend-only fixes; no frontend files were modified in Phase 5.1.
 
@@ -125,20 +125,20 @@ Monochrome grayscale React 18 + TypeScript + Vite 6 application:
 
 ```powershell
 # Terminal 1 — Start FastAPI Backend (http://127.0.0.1:8000)
-cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\backend
+cd C:\Users\ayush\OneDrive\Documents\AUreka\auditor\backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 # Terminal 2 — Start React + Vite Frontend (http://127.0.0.1:5173)
-cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\frontend
+cd C:\Users\ayush\OneDrive\Documents\AUreka\auditor\frontend
 npm install
 npm run dev
 ```
 
 Open **`http://127.0.0.1:5173`** in a browser (Vite proxies `/api` to `http://127.0.0.1:8000`).  
-To re-run verification suites read-only against temporary isolated sandboxes without modifying `tracenote.db` or existing exports:
+To re-run verification suites read-only against temporary isolated sandboxes without modifying `auditor.db` or existing exports:
 
 ```powershell
-cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\backend
+cd C:\Users\ayush\OneDrive\Documents\AUreka\auditor\backend
 .\.venv\Scripts\python.exe -m pytest -v
 .\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py
 ```

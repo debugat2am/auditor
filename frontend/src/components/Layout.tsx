@@ -12,7 +12,7 @@ import {
   History,
   ShieldCheck,
 } from "lucide-react";
-import type { HealthResponse } from "../types/tracenote";
+import type { HealthResponse } from "../types/auditor";
 
 export type ActiveView = "dashboard" | "create" | "detail";
 export type CaseTab =
@@ -65,7 +65,7 @@ export function Layout({
         <div className="brand-box">
           <div className="brand-title">
             <ShieldCheck size={18} />
-            <span>TraceNote</span>
+            <span>AUditor</span>
           </div>
           <div className="brand-sub">
             AU Small Finance Bank · DCM IPO Note &amp; Investment Working Automation
@@ -138,14 +138,14 @@ export function Layout({
         ))}
 
         <div style={{ marginTop: "auto", padding: "12px 8px 0 8px", fontSize: 11, color: "#52525b", borderTop: "1px solid #e4e4e7" }}>
-          Architecture Source: TraceNote Phase 3 Final Proposal · AI reads, Python calculates, Humans decide.
+          Architecture Source: AUditor Phase 3 Final Proposal · AI reads, Python calculates, Humans decide.
         </div>
       </aside>
 
       <div className="main-area">
         <header className="topbar">
           <div className="topbar-meta">
-            <span className="pill">TRACENOTE · UC2 DECISION-SUPPORT WORKBENCH</span>
+            <span className="pill">AUDITOR · UC2 DECISION-SUPPORT WORKBENCH</span>
             <span>Number-Lock · Python Decimal · Local Policy/Exposure Isolation</span>
           </div>
           <div className="topbar-meta">

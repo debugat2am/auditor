@@ -763,7 +763,7 @@ def run_deal_extraction(
     run_row = ExtractionRun(
         run_id=run_id,
         deal_id=deal.deal_id,
-        model_name=f"tracenote-{model_used}",
+        model_name=f"auditor-{model_used}",
         model_ver="phase2-v1",
         temperature=settings.LLM_TEMPERATURE,
         prompt_hash=hashlib.sha256(f"{deal.deal_id}:{len(active_docs)}".encode()).hexdigest(),
@@ -797,7 +797,7 @@ def run_deal_extraction(
                 )
             )
 
-        # Tier-6 sample templates remain reference-only per FINAL.pdf Section 5
+        # Tier-6 sample templates remain reference-only per the submitted Phase 3 proposal Section 5
         if doc.doc_type == "SAMPLE_TEMPLATE":
             continue
 
