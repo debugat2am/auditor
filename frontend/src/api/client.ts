@@ -16,7 +16,7 @@ import type {
   FieldOverrideCreate,
   ReviewCommentView,
   ExportBundleSummary,
-} from "../types/tracenote";
+} from "../types/auditor";
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
 
@@ -64,6 +64,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
+  reviewCrop: (deal: string, field: string, action: "re-ocr" | "vision-fallback") =>
+    requestJson<{ provider: string; text: string }>(
+      `/api/cases/${encodeURIComponent(deal)}/fields/${encodeURIComponent(field)}/${action}`,
+      { method: "POST" },
+    ),
   getHealth: () => requestJson<HealthResponse>("/api/health"),
   getPolicyRules: () => requestJson<PolicyRuleSummary[]>("/api/config/policy-rules"),
   listCases: () => requestJson<CaseSummary[]>("/api/cases"),

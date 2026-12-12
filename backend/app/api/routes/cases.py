@@ -274,7 +274,7 @@ def get_case(deal_id: str, db: Session = Depends(get_db)) -> CaseDetail:
         .scalars()
         .all()
     )
-    policy_count = db.execute(select(func.count()).select_from(PolicyRule)).scalar() or 0
+    policy_count = db.execute(select(func.count()).select_from(PolicyRule).where(PolicyRule.rule_id != "PC-08_10")).scalar() or 0
     counts = _case_metrics_summary(deal, db)
 
     return CaseDetail(

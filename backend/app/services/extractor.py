@@ -1,4 +1,4 @@
-"""Modular cited extraction pipeline with strict confidentiality boundaries.
+"""M4 — Modular cited extraction pipeline with strict confidentiality boundaries.
 
 Key guarantees:
 1. INTERNAL_POLICY and RESTRICTED_EXPOSURE never call external LLMs.
@@ -763,7 +763,7 @@ def run_deal_extraction(
     run_row = ExtractionRun(
         run_id=run_id,
         deal_id=deal.deal_id,
-        model_name=f"tracenote-{model_used}",
+        model_name=f"auditor-{model_used}",
         model_ver="phase2-v1",
         temperature=settings.LLM_TEMPERATURE,
         prompt_hash=hashlib.sha256(f"{deal.deal_id}:{len(active_docs)}".encode()).hexdigest(),

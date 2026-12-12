@@ -281,6 +281,7 @@ export interface ComplianceTestView {
 }
 
 export interface ScenarioCreate {
+  current_price_inr?: string;
   input_mode: "SHARES" | "LOTS" | "ALLOTMENT_CR";
   lots_or_shares: string;
   assumed_price_inr: string;
@@ -291,6 +292,8 @@ export interface ScenarioCreate {
 }
 
 export interface ScenarioView {
+  current_price_inr: string | null;
+  stop_loss_trigger_inr: string | null;
   scenario_id: string;
   deal_id: string;
   input_mode: string;

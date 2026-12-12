@@ -49,6 +49,7 @@ def seed_default_roles(db: Session) -> None:
 
 
 _PHASE2_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
+    ("scenarios", "current_price_inr", "VARCHAR(64)"),
     ("documents", "source_tier", "INTEGER DEFAULT 1"),
     ("documents", "is_synthetic_doc", "BOOLEAN DEFAULT 0"),
     ("documents", "page_count", "INTEGER DEFAULT 0"),

@@ -1,4 +1,4 @@
-"""Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
+"""M9 — Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier.
 
 Architecture aligned to FINAL.pdf Section 6 & Section 8:
 - Strictly labelled PROPOSED 10-TAB WORKBOOK STRUCTURE pending Day-1 reconciliation
@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.config_loader import stop_loss_factor
 from app.db.models import (
     AuditEvent,
     CalculatedMetric,
@@ -202,7 +203,7 @@ def export_ipo_working_xlsx(
     parity_cells: dict[str, tuple[str, str]] = {}
 
     # ---------------- 00_Control ----------------
-    r = _style_title_block(ws0, deal, "TraceNote — IPO Investment Working Control Sheet", 4)
+    r = _style_title_block(ws0, deal, "AUditor — IPO Investment Working Control Sheet", 4)
     ws0.column_dimensions["A"].width = 34
     ws0.column_dimensions["B"].width = 48
     ws0.column_dimensions["C"].width = 24
@@ -477,9 +478,9 @@ def export_ipo_working_xlsx(
     parity_cells["scenario_proposed_allotment_cr"] = ("06_Anchor_&_Exposure", "C14")
 
     _write_table_row(ws6, 15, [
-        "Calculated: Post-Listing Stop-Loss Trigger (5%)", "INR",
-        '=IF(OR(NOT(ISNUMBER(C12)),C12<=0),"N/A - No Bid Price",C12*0.95)',
-        "Assumed Bid Price * 0.95 (Stage B Monitoring)", "CALCULATED"
+        "Calculated: Post-Listing Stop-Loss Trigger", "INR",
+        f'=IF(OR(NOT(ISNUMBER(C12)),C12<=0),"N/A - No Bid Price",C12*{stop_loss_factor()})',
+        f"Assumed Bid Price * {stop_loss_factor()} (Stage B Monitoring)", "CALCULATED"
     ])
     ws6.cell(15, 3).font = _FONT_FORMULA
     ws6.cell(15, 3).number_format = "#,##0.00"
@@ -507,8 +508,14 @@ def export_ipo_working_xlsx(
         "PC-05": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C6)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C11)),NOT(ISNUMBER(\'02_Valuation_&_Peers\'!C6)),\'02_Valuation_&_Peers\'!C6<=0),"N/A - Missing Inputs",((\'06_Anchor_&_Exposure\'!C6+\'06_Anchor_&_Exposure\'!C11)/\'02_Valuation_&_Peers\'!C6)*100)',
         "PC-06": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Exposure/Bid",\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0))',
         "PC-07": "='06_Anchor_&_Exposure'!C15",
-        "PC-08_10": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C8)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C9)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C10)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",MIN(\'06_Anchor_&_Exposure\'!C8,\'06_Anchor_&_Exposure\'!C9,\'06_Anchor_&_Exposure\'!C10)-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
     }
+
+    for row in (8, 9, 10):
+        limit = f"'06_Anchor_&_Exposure'!C{row}"
+        exposure = live_policy_formulas["PC-06"][1:]
+        live_policy_formulas[f"PC-{row:02}"] = (
+            f'=IF(AND(ISNUMBER({limit}),ISNUMBER({exposure})),{limit}-({exposure}),"N/A - Missing Limit/Bid")'
+        )
 
     for idx_t, t in enumerate(compliance_tests, start=6):
         formula_or_val = live_policy_formulas.get(t.rule_id, t.actual_val or "[N/A]")

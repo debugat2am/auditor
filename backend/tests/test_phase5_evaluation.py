@@ -254,7 +254,7 @@ def test_live_6_step_planted_error_mvp_demo_walkthrough(
             assert app1.status_code == 200
             assert app1.json()["active_scenario"]["status"] == "APPROVED"
 
-            # Fork v2 -> Rs. 20 Cr (total 32.5 > 25 issuer limit -> breaches PC-08_10; v1 stays APPROVED intact!)
+            # Fork v2 -> Rs. 20 Cr (total 32.5 > 25 issuer limit -> breaches PC-08; v1 stays APPROVED intact!)
             sc2 = client.post(
                 f"/api/cases/{deal_id}/scenarios",
                 json={

@@ -3,10 +3,10 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tracenote-backend"
+name = "auditor-backend"
 version = "0.1.0"
-description = "TraceNote — AI-Powered IPO Note and Investment Working Automation Backend (AUreka UC2)"
-requires-python = ">=3.12"
+description = "AUditor — AI-Powered IPO Note and Investment Working Automation Backend (AUreka UC2)"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",

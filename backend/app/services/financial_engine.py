@@ -1,6 +1,6 @@
-"""Deterministic Python Decimal Financial Calculation Engine (M6).
+"""M6 — Deterministic Python Decimal Financial Calculation Engine.
 
-Follows AUreka UC2 TraceNote Phase 3 Final Design Proposal (Section 6):
+Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 6):
 - Zero LLM usage for any numeric calculation, ratio, scaling, or guard.
 - Uses finite Python Decimal (prec=28, ROUND_HALF_UP for display formatting)
   while preserving full unrounded Decimal strings in `unrounded_dec_str`.
@@ -21,6 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.config_loader import stop_loss_factor
 from app.db.models import (
     CalculatedMetric,
     Deal,
@@ -712,12 +713,12 @@ def compute_and_store_financial_metrics(
         if sc_price is not None:
             with localcontext() as ctx:
                 ctx.prec = settings.DECIMAL_PRECISION
-                stop_loss_px = sc_price * Decimal("0.95")
+                stop_loss_px = sc_price * stop_loss_factor()
             results.append(
                 {
                     "metric_code": "scenario_stop_loss_trigger_inr",
                     "scenario_id": scenario.scenario_id,
-                    "formula": "assumed_price_inr * 0.95 (5% below acquisition price)",
+                    "formula": f"assumed_price_inr * {stop_loss_factor()}",
                     "formula_variant": "STAGE_B_POST_LISTING_PROPOSED",
                     "input_lineage": {"assumed_price_inr": scenario.assumed_price_inr},
                     "unrounded_dec_str": str(stop_loss_px),

@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.services.config_loader import stop_loss_factor
+from app.services.financial_engine import parse_decimal_safe
 
 
 class CalculatedMetricView(BaseModel):
@@ -46,6 +50,7 @@ class ComplianceTestView(BaseModel):
 
 
 class ScenarioCreate(BaseModel):
+    current_price_inr: Decimal | None = Field(None, ge=0, max_digits=24, decimal_places=8)
     input_mode: Literal["SHARES", "LOTS", "ALLOTMENT_CR"] = "SHARES"
     lots_or_shares: str = Field(..., min_length=1, max_length=64)
     assumed_price_inr: str = Field(..., min_length=1, max_length=64)
@@ -56,6 +61,16 @@ class ScenarioCreate(BaseModel):
 
 
 class ScenarioView(BaseModel):
+    current_price_inr: str | None = None
+
+    @computed_field
+    @property
+    def stop_loss_trigger_inr(self) -> str | None:
+        price = parse_decimal_safe(self.assumed_price_inr)
+        if price is None:
+            return None
+        return str(price * stop_loss_factor())
+
     scenario_id: str
     deal_id: str
     input_mode: str

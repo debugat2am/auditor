@@ -1,4 +1,4 @@
-"""Versioned Investment Bid Scenarios & Approval Service (M7).
+"""M7 — Versioned Investment Bid Scenarios & Approval Service.
 
 Strict non-destructive rule from FINAL.pdf Section 7:
 - Changing bid inputs creates a new `scenario_ver` rather than mutating history.
@@ -156,6 +156,7 @@ def create_or_fork_scenario(
         deal_id=deal.deal_id,
         input_mode=payload.input_mode,
         lots_or_shares=payload.lots_or_shares.strip(),
+        current_price_inr=format(payload.current_price_inr, "f") if payload.current_price_inr is not None else None,
         assumed_price_inr=payload.assumed_price_inr.strip(),
         proposed_shares_calc=str(prop_shares.quantize(Decimal("1"))),
         proposed_allotment_cr=prop_cr_str,
@@ -184,6 +185,7 @@ def create_or_fork_scenario(
                 {
                     "scenario_ver": next_ver,
                     "status": new_status,
+                    "current_price_inr": new_sc.current_price_inr,
                     "assumed_price_inr": new_sc.assumed_price_inr,
                     "proposed_shares_calc": new_sc.proposed_shares_calc,
                     "proposed_allotment_cr": new_sc.proposed_allotment_cr,

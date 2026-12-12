@@ -27,7 +27,38 @@ import type {
   ExportBundleSummary,
   ExtractedFieldView,
   Phase3EvaluationSummary,
-} from "../types/tracenote";
+} from "../types/auditor";
+
+function CropActions({ field, refresh }: { field: ExtractedFieldView; refresh: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const publicAd = field.doc_type === "PRICE_BAND_AD" && field.confidentiality === "PUBLIC_FILING";
+
+  async function review(action: "re-ocr" | "vision-fallback") {
+    if (action === "vision-fallback" && !window.confirm("Send this public ad crop to Gemini for transcription?")) return;
+    setBusy(true);
+    setMessage("Reading crop…");
+    try {
+      const result = await apiClient.reviewCrop(field.deal_id, field.field_id, action);
+      setMessage(`${result.provider} · Review only · ${result.text || "No text detected"}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Transcription failed");
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 8 }}>
+      <button type="button" className="btn" disabled={busy} onClick={() => review("re-ocr")}>Re-OCR</button>{" "}
+      <button type="button" className="btn" disabled={busy || !publicAd}
+        title="Gemini is available only for public price-band ads"
+        onClick={() => review("vision-fallback")}>Vision fallback</button>
+      <div role="status" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message}</div>
+    </div>
+  );
+}
 
 interface CaseDetailProps {
   detail: CaseDetail;
@@ -1200,6 +1231,8 @@ export function CaseDetailView({
                           alt={`Crop for ${selectedField.field_name}`}
                         />
                       </div>
+                      <CropActions key={selectedField.field_id} field={selectedField}
+                        refresh={() => void apiClient.getAuditEvents(detail.deal_id).then(setAuditEvents).catch(() => {})} />
                     </div>
                   )}
 

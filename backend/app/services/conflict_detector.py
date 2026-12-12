@@ -1,4 +1,4 @@
-"""UC2 6-Tier + Field-SOT conflict detector, missing-field marker, and freshness checker."""
+"""M5 — UC2 6-Tier + Field-SOT conflict detector, missing-field marker, and freshness checker."""
 
 from __future__ import annotations
 

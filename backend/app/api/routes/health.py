@@ -63,7 +63,7 @@ def get_health(db: Session = Depends(get_db)) -> HealthResponse:
             text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         ).fetchall()
     ]
-    policy_count = db.execute(select(func.count()).select_from(PolicyRule)).scalar() or 0
+    policy_count = db.execute(select(func.count()).select_from(PolicyRule).where(PolicyRule.rule_id != "PC-08_10")).scalar() or 0
     role_count = db.execute(select(func.count()).select_from(UserRole)).scalar() or 0
 
     field_catalog = _read_yaml_safe("field_catalog.yaml")
@@ -112,7 +112,7 @@ def get_health(db: Session = Depends(get_db)) -> HealthResponse:
 @router.get("/config/policy-rules", response_model=list[PolicyRuleSummary])
 def list_seeded_policy_rules(db: Session = Depends(get_db)) -> list[PolicyRule]:
     """Return seeded UC2 policy rules (`PC-01`..`PC-10`) from SQLite."""
-    rows = db.execute(select(PolicyRule).order_by(PolicyRule.rule_id)).scalars().all()
+    rows = db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10").order_by(PolicyRule.rule_id)).scalars().all()
     return list(rows)
 
 

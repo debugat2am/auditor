@@ -1,4 +1,4 @@
-"""Document Vault ingestion, SHA-256 deduplication, page indexing, and PNG crops."""
+"""M3 — Document Vault ingestion, SHA-256 deduplication, page indexing, and PNG crops."""
 
 from __future__ import annotations
 

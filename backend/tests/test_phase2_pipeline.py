@@ -322,5 +322,31 @@ def test_multidoc_ocr_table_citations_conflicts_and_confidentiality(
             assert cov["cited_pct"] == 100.0
             assert cov["missing_critical_count"] > 0
             assert cov["conflicting_fields_count"] >= 1
+
+            ad = next(f for f in fields if f["doc_type"] == "PRICE_BAND_AD" and f["crop_url"])
+            url = f"/api/cases/{deal_id}/fields/{ad['field_id']}"
+            monkeypatch.setattr(settings, "OCR_BACKEND", "rapidocr")
+            retry = client.post(url + "/re-ocr")
+            assert retry.status_code == 200 and retry.json()["provider"] == "tesseract"
+            assert retry.json()["text"]
+            monkeypatch.setattr(settings, "LLM_PROVIDER", "offline")
+            assert client.post(url + "/vision-fallback").status_code == 503
+            sent = []
+            def mock_vision(data):
+                sent.append(data)
+                return "review suggestion"
+
+            monkeypatch.setattr("app.api.routes.extraction.transcribe_public_ad", mock_vision)
+            monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
+            monkeypatch.setattr(settings, "GEMINI_API_KEY", "mock")
+            assert client.post(url + "/vision-fallback").json()["text"] == "review suggestion"
+            for tier in ("INTERNAL_POLICY", "RESTRICTED_EXPOSURE", "LICENSED_EXTERNAL"):
+                with session_factory() as db:
+                    db.get(DocumentRecord, ad["doc_id"]).confidentiality = tier
+                    db.commit()
+                assert client.post(url + "/vision-fallback").status_code == 403
+            assert sent == [client.get(ad["crop_url"]).content]
+            with session_factory() as db:
+                assert db.query(AuditEvent).filter_by(action_type="VISION_FALLBACK").count() == 5
     finally:
         eng.dispose()

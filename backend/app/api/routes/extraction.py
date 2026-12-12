@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db.database import get_db
 from app.db.models import (
+    AuditEvent,
     Deal,
     DocumentPage,
     DocumentRecord,
@@ -27,6 +30,8 @@ from app.schemas.extraction import (
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.extractor import build_coverage_summary, run_deal_extraction
+from app.services.llm_adapter import transcribe_public_ad
+from app.services.ocr_provider import RapidOCRProvider, TesseractProvider, get_ocr_provider
 
 router = APIRouter(prefix="/api/cases/{deal_id}", tags=["extraction"])
 
@@ -266,3 +271,64 @@ def list_exceptions(deal_id: str, db: Session = Depends(get_db)) -> list[Excepti
         .all()
     )
     return [_exc_to_view(r) for r in rows]
+
+
+def _review_crop(db: Session, deal_id: str, field_id: str, *, vision: bool):
+    field = db.get(ExtractedField, field_id)
+    if not field or field.deal_id != deal_id or not field.doc_id:
+        raise HTTPException(404, "Cited field not found.")
+    doc = db.get(DocumentRecord, field.doc_id)
+    if not doc or doc.deal_id != deal_id or not doc.is_active:
+        raise HTTPException(404, "Active document not found.")
+
+    event = AuditEvent(
+        event_id=f"evt-{uuid4().hex}", deal_id=deal_id, actor_id="analyst_default",
+        role="ANALYST", action_type="VISION_FALLBACK" if vision else "RE_OCR",
+        source_ref=field_id, reason="Evidence crop review",
+    )
+    provider = "gemini" if vision else "local"
+    outcome = "failed"
+    try:
+        if vision:
+            if doc.confidentiality != "PUBLIC_FILING" or doc.doc_type != "PRICE_BAND_AD":
+                raise HTTPException(403, "Vision is limited to public price-band ads.")
+            if settings.LLM_PROVIDER.lower() != "gemini" or not settings.GEMINI_API_KEY.strip():
+                raise HTTPException(503, "Vision requires Gemini to be configured on the server.")
+        if not field.crop_uri:
+            raise HTTPException(404, "No evidence crop available.")
+        root = (settings.STORAGE_ROOT / "crops" / deal_id).resolve()
+        path = (settings.STORAGE_ROOT / field.crop_uri).resolve()
+        if (path.parent != root or not path.name.startswith(f"{doc.doc_id}_p")
+                or path.suffix != ".png" or not path.is_file()):
+            raise HTTPException(404, "Evidence crop not found.")
+        png = path.read_bytes()
+        if vision:
+            text = transcribe_public_ad(png)
+        else:
+            primary = get_ocr_provider(settings.OCR_BACKEND)
+            alternate = TesseractProvider() if primary.name == "rapidocr" else RapidOCRProvider()
+            provider = alternate.name
+            if not alternate.is_available():
+                raise HTTPException(503, f"Alternate OCR engine {provider} unavailable.")
+            text = alternate.extract_text(png).text
+        outcome = "success" if text else "empty"
+        return {"provider": provider, "text": text}
+    except HTTPException as exc:
+        outcome = f"HTTP {exc.status_code}"
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "Crop transcription failed.") from exc
+    finally:
+        event.after_json = json.dumps({"doc_id": doc.doc_id, "provider": provider, "outcome": outcome})
+        db.add(event)
+        db.commit()
+
+
+@router.post("/fields/{field_id}/re-ocr")
+def re_ocr(deal_id: str, field_id: str, db: Session = Depends(get_db)):
+    return _review_crop(db, deal_id, field_id, vision=False)
+
+
+@router.post("/fields/{field_id}/vision-fallback")
+def vision_fallback(deal_id: str, field_id: str, db: Session = Depends(get_db)):
+    return _review_crop(db, deal_id, field_id, vision=True)

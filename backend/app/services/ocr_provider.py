@@ -1,7 +1,7 @@
-"""Modular OCR provider abstraction for TraceNote.
+"""M3 — Modular OCR provider abstraction for AUditor.
 
-Supports RapidOCR (ONNX Runtime) on Python 3.13+ by default while keeping
-Tesseract and PaddleOCR pluggable via a shared interface.
+Supports RapidOCR (ONNX Runtime) on Python 3.12 by default while keeping
+Tesseract pluggable via a shared interface.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ class RapidOCRProvider(OCRProvider):
 
 
 class TesseractProvider(OCRProvider):
-    """Modular placeholder for Tesseract OCR fallback (CLI + pytesseract)."""
+    """Tesseract OCR fallback (CLI + pytesseract)."""
 
     name = "tesseract"
 
@@ -129,6 +129,7 @@ class TesseractProvider(OCRProvider):
         from PIL import Image
 
         with Image.open(io.BytesIO(image_bytes)) as img:
+            pytesseract.pytesseract.tesseract_cmd = self._find_binary() or "tesseract"
             text = pytesseract.image_to_string(img)
         return OCRResult(
             text=text.strip(),
@@ -138,32 +139,17 @@ class TesseractProvider(OCRProvider):
         )
 
 
-class PaddleOCRProvider(OCRProvider):
-    """Modular placeholder for PaddleOCR (future optional engine)."""
-
-    name = "paddleocr"
-
-    def is_available(self) -> bool:
-        return importlib.util.find_spec("paddleocr") is not None
-
-    def extract_text(self, image_bytes: bytes) -> OCRResult:
-        raise NotImplementedError(
-            "PaddleOCR adapter stub is reserved for optional Phase 2+ GPU/CPU setups."
-        )
-
-
 def get_ocr_provider(preferred: str = "auto") -> OCRProvider:
     """Resolve an OCR provider according to preference and availability."""
     candidates: dict[str, OCRProvider] = {
         "rapidocr": RapidOCRProvider(),
         "tesseract": TesseractProvider(),
-        "paddleocr": PaddleOCRProvider(),
     }
     pref = preferred.lower().strip()
     if pref in candidates and candidates[pref].is_available():
         return candidates[pref]
 
-    for key in ("rapidocr", "tesseract", "paddleocr"):
+    for key in ("rapidocr", "tesseract"):
         if candidates[key].is_available():
             return candidates[key]
 
@@ -172,7 +158,7 @@ def get_ocr_provider(preferred: str = "auto") -> OCRProvider:
 
 def probe_ocr_providers(preferred: str = "auto") -> dict[str, Any]:
     """Inspect all registered OCR providers for `/api/health` diagnostics."""
-    providers = [RapidOCRProvider(), TesseractProvider(), PaddleOCRProvider()]
+    providers = [RapidOCRProvider(), TesseractProvider()]
     selected = get_ocr_provider(preferred=preferred)
     return {
         "selected": selected.name if selected.is_available() else "none",

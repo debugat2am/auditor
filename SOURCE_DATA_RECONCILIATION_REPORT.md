@@ -1,5 +1,7 @@
 # TraceNote — Source Data Reconciliation & Golden Benchmark Preparation Report
 
+> Historical synthetic baseline. Results predate the split of the combined exposure gate into PC-08, PC-09 and PC-10. Real Tonbo validation remains outstanding.
+
 **Project:** AUreka Hackathon 2026 — **UC2: AI-Powered IPO Note and Investment Working Automation** (`TraceNote`)  
 **Scope:** Non-destructive Data-Room Inventory, Template Reconciliation, Policy Clause Verification, Tonbo Golden Benchmark Preparation, and Gap Analysis  
 **Authoritative Design Reference:** [`AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf`](file:///C:/Users/ayush/OneDrive/Documents/AUreka/FINAL_SUBMISSION/AUreka_UC2_Phase3_Solution_Design_Proposal_FINAL.pdf) & [`UC2_IPO_Note_and_Investment_Working_Automation23bab5d.pdf`](file:///C:/Users/ayush/OneDrive/Documents/AUreka/UC2_IPO_Note_and_Investment_Working_Automation23bab5d.pdf)  

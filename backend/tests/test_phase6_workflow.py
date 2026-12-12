@@ -175,7 +175,7 @@ def test_end_to_end_phase6_workflow_evidence_scenarios_exports_and_parity_cleanu
             )
             assert res_exc.status_code == 200
 
-            # 4. Compare Scenario v1 (within limits) vs v2 (breaches PC-08_10 issuer cap) & confirm aligned excel_cell tags
+            # 4. Compare Scenario v1 (within limits) vs v2 (breaches PC-08 issuer cap) & confirm aligned excel_cell tags
             sc1 = client.post(
                 f"/api/cases/{deal_id}/scenarios",
                 json={
@@ -199,7 +199,7 @@ def test_end_to_end_phase6_workflow_evidence_scenarios_exports_and_parity_cleanu
             )
             assert blocked_appr.status_code == 409
 
-            # Fork v2 -> INR 15.00 Cr + 12.50 existing = 27.50 > 25 Cr issuer cap -> FAIL on PC-08_10
+            # Fork v2 -> INR 15.00 Cr + 12.50 existing = 27.50 > 25 Cr issuer cap -> FAIL on PC-08
             sc2 = client.post(
                 f"/api/cases/{deal_id}/scenarios",
                 json={
@@ -212,7 +212,7 @@ def test_end_to_end_phase6_workflow_evidence_scenarios_exports_and_parity_cleanu
                 },
             ).json()
             assert len(sc2["scenarios"]) == 2
-            pc8 = next(t for t in sc2["compliance_tests"] if t["rule_id"] == "PC-08_10")
+            pc8 = next(t for t in sc2["compliance_tests"] if t["rule_id"] == "PC-08")
             assert pc8["status_4state"] == "FAIL"
 
             # 5. Simulate an earlier OPEN workbook parity exception, then export & verify auto-resolution on COM PASS + readable outputs

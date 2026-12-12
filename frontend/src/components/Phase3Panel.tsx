@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface Phase3PanelProps {
   dealId: string;
@@ -21,6 +21,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
   const [strictVerify, setStrictVerify] = useState(false);
   const [inputMode, setInputMode] = useState<"SHARES" | "LOTS" | "ALLOTMENT_CR">("ALLOTMENT_CR");
   const [qty, setQty] = useState("10.00");
+  const [currentPrice, setCurrentPrice] = useState("");
   const [assumedPrice, setAssumedPrice] = useState("220");
   const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("CONFIRMED_ZERO");
   const [mvmtCr, setMvmtCr] = useState("0");
@@ -70,6 +71,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
         input_mode: inputMode,
         lots_or_shares: qty,
         assumed_price_inr: assumedPrice,
+        current_price_inr: currentPrice.trim() || undefined,
         post_cutoff_mvmt: postCutoffMvmt,
         post_cutoff_mvmt_cr: postCutoffMvmt === "QUANTIFIED" ? mvmtCr : undefined,
         author,
@@ -320,6 +322,12 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                   onChange={(e) => setAssumedPrice(e.target.value)}
                   required
                 />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="sc-current">Current post-listing price (INR, optional)</label>
+                <input id="sc-current" className="input mono" type="number" min="0" step="any"
+                  value={currentPrice} onChange={(e) => setCurrentPrice(e.target.value)} />
               </div>
 
               <div className="form-field">

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Database, FilePlus2, Play, RefreshCw, ShieldAlert } from "lucide-react";
 import type { CaseTab } from "../components/Layout";
-import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/tracenote";
+import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/auditor";
 
 interface DashboardProps {
   health: HealthResponse | null;
@@ -58,7 +58,7 @@ export function Dashboard({
         <div>
           <h1 className="page-title">IPO Appraisal Dashboard &amp; Case Portfolio</h1>
           <p className="page-subtitle">
-            TraceNote UC2 Decision-Support Workbench · Public filing citation extraction, deterministic Python Decimal math, configurable policy checks, versioned scenarios, and synchronized XLSX/DOCX/PDF/Audit deliverables.
+            AUditor UC2 Decision-Support Workbench · Public filing citation extraction, deterministic Python Decimal math, configurable policy checks, versioned scenarios, and synchronized XLSX/DOCX/PDF/Audit deliverables.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

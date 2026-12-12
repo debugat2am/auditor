@@ -1,5 +1,7 @@
 # Phase 5.1 Bug-Fix & Regression Testing Report (`deal-a9f4e40568` — v2.0)
 
+> Historical synthetic baseline. Results predate the split of the combined exposure gate into PC-08, PC-09 and PC-10. Real Tonbo validation remains outstanding.
+
 > **Scope:** Controlled Phase 5.1 bug-fix and regression pass addressing all confirmed software defects identified in [`PHASE5_DELIVERABLE_RECONCILIATION_AUDIT.md`](PHASE5_DELIVERABLE_RECONCILIATION_AUDIT.md).  
 > **Guardrails Compliance:** Zero changes made to the 8 provisional policy rules (all remain `verified=0` / `PROVISIONAL`), the 70-field YAML catalog, `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json`, `synthetic_bundle.py`, the 10-tab XLSX / 10-section IC Note structures, human approval safeguards, or Phase 6 UI features. Previous export run [`exp-caaeff3bdf`](backend/storage/exports/deal-a9f4e40568/exp-caaeff3bdf/) was preserved untouched on disk (`15` files intact).
 

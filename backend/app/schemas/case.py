@@ -1,4 +1,4 @@
-"""Pydantic request and response schemas for TraceNote Phase 1 baseline APIs."""
+"""Pydantic request and response schemas for AUditor Phase 1 baseline APIs."""
 
 from __future__ import annotations
 

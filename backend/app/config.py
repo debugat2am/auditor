@@ -10,7 +10,7 @@ DEFAULT_STORAGE = BASE_DIR / "storage"
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "TraceNote"
+    APP_NAME: str = "AUditor"
     APP_ENV: str = "development"
     DATABASE_URL: str = f"sqlite:///{(DEFAULT_STORAGE / 'tracenote.db').as_posix()}"
     STORAGE_ROOT: Path = DEFAULT_STORAGE
@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     OPENAI_BASE_URL: str = ""
 
     # Modular OCR & Office backends
-    OCR_BACKEND: str = "auto"           # auto | rapidocr | tesseract | paddleocr
+    OCR_BACKEND: str = "auto"           # auto | rapidocr | tesseract
     OFFICE_BACKEND: str = "auto"        # auto | com_win32 | libreoffice | none
     SOFFICE_PATH: str = ""
     TESSERACT_CMD: str = ""

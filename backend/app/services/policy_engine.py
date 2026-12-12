@@ -1,10 +1,10 @@
-"""Configurable 4-State Investment Policy & Exposure Compliance Engine (M7).
+"""M7 — Configurable 4-State Investment Policy & Exposure Compliance Engine.
 
-Follows AUreka UC2 TraceNote Phase 3 Final Design Proposal (Section 7 Table 7.1):
+Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 7 Table 7.1):
 - Strict 4-state outputs: PASS | FAIL | CONDITIONAL | MANUAL_REVIEW
 - Zero LLM usage for any threshold test or exposure calculation.
 - Unverified policy clauses remain explicitly tagged as PROVISIONAL.
-- Pre-IC rules (PC-01..PC-06, PC-08_10) remain isolated from Stage B Post-Listing (PC-07).
+- Pre-IC rules (PC-01..PC-06, PC-08..10) remain isolated from Stage B Post-Listing (PC-07).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from app.db.models import (
     ExposureSnapshot,
     PolicyRule,
 )
-from app.services.config_loader import get_policy_rules_yaml
+from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.services.financial_engine import (
     ONE_CRORE,
     build_effective_field_map,
@@ -114,7 +114,7 @@ def evaluate_policy_compliance(
 ) -> list[ComplianceTest]:
     """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario."""
     _by_key, by_name = build_effective_field_map(db, deal.deal_id)
-    rules = list(db.execute(select(PolicyRule).order_by(PolicyRule.rule_id.asc())).scalars().all())
+    rules = list(db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10").order_by(PolicyRule.rule_id.asc())).scalars().all())
     yaml_pack = get_policy_rules_yaml()
     yaml_by_id = {r["rule_id"]: r for r in (yaml_pack.get("rules") or [])}
 
@@ -424,12 +424,14 @@ def evaluate_policy_compliance(
                         f"Post-deal industry/group exposure ({actual_val}) <= INR {cap_cr} Cr (headroom {headroom}).",
                     )
 
-        # ---------------- PC-07: Post-Listing Stop-Loss 5% [STAGE B] ----------------
+        # ---------------- PC-07: Post-Listing Stop-Loss [STAGE B] ----------------
         elif rid == "PC-07":
-            threshold_str = "5% below acquisition price (Post-Listing Stage B)"
+            current = parse_decimal_safe(scenario.current_price_inr) if scenario else None
+            lineage["current_price_inr"] = str(current) if current is not None else None
+            threshold_str = f"{yr['stop_loss_pct']}% below acquisition price (Post-Listing Stage B)"
             lineage["scenario_assumed_price"] = str(sc_price) if sc_price is not None else None
             if sc_price is not None:
-                trigger = sc_price * Decimal("0.95")
+                trigger = sc_price * stop_loss_factor()
                 actual_val = f"Trigger INR {format_decimal_display(trigger, 'INR')} (at bid INR {format_decimal_display(sc_price, 'INR')})"
             else:
                 actual_val = "Pending acquisition / bid price"
@@ -444,6 +446,17 @@ def evaluate_policy_compliance(
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
                 explanation = "Acquisition / assumed bid price missing for stop-loss calculation."
+            elif current is not None and current <= trigger:
+                status_4state = "FAIL"
+                auto_blocked = True
+                explanation = f"Current INR {current} at or below stop-loss trigger INR {trigger}."
+                exception_id = f"pc07-{scenario.scenario_id}"
+                if db.get(ExceptionRecord, exception_id) is None:
+                    db.add(ExceptionRecord(
+                        exception_id=exception_id, deal_id=deal.deal_id, category="POLICY_BREACH_OR_AMBIGUITY",
+                        severity="HIGH", linked_entity_type="SCENARIO",
+                        linked_entity_id=scenario.scenario_id, trigger_detail=explanation,
+                    ))
             else:
                 status_4state = "CONDITIONAL"
                 auto_blocked = False
@@ -451,46 +464,31 @@ def evaluate_policy_compliance(
                     f"Pre-IC gate satisfied conditionally: Post-Listing desk must monitor stop-loss trigger at {actual_val}."
                 )
 
-        # ---------------- PC-08_10: Issuer, Annual & Overall Exposure Limits ----------------
-        elif rid == "PC-08_10":
-            threshold_str = "Headroom >= 0 across Issuer, Annual & Overall caps"
+        elif rid in {"PC-08", "PC-09", "PC-10"}:
+            kind = {"PC-08": "issuer", "PC-09": "annual", "PC-10": "overall"}[rid]
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
             lineage["scenario"] = scenario.scenario_id if scenario else None
-
-            if scenario is None or prop_cr is None or exp_snap is None:
+            limit = parse_decimal_safe(getattr(exp_snap, f"{kind}_limit_cr")) if exp_snap else None
+            existing = parse_decimal_safe(exp_snap.existing_exposure_cr) if exp_snap else None
+            threshold_str = f"{kind.title()} limit INR {limit} Cr" if limit is not None else f"{kind.title()} limit pending"
+            if existing is None or prop_cr is None or limit is None:
                 status_4state = "MANUAL_REVIEW"
-                explanation = "Missing bid scenario or internal limits snapshot."
+                explanation = f"Missing bid, exposure or {kind} limit."
             else:
-                ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr) or Decimal("0")
-                iss_lim = parse_decimal_safe(exp_snap.issuer_limit_cr)
-                ann_lim = parse_decimal_safe(exp_snap.annual_limit_cr)
-                ov_lim = parse_decimal_safe(exp_snap.overall_limit_cr)
-                if iss_lim is None or ann_lim is None or ov_lim is None:
+                utilisation = existing + prop_cr + mvmt_cr
+                remaining = limit - utilisation
+                actual_val = f"Util INR {format_decimal_display(utilisation, 'INR_CRORE')} Cr"
+                headroom = f"INR {format_decimal_display(remaining, 'INR_CRORE')} Cr"
+                if remaining < 0:
+                    status_4state = "FAIL"
+                    explanation = f"{kind.title()} limit breached. Headroom {headroom}."
+                elif exp_date_gap_days is not None and mvmt_status == "UNKNOWN":
                     status_4state = "MANUAL_REVIEW"
-                    explanation = "One or more internal limits (issuer/annual/overall) missing in Exposure Snapshot."
+                    explanation = f"Unknown movement since {exp_snap.as_of_date} for {kind} limit."
                 else:
-                    post_util = ex_cr + prop_cr + mvmt_cr
-                    hr_iss = iss_lim - post_util
-                    hr_ann = ann_lim - post_util
-                    hr_ov = ov_lim - post_util
-                    min_hr = min(hr_iss, hr_ann, hr_ov)
-                    actual_val = f"Util INR {format_decimal_display(post_util, 'INR_CRORE')} Cr"
-                    headroom = f"Min Headroom INR {format_decimal_display(min_hr, 'INR_CRORE')} Cr (Iss {format_decimal_display(hr_iss, 'INR_CRORE')})"
-                    if min_hr < Decimal("0"):
-                        status_4state = "FAIL"
-                        explanation = f"Limit breach: {headroom} < 0 against post-deal utilisation {actual_val}."
-                    elif exp_date_gap_days is not None and mvmt_status == "UNKNOWN":
-                        status_4state = "MANUAL_REVIEW"
-                        explanation = (
-                            f"Dated utilisation ({actual_val}) within limits, but post-cutoff movements since "
-                            f"{exp_snap.as_of_date} are UNKNOWN ({exp_date_gap_days}d gap)."
-                        )
-                    else:
-                        status_4state, auto_blocked, explanation = _finalize_status(
-                            "PASS",
-                            rule,
-                            f"All internal limits (Issuer={iss_lim}, Annual={ann_lim}, Overall={ov_lim} Cr) retain non-negative headroom.",
-                        )
+                    status_4state, auto_blocked, explanation = _finalize_status(
+                        "PASS", rule, f"{kind.title()} limit retains {headroom} headroom."
+                    )
 
         out_rows.append(
             ComplianceTest(
