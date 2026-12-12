@@ -102,13 +102,41 @@ rules:
       monitoring_owner: "PENDING_POLICY_CONFIRMATION"
     on_unverified: "MANUAL_REVIEW"
 
-  - rule_id: "PC-08_10"
-    name: "Issuer, Annual & Overall Exposure Limits"
+  - rule_id: "PC-08"
+    name: "Issuer Exposure Limit"
     lifecycle_stage: "PRE_IC"
-    uc2_verbatim_rule: "Issuer, annual & overall exposure limits with utilisation and headroom"
+    uc2_verbatim_rule: "Issuer exposure limit with utilisation and headroom"
     clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
     clause_verified_by_human: false
+    limit_field: "issuer_limit_cr"
+    limit_label: "Issuer"
     proposed_config_options:
-      formula: "headroom = policy_limit - (existing_util + proposed_ticket) >= 0"
+      formula: "headroom = issuer_limit - (existing_util + proposed_ticket) >= 0"
+      stale_exposure_cutoff_ref: "2026-09-30"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-09"
+    name: "Annual Exposure Limit"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Annual (instrument / financial-year) exposure limit with utilisation and headroom"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    limit_field: "annual_limit_cr"
+    limit_label: "Annual"
+    proposed_config_options:
+      formula: "headroom = annual_limit - (existing_util + proposed_ticket) >= 0"
+      stale_exposure_cutoff_ref: "2026-09-30"
+    on_unverified: "MANUAL_REVIEW"
+
+  - rule_id: "PC-10"
+    name: "Overall Exposure Limit"
+    lifecycle_stage: "PRE_IC"
+    uc2_verbatim_rule: "Overall exposure limit with utilisation and headroom"
+    clause_ref: "PENDING_DAY_1_POLICY_VERIFICATION"
+    clause_verified_by_human: false
+    limit_field: "overall_limit_cr"
+    limit_label: "Overall"
+    proposed_config_options:
+      formula: "headroom = overall_limit - (existing_util + proposed_ticket) >= 0"
       stale_exposure_cutoff_ref: "2026-09-30"
     on_unverified: "MANUAL_REVIEW"

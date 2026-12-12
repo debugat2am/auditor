@@ -308,7 +308,7 @@ def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
             assert by_rule["PC-06"]["status_4state"] == "FAIL"          # 42 + 10 = 52 > 50 (HR -2.00 Cr)
             assert "-2.00" in (by_rule["PC-06"]["headroom"] or "")
             assert by_rule["PC-07"]["status_4state"] == "MANUAL_REVIEW"  # Unverified PC-07
-            assert by_rule["PC-08_10"]["status_4state"] == "FAIL"       # Issuer cap 20 < 42 + 10 = 52
+            assert by_rule["PC-08"]["status_4state"] == "FAIL"       # Issuer cap 20 < 42 + 10 = 52
 
             # Verify strict_clause_verification=True holds provisional PASS (PC-04, PC-05) in MANUAL_REVIEW!
             strict_resp = client.post(
@@ -489,5 +489,138 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
             audit_rows = client.get(f"/api/cases/{deal_id}/audit-events").json()
             action_types = {a["action_type"] for a in audit_rows}
             assert {"FIELD_OVERRIDDEN", "SCENARIO_CREATED", "SCENARIO_APPROVED", "SCENARIO_FORKED_FROM_APPROVED"}.issubset(action_types)
+    finally:
+        eng.dispose()
+
+
+def _post_scenario(client, deal_id: str, allot_cr: str, price: str = "100"):
+    resp = client.post(
+        f"/api/cases/{deal_id}/scenarios",
+        json={
+            "input_mode": "ALLOTMENT_CR",
+            "lots_or_shares": allot_cr,
+            "assumed_price_inr": price,
+            "post_cutoff_mvmt": "CONFIRMED_ZERO",
+            "author": "analyst_test",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def test_proposal_worked_example_scenario_fork_and_floor_conditional(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Proposal Section 7 synthetic worked example (hypothetical numbers only; not Tonbo / AU Bank).
+
+    Band Rs 80-100, 25 Cr post-issue shares, Rs 42 Cr existing group exposure.
+    v1 @ Rs 10 Cr: PC-02 PASS, PC-06 FAIL (headroom -2 Cr).
+    v2 @ Rs 6 Cr: PC-06 PASS (+2 Cr headroom); v1 stays intact in history.
+    A Rs 75 floor makes PC-02 CONDITIONAL.
+    """
+    app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            with session_factory() as db:
+                deal, _ = _seed_deal_and_fields(
+                    db, floor_price="80", cap_price="100", existing_exp_cr="42.00",
+                )
+                deal_id = deal.deal_id
+                deal75, _ = _seed_deal_and_fields(
+                    db, floor_price="75", cap_price="100", existing_exp_cr="42.00",
+                )
+                deal75_id = deal75.deal_id
+
+            v1 = _post_scenario(client, deal_id, "10.00")
+            r1 = {t["rule_id"]: t for t in v1["compliance_tests"]}
+            assert r1["PC-02"]["status_4state"] == "PASS"       # 25 Cr x 80 = 2,000 Cr >= 2,000
+            assert r1["PC-06"]["status_4state"] == "FAIL"       # 42 + 10 = 52 > 50
+            assert "-2.00" in (r1["PC-06"]["headroom"] or "")
+            v1_id = v1["active_scenario"]["scenario_id"]
+
+            v2 = _post_scenario(client, deal_id, "6.00")
+            r2 = {t["rule_id"]: t for t in v2["compliance_tests"]}
+            assert r2["PC-06"]["status_4state"] == "PASS"       # 42 + 6 = 48 <= 50
+            assert "+2.00" in (r2["PC-06"]["headroom"] or "") or "2.00" in (r2["PC-06"]["headroom"] or "")
+            assert not (r2["PC-06"]["headroom"] or "").startswith("INR -")
+
+            with session_factory() as db:
+                from app.db.models import InvestmentScenario
+
+                scs = db.query(InvestmentScenario).filter(InvestmentScenario.deal_id == deal_id).all()
+                by_id = {s.scenario_id: s for s in scs}
+                assert v1_id in by_id, "v1 must stay intact in scenario history"
+                assert by_id[v1_id].proposed_allotment_cr in {"10", "10.0", "10.00", "10.0000"}
+                assert by_id[v1_id].scenario_ver == 1
+                assert len(scs) == 2
+
+            low = _post_scenario(client, deal75_id, "6.00")
+            rl = {t["rule_id"]: t for t in low["compliance_tests"]}
+            assert rl["PC-02"]["status_4state"] == "CONDITIONAL"   # floor 75 x 25 = 1,875 < 2,000 <= cap 2,500
+    finally:
+        eng.dispose()
+
+
+def test_exposure_limits_split_into_pc08_pc09_pc10(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            with session_factory() as db:
+                assert db.get(PolicyRule, "PC-08_10") is None
+                for rid in ("PC-08", "PC-09", "PC-10"):
+                    assert db.get(PolicyRule, rid) is not None
+                deal, _ = _seed_deal_and_fields(db, existing_exp_cr="10.00")  # limits: issuer 20, annual 100, overall 500
+                deal_id = deal.deal_id
+            # 10 existing + 15 proposed = 25 -> breaches issuer (20) only
+            out = _post_scenario(client, deal_id, "15.00")
+            rules = {t["rule_id"]: t for t in out["compliance_tests"]}
+            assert "PC-08_10" not in rules
+            assert rules["PC-08"]["status_4state"] == "FAIL"
+            assert "-5.00" in rules["PC-08"]["headroom"]
+            assert rules["PC-09"]["status_4state"] == "PASS"
+            assert rules["PC-10"]["status_4state"] == "PASS"
+    finally:
+        eng.dispose()
+
+
+def test_pc07_stop_loss_breach_fails_and_creates_linked_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            with session_factory() as db:
+                deal, _ = _seed_deal_and_fields(db)
+                deal_id = deal.deal_id
+                rule = db.get(PolicyRule, "PC-07")
+                rule.verified = True
+                rule.clause_ref = "Verified-PC-07"
+                db.commit()
+
+            def _sc(observed: str | None):
+                payload = {
+                    "input_mode": "SHARES", "lots_or_shares": "100000", "assumed_price_inr": "100",
+                    "post_cutoff_mvmt": "CONFIRMED_ZERO", "author": "analyst_test",
+                }
+                if observed:
+                    payload["observed_price_inr"] = observed
+                r = client.post(f"/api/cases/{deal_id}/scenarios", json=payload)
+                assert r.status_code == 201, r.text
+                return {t["rule_id"]: t for t in r.json()["compliance_tests"]}
+
+            assert _sc("96")["PC-07"]["status_4state"] == "CONDITIONAL"    # above 95 trigger
+            breach = _sc("95")["PC-07"]                                    # exactly at trigger -> FAIL
+            assert breach["status_4state"] == "FAIL"
+            with session_factory() as db:
+                excs = db.query(ExceptionRecord).filter(
+                    ExceptionRecord.deal_id == deal_id,
+                    ExceptionRecord.linked_entity_id == "PC-07",
+                ).all()
+                assert len(excs) == 1 and excs[0].severity == "CRITICAL" and excs[0].resolution_status == "OPEN"
+            _sc("90")  # re-evaluation must not duplicate the open exception
+            with session_factory() as db:
+                assert db.query(ExceptionRecord).filter(
+                    ExceptionRecord.deal_id == deal_id, ExceptionRecord.linked_entity_id == "PC-07"
+                ).count() == 1
     finally:
         eng.dispose()

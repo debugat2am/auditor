@@ -159,6 +159,7 @@ def create_or_fork_scenario(
         assumed_price_inr=payload.assumed_price_inr.strip(),
         proposed_shares_calc=str(prop_shares.quantize(Decimal("1"))),
         proposed_allotment_cr=prop_cr_str,
+        observed_price_inr=(payload.observed_price_inr or "").strip() or None,
         post_cutoff_mvmt=payload.post_cutoff_mvmt,
         post_cutoff_mvmt_cr=mvmt_cr_clean,
         scenario_ver=next_ver,
