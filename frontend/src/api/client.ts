@@ -16,6 +16,8 @@ import type {
   FieldOverrideCreate,
   ReviewCommentView,
   ExportBundleSummary,
+  ReOcrResult,
+  VisionFallbackResult,
 } from "../types/auditor";
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
@@ -224,4 +226,15 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ actor_id: actorId }),
     }),
+
+  reOcrField: (dealId: string, fieldId: string, actorId = "analyst_default") =>
+    requestJson<ReOcrResult>(
+      `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/re-ocr`,
+      { method: "POST", body: JSON.stringify({ actor_id: actorId }) }
+    ),
+  visionFallbackField: (dealId: string, fieldId: string, actorId = "analyst_default") =>
+    requestJson<VisionFallbackResult>(
+      `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/vision-fallback`,
+      { method: "POST", body: JSON.stringify({ actor_id: actorId }) }
+    ),
 };

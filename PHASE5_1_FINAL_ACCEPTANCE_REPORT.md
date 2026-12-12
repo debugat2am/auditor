@@ -86,7 +86,7 @@ All `6` `Sheet!Cell` citations extracted from [`IC_Note_deal-a9f4e40568_v2_0.doc
   - `_parse_rating_grade('ICRA BBB-')` -> `('BBB-', 9, False)`
 
 ### 8. All 8 Policy Rules Remain `PROVISIONAL` and `PC-02` Remains `FAIL` — **PASS**
-- `auditor.db` `policy_rules`: all `8` rules (`PC-01`, `PC-02`, `PC-03`, `PC-04`, `PC-05`, `PC-06`, `PC-07`, `PC-08_10`) retain `verified = 0` and `clause_ref = 'PENDING_DAY_1_POLICY_VERIFICATION'`.
+- `auditor.db` `policy_rules`: all `8` rules (`PC-01`, `PC-02`, `PC-03`, `PC-04`, `PC-05`, `PC-06`, `PC-07`, `PC-08`–`PC-10`) retain `verified = 0` and `clause_ref = 'PENDING_DAY_1_POLICY_VERIFICATION'`.
 - `IPO_Working` `07_Policy_Compliance` and `IC_Note` Section 9: every rule shows `PROVISIONAL (UNVERIFIED)` / `PROVISIONAL`.
 - `PC-02` evaluates `1100` Cr `< >= INR 2000.00 Cr` (Headroom `-900.00 Cr`), Verdict **`FAIL`**, driving [`manifest.json`](backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/manifest.json) `has_unverified_clauses = true` and `clearance_status = "BLOCKED_POLICY_FAIL"`.
 

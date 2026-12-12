@@ -414,3 +414,30 @@ export interface ExportBundleSummary {
   artifacts: ExportFileArtifact[];
   provisional_notice: string;
 }
+
+export interface ReOcrResult {
+  field_id: string;
+  stored_value: string | null;
+  primary_engine: string;
+  alternate_engine: string | null;
+  status: string;
+  message: string;
+  local_only: boolean;
+  candidates: {
+    engine: string;
+    text: string;
+    confidence: number;
+    numeric_guess: string | null;
+    matches_stored_value: boolean;
+  }[];
+}
+
+export interface VisionFallbackResult {
+  field_id: string;
+  stored_value: string | null;
+  provider: string;
+  status: string;
+  message: string;
+  candidate_text: string | null;
+  numeric_guess: string | null;
+}

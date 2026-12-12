@@ -16,10 +16,30 @@ Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank,
    - Connects to the FastAPI backend via `/api` Vite dev proxy locally, or via build-time `VITE_API_BASE_URL` on cross-origin deployments (e.g., Railway Nginx static service).
 2. **Backend (`backend/`, FastAPI + SQLAlchemy 2.x + SQLite WAL):**
    - **Vault & Cited Extraction:** Multi-format ingestion (`.pdf`, `.png`, `.jpg`, `.csv`, `.txt`, `.xlsx`), `SHA-256` deduplication (`409`), `PyMuPDF` + `pdfplumber` + 300-DPI `RapidOCR` scanned fallback, dual PDF/printed page indexing, cropped PNG evidence verification, UC2 6-tier/Field-SOT conflict resolution, `[DATA UNAVAILABLE]` markers, and local isolation blocking `INTERNAL_POLICY` / `RESTRICTED_EXPOSURE` documents from external LLMs.
-   - **Deterministic Financial & Policy Engines:** 28-digit Python `Decimal` math (`ROUND_HALF_UP` display formatting; zero LLM financial math) with `Div/0`, negative-EPS, basis-mismatch, and stub guards (`financial_engine.py`); Stage A Pre-IC (`PC-01`–`PC-06`, `PC-08_10`) & Stage B Post-Listing (`PC-07`) 4-state policy gates (`PASS`, `FAIL`, `CONDITIONAL`, `MANUAL_REVIEW` + deal-level `BLOCKED`) marked `PROVISIONAL` until verified against AU Bank's Investment Policy (`policy_engine.py`).
+   - **Deterministic Financial & Policy Engines:** 28-digit Python `Decimal` math (`ROUND_HALF_UP` display formatting; zero LLM financial math) with `Div/0`, negative-EPS, basis-mismatch, and stub guards (`financial_engine.py`); Stage A Pre-IC (`PC-01`–`PC-06`, `PC-08`–`PC-10`) & Stage B Post-Listing (`PC-07`) 4-state policy gates (`PASS`, `FAIL`, `CONDITIONAL`, `MANUAL_REVIEW` + deal-level `BLOCKED`) marked `PROVISIONAL` until verified against AU Bank's Investment Policy (`policy_engine.py`).
    - **Scenarios, Overrides & Number-Lock Export Bundle:** Non-destructive bid scenario versioning (`scenario_service.py`), immutable human `FieldOverride` audit logging (`override_service.py`), strict Number-Lock token verification (`number_lock.py`), 10-tab IPO Working `.xlsx` (`xlsx_exporter.py`), 10-section `.docx`/`.pdf` IC Note (`docx_note_exporter.py`), and synchronized Exception Report & `.csv`/`.json` Audit Trail under a single `export_run_id` (`bundle_exporter.py`).
 3. **Persistence & Governance Configs (`backend/app/configs/` & `benchmarks/`):**
    - Provisional YAML governance packs (`field_catalog.yaml`, `sot_matrix.yaml`, `policy_rules.yaml`, `allocation_profiles.yaml`) and Day-1 source readiness documentation (`PHASE5_1_FINAL_HANDOVER.md`, `SOURCE_DATA_RECONCILIATION_REPORT.md`, `SOURCE_DATA_REQUEST_CHECKLIST.md`).
+
+---
+
+## Proposal Module Map (M1–M10)
+
+| Module | Responsibility | Code |
+|---|---|---|
+| M1 | Ingestion: checksum, as-of date, supersedes links, confidentiality tagging | `api/routes/documents.py`, `services/document_classifier.py` |
+| M2/M3 | PDF parsing, OCR (RapidOCR primary → Tesseract fallback → PaddleOCR optional), page index, citation crops, Re-OCR | `pdf_parser.py`, `ocr_provider.py`, `page_indexer.py`, `ocr_review_service.py` |
+| M4 | Schema-bound cited extraction; LLM adapter (public filings only), gated Vision fallback | `extractor.py`, `llm_adapter.py`, `citation_validator.py` |
+| M5 | 6-tier precedence, Field-SOT routing, conflicts, freshness | `conflict_detector.py` |
+| M6 | Decimal financial engine, self-reconciliation, stub/basis guards | `financial_engine.py` |
+| M7 | YAML policy rules PC-01…PC-10, versioned scenarios | `policy_engine.py`, `scenario_service.py` |
+| M8 | 6-category exception report | `bundle_exporter.py` (+ `ExceptionRecord`) |
+| M9 | Number-Lock XLSX / DOCX / PDF outputs | `xlsx_exporter.py`, `docx_note_exporter.py`, `number_lock.py` |
+| M10 | Overrides with rationale, approvals, audit trail | `override_service.py` |
+
+> Python **3.12 is required** (`requires-python = ">=3.12,<3.13"`): `rapidocr-onnxruntime` does not install on Python 3.13.
+> OCR engines: **RapidOCR primary, Tesseract fallback (`pytesseract` + binary), PaddleOCR optional.**
+> **All results in this repository are on synthetic data** (`Synthetic Aero Optics Ltd (DEMO)`). No Tonbo Imaging or AU Bank data is included.
 
 ---
 
@@ -77,7 +97,7 @@ Copy `.env.example` to `.env` for local configuration. Never commit `.env` or se
 ```powershell
 # 1. Backend setup & FastAPI launch (http://127.0.0.1:8000)
 cd backend
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
@@ -126,4 +146,4 @@ AUditor deploys cleanly as two separate Railway services from this repository:
 1. **Windows Office COM vs. Linux / Railway LibreOffice Fallback:** Native Microsoft Excel COM (`CalculateFullRebuild`) and Microsoft Word COM TOC/Bookmark PDF sync run **only on Windows with Microsoft Office installed** (`OFFICE_BACKEND=auto` -> `com_win32`). Linux Docker and Railway containers run headless LibreOffice (`OFFICE_BACKEND=libreoffice`) for workbook recalculation and DOCX-to-PDF conversion; Word COM bookmark synchronization and full Excel COM parity are unavailable on Linux and are not simulated.
 2. **Pending AU Bank & Tonbo Data-Room Inputs:** As audited in [`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md) and [`SOURCE_DATA_REQUEST_CHECKLIST.md`](SOURCE_DATA_REQUEST_CHECKLIST.md), `16 of 17` atomic UC2 Section 3 sources (+ conditional RHP Addenda) remain missing (`554`-p Tonbo RHP, FE & *Jansatta* scanned ads, Anchor Letter, NSE files, Rating Rationale, scanned `13`-page Investment Policy, `30-Sep-2026` Exposure Summary, `Detailed Data Document`, `Read Me`, `Sample IPO Working Excel`, and `Sample IC Note Word`).
 3. **Synthetic Data & Incomplete Benchmark Scaffold:** `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` retains `0/70` real Tonbo ground-truth fields (`BLOCKED`). Zero real Tonbo figures or verified AU Bank policy clauses exist in this repository.
-4. **Unreconciled Provisional Rules & Deferred Items:** All `70` catalog slots and `8` policy rules (`PC-01`–`PC-08_10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).
+4. **Unreconciled Provisional Rules & Deferred Items:** All `70` catalog slots and `10` policy rules (`PC-01`–`PC-08`–`PC-10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).

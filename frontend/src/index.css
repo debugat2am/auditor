@@ -482,3 +482,8 @@ tr:last-child td {
   max-width: 100%;
   height: auto;
 }
+
+.reread-actions { margin-top: 12px; }
+.row-gap { display: flex; gap: 8px; flex-wrap: wrap; }
+.reread-result { margin-top: 8px; font-size: 12px; }
+.inline-error { color: #b45309; font-size: 12px; margin-top: 6px; }

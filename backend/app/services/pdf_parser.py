@@ -1,4 +1,4 @@
-"""Modular document parser combining PyMuPDF, pdfplumber, and pluggable OCR."""
+"""[Proposal module M2/M3] Modular document parser combining PyMuPDF, pdfplumber, and pluggable OCR."""
 
 from __future__ import annotations
 

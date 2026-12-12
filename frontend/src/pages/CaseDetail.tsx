@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { apiClient, apiUrl } from "../api/client";
 import type { CaseTab } from "../components/Layout";
+import { FieldRereadActions } from "../components/FieldRereadActions";
 import { FinancialAnalysisView } from "../components/FinancialAnalysisView";
 import { Phase4Panel } from "../components/Phase4Panel";
 import { PolicyReviewView } from "../components/PolicyReviewView";
@@ -1214,6 +1215,13 @@ export function CaseDetailView({
                       </div>
                     </div>
                   )}
+
+                  <FieldRereadActions
+                    dealId={selectedField.deal_id}
+                    fieldId={selectedField.field_id}
+                    docType={selectedField.doc_type}
+                    confidentiality={selectedField.confidentiality}
+                  />
 
                   {selectedOpenException && selectedField.val_status !== "CONFLICTING" && (
                     <div

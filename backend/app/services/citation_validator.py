@@ -1,4 +1,4 @@
-"""Strict citation verification and deterministic composite confidence scoring."""
+"""[Proposal module M4] Strict citation verification and deterministic composite confidence scoring."""
 
 from __future__ import annotations
 

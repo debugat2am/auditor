@@ -22,7 +22,7 @@ Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_
      - `IC_Note` **Section 8 (p.6)** and **`Exception_Report` (.pdf / .xlsx)** reflect the **post-recalc** state (`12` open critical / `28` open total, with `exc-8028caaa32` marked `RESOLVED`).
 
 3. **Policy & Template Governance — Verified Compliant:**
-   - All **8 policy rule entries (`PC-01`–`PC-08_10`)** remain explicitly marked `PROVISIONAL` (`verified = 0`, `PENDING_DAY_1_POLICY_VERIFICATION`).
+   - All **8 policy rule entries (`PC-01`–`PC-08`–`PC-10`)** remain explicitly marked `PROVISIONAL` (`verified = 0`, `PENDING_DAY_1_POLICY_VERIFICATION`).
    - Both the **10-tab workbook** and **10-section IC Note** carry explicit `PROPOSED ... SUBJECT TO DAY-1 RECONCILIATION` / `UNRECONCILED_DAY1` disclosures.
    - **`PC-02` (`FAIL`)** and overall **`BLOCKED_POLICY_FAIL`** gate status match across `manifest.json`, Excel, and IC Note.
 
@@ -133,7 +133,7 @@ Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_
 ## 5. Items Requiring Human Verification (Pending Day-1 AU Bank & Tonbo Release)
 
 1. **Decide whether Duplicate No-Op Overrides Should Be Filtered or Labelled:** Confirm whether re-confirming the same override value (`price_band_cap: 225 -> 220`) should remain logged as a second audit/override row (`ovr-83abdd0a6f`) alongside a clean unique-field count in UI and deliverables.
-2. **Policy Clause & Threshold Sign-Off (`PC-01`–`PC-08_10`):** All 8 policy rules remain `PROVISIONAL`. Verify exact lock-in free-float definition (`PC-04`), `< 1%` holding threshold (`PC-05`), sector/group exposure cap (`PC-06`), 5% post-listing stop-loss monitoring ownership (`PC-07`), and whether any of the 12 currently missing critical fields (e.g., `statutory_regulatory_flags`, `anchor_*`) gate Pre-IC rules under AU Bank's scanned 13-page Investment Policy.
+2. **Policy Clause & Threshold Sign-Off (`PC-01`–`PC-08`–`PC-10`):** All 8 policy rules remain `PROVISIONAL`. Verify exact lock-in free-float definition (`PC-04`), `< 1%` holding threshold (`PC-05`), sector/group exposure cap (`PC-06`), 5% post-listing stop-loss monitoring ownership (`PC-07`), and whether any of the 12 currently missing critical fields (e.g., `statutory_regulatory_flags`, `anchor_*`) gate Pre-IC rules under AU Bank's scanned 13-page Investment Policy.
 3. **1:1 Template Reconciliation:** Reconcile proposed 10-tab `IPO_Working` structure and proposed 10-section `IC_Note` structure against AU Bank's actual `Sample IPO Working Excel` and `Sample IC Note Word`.
 4. **Exposure Cut-Off Gap Sign-Off (`exc-abcb035ff1`):** Verify post-cutoff (`2026-09-30` vs. `2026-10-15`) exposure movements before final IC submission.
 5. **Real Tonbo Source Data Room (`16 of 17` Sources Pending):** Re-run full extraction, workbook generation, COM parity, and `>= 95%` benchmark accuracy validation once the actual Tonbo Imaging data-room files and AU Bank templates are supplied.

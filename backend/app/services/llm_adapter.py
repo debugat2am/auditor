@@ -1,4 +1,4 @@
-"""Provider-agnostic LLM adapter with confidentiality guardrail & offline mode.
+"""[Proposal module M4] Provider-agnostic LLM adapter with confidentiality guardrail & offline mode.
 
 Per AUreka UC2 Phase 3 Design Proposal (Section 8.2):
 - Documents tagged INTERNAL_POLICY or RESTRICTED_EXPOSURE MUST NEVER leave the

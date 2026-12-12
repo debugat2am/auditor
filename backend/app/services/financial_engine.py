@@ -1,4 +1,4 @@
-"""Deterministic Python Decimal Financial Calculation Engine (M6).
+"""[Proposal module M6] Deterministic Python Decimal Financial Calculation Engine (M6).
 
 Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 6):
 - Zero LLM usage for any numeric calculation, ratio, scaling, or guard.

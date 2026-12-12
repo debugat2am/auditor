@@ -1,4 +1,4 @@
-"""Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
+"""[Proposal module M9] Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
 
 Architecture aligned to the submitted Phase 3 proposal Section 6 & Section 8:
 - Strictly labelled PROPOSED 10-TAB WORKBOOK STRUCTURE pending Day-1 reconciliation

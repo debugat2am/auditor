@@ -1,4 +1,4 @@
-"""Document Vault endpoints: upload, classification, page index browser, and local assets."""
+"""[Proposal module M1] Document Vault endpoints: upload, classification, page index browser, and local assets."""
 
 from __future__ import annotations
 

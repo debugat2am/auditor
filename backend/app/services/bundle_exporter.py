@@ -1,4 +1,4 @@
-"""Synchronized Export Pack Orchestrator: Exceptions Report, Audit CSV/JSON & Manifest."""
+"""[Proposal module M8/M9] Synchronized Export Pack Orchestrator: Exceptions Report, Audit CSV/JSON & Manifest."""
 
 from __future__ import annotations
 

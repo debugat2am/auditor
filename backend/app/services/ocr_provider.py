@@ -1,4 +1,4 @@
-"""Modular OCR provider abstraction for AUditor.
+"""[Proposal module M2/M3] Modular OCR provider abstraction for AUditor.
 
 Engine order (M2/M3): RapidOCR (ONNX Runtime, primary) -> Tesseract
 (pytesseract fallback) -> PaddleOCR (optional, only if installed).

@@ -1,4 +1,4 @@
-"""Re-OCR crop & gated Vision fallback for the evidence inspector (M2/M3 + M4 guard).
+"""[Proposal module M2/M3/M4] Re-OCR crop & gated Vision fallback for the evidence inspector (M2/M3 + M4 guard).
 
 Proposal Exhibit A: "if PaddleOCR fails on a cropped FE/Jansatta price-band ad, the analyst clicks
 Re-OCR and then Vision fallback. It runs on public ad crops only, never on Policy or Exposure

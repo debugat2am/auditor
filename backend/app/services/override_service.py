@@ -1,4 +1,4 @@
-"""Reviewer Override, Conflict Resolution, and Audit Trail Service (M10).
+"""[Proposal module M10] Reviewer Override, Conflict Resolution, and Audit Trail Service (M10).
 
 Enforces AUditor Task 6 & Requirement #7:
 - Mandatory non-empty rationale, reviewer identity, and timestamp.

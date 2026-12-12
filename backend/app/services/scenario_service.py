@@ -1,4 +1,4 @@
-"""Versioned Investment Bid Scenarios & Approval Service (M7).
+"""[Proposal module M7] Versioned Investment Bid Scenarios & Approval Service (M7).
 
 Strict non-destructive rule from the submitted Phase 3 proposal Section 7:
 - Changing bid inputs creates a new `scenario_ver` rather than mutating history.

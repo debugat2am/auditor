@@ -1,4 +1,4 @@
-"""Modular cited extraction pipeline with strict confidentiality boundaries.
+"""[Proposal module M4] Modular cited extraction pipeline with strict confidentiality boundaries.
 
 Key guarantees:
 1. INTERNAL_POLICY and RESTRICTED_EXPOSURE never call external LLMs.

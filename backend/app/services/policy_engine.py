@@ -1,4 +1,4 @@
-"""Configurable 4-State Investment Policy & Exposure Compliance Engine (M7).
+"""[Proposal module M7] Configurable 4-State Investment Policy & Exposure Compliance Engine (M7).
 
 Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 7 Table 7.1):
 - Strict 4-state outputs: PASS | FAIL | CONDITIONAL | MANUAL_REVIEW
