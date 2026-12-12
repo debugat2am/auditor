@@ -164,6 +164,26 @@ class GeminiAdapter(BaseLLMAdapter):
         )
 
 
+def _gemini_generate_vision(self: "GeminiAdapter", prompt: str, image_png: bytes, confidentiality: str) -> str:
+    """Image + text inference for the gated price-band-ad Vision fallback (public crops only)."""
+    self.ensure_external_egress_allowed(confidentiality)
+    if not self._api_key or not self.sdk_installed():
+        raise RuntimeError("Gemini vision is not configured.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=self._api_key)
+    response = client.models.generate_content(
+        model=self._model,
+        contents=[types.Part.from_bytes(data=image_png, mime_type="image/png"), prompt],
+        config=types.GenerateContentConfig(temperature=settings.LLM_TEMPERATURE),
+    )
+    return (response.text or "").strip()
+
+
+GeminiAdapter.generate_vision = _gemini_generate_vision  # type: ignore[attr-defined]
+
+
 def get_llm_adapter(
     provider: str | None = None,
     api_key: str | None = None,
