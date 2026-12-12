@@ -1,4 +1,4 @@
-"""Provider-agnostic LLM adapter with confidentiality guardrail & offline mode.
+"""[Proposal module M4] Provider-agnostic LLM adapter with confidentiality guardrail & offline mode.
 
 Per AUreka UC2 Phase 3 Design Proposal (Section 8.2):
 - Documents tagged INTERNAL_POLICY or RESTRICTED_EXPOSURE MUST NEVER leave the
@@ -162,6 +162,26 @@ class GeminiAdapter(BaseLLMAdapter):
             cached=False,
             metadata={"confidentiality": request.confidentiality},
         )
+
+
+def _gemini_generate_vision(self: "GeminiAdapter", prompt: str, image_png: bytes, confidentiality: str) -> str:
+    """Image + text inference for the gated price-band-ad Vision fallback (public crops only)."""
+    self.ensure_external_egress_allowed(confidentiality)
+    if not self._api_key or not self.sdk_installed():
+        raise RuntimeError("Gemini vision is not configured.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=self._api_key)
+    response = client.models.generate_content(
+        model=self._model,
+        contents=[types.Part.from_bytes(data=image_png, mime_type="image/png"), prompt],
+        config=types.GenerateContentConfig(temperature=settings.LLM_TEMPERATURE),
+    )
+    return (response.text or "").strip()
+
+
+GeminiAdapter.generate_vision = _gemini_generate_vision  # type: ignore[attr-defined]
 
 
 def get_llm_adapter(

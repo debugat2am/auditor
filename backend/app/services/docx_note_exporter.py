@@ -1,6 +1,6 @@
-"""Proposed 10-Section IC Note Exporter (DOCX + Synchronized PDF via Word COM).
+"""[Proposal module M9] Proposed 10-Section IC Note Exporter (DOCX + Synchronized PDF via Word COM).
 
-Strictly implements FINAL.pdf Section 6, 8, and Requirements #4-#10:
+Strictly implements the submitted Phase 3 proposal Section 6, 8, and Requirements #4-#10:
 - Uses Number-Lock placeholder resolution + unbound-literal validation.
 - Section 9 (Policy Matrix) and Section 10 (Exposure, Scenarios & Blank Human
   IC Sign-Off Block) render 100% deterministically with ZERO LLM prose.
@@ -280,7 +280,7 @@ def export_ic_note_docx_and_pdf(
     hdr_p = sec.header.paragraphs[0]
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     r_hdr = hdr_p.add_run(
-        f"TraceNote IC Note Draft · {deal.issuer_name} ({deal.deal_id}) · {deal.active_ver}"
+        f"AUditor IC Note Draft · {deal.issuer_name} ({deal.deal_id}) · {deal.active_ver}"
         + (" [SYNTHETIC DEMO]" if deal.is_synthetic_demo else "")
     )
     r_hdr.font.name = "Calibri"

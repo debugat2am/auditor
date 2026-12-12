@@ -108,7 +108,7 @@ def run_synthetic_scorecard() -> dict:
                 report = {
                     "notice": "SYNTHETIC TEST BENCHMARK ONLY — NOT REAL TONBO IMAGING OR AU BANK PRODUCTION METRICS",
                     "elapsed_seconds": elapsed_s,
-                    "L1_ocr_status": "PASS (RapidOCR extracted scanned FE ad on Python 3.13)",
+                    "L1_ocr_status": "PASS (RapidOCR extracted scanned FE ad on Python 3.12)",
                     "L2_synthetic_coverage": {
                         "populated_fields": ext["coverage"]["populated_catalog_fields"],
                         "catalog_total_provisional": ext["coverage"]["total_catalog_fields"],

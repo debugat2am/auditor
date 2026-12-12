@@ -1,6 +1,6 @@
-"""Versioned Investment Bid Scenarios & Approval Service (M7).
+"""[Proposal module M7] Versioned Investment Bid Scenarios & Approval Service (M7).
 
-Strict non-destructive rule from FINAL.pdf Section 7:
+Strict non-destructive rule from the submitted Phase 3 proposal Section 7:
 - Changing bid inputs creates a new `scenario_ver` rather than mutating history.
 - Editing/creating a scenario after an APPROVED version forks with
   `status = 'AWAITING_ASSESSMENT'`, keeping the approved scenario intact.
@@ -159,6 +159,7 @@ def create_or_fork_scenario(
         assumed_price_inr=payload.assumed_price_inr.strip(),
         proposed_shares_calc=str(prop_shares.quantize(Decimal("1"))),
         proposed_allotment_cr=prop_cr_str,
+        observed_price_inr=(payload.observed_price_inr or "").strip() or None,
         post_cutoff_mvmt=payload.post_cutoff_mvmt,
         post_cutoff_mvmt_cr=mvmt_cr_clean,
         scenario_ver=next_ver,

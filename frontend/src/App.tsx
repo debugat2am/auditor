@@ -10,7 +10,7 @@ import type {
   CaseSummary,
   HealthResponse,
   PolicyRuleSummary,
-} from "./types/tracenote";
+} from "./types/auditor";
 
 export function App() {
   const [view, setView] = useState<ActiveView>("dashboard");

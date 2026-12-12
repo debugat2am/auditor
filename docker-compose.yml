@@ -1,4 +1,4 @@
-# Portable single-machine Docker Compose packaging per FINAL.pdf Section 8
+# Portable single-machine Docker Compose packaging per the submitted Phase 3 proposal Section 8
 # Note: On Linux containers, Office COM defaults fallback cleanly to headless LibreOffice & Tesseract/RapidOCR.
 services:
   backend:

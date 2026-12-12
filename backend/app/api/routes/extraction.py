@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,7 @@ from app.schemas.extraction import (
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.extractor import build_coverage_summary, run_deal_extraction
+from app.services.ocr_review_service import re_ocr_field, vision_fallback_field
 
 router = APIRouter(prefix="/api/cases/{deal_id}", tags=["extraction"])
 
@@ -266,3 +268,21 @@ def list_exceptions(deal_id: str, db: Session = Depends(get_db)) -> list[Excepti
         .all()
     )
     return [_exc_to_view(r) for r in rows]
+
+
+class FieldActionRequest(BaseModel):
+    actor_id: str = "analyst_default"
+
+
+@router.post("/fields/{field_id}/re-ocr")
+def re_ocr_field_crop(deal_id: str, field_id: str, payload: FieldActionRequest | None = None, db: Session = Depends(get_db)):
+    """Re-run OCR on the field crop with the alternate local engine; returns candidate text only."""
+    deal = _get_deal_or_404(deal_id, db)
+    return re_ocr_field(db, deal, field_id, (payload or FieldActionRequest()).actor_id)
+
+
+@router.post("/fields/{field_id}/vision-fallback")
+def vision_fallback_field_crop(deal_id: str, field_id: str, payload: FieldActionRequest | None = None, db: Session = Depends(get_db)):
+    """Gated Vision fallback: public price-band ad crops only (403 for Policy / Exposure documents)."""
+    deal = _get_deal_or_404(deal_id, db)
+    return vision_fallback_field(db, deal, field_id, (payload or FieldActionRequest()).actor_id)

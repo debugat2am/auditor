@@ -1,6 +1,6 @@
-"""Deterministic Python Decimal Financial Calculation Engine (M6).
+"""[Proposal module M6] Deterministic Python Decimal Financial Calculation Engine (M6).
 
-Follows AUreka UC2 TraceNote Phase 3 Final Design Proposal (Section 6):
+Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 6):
 - Zero LLM usage for any numeric calculation, ratio, scaling, or guard.
 - Uses finite Python Decimal (prec=28, ROUND_HALF_UP for display formatting)
   while preserving full unrounded Decimal strings in `unrounded_dec_str`.
@@ -21,10 +21,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.config_loader import get_policy_rules_yaml
 from app.db.models import (
     CalculatedMetric,
     Deal,
     DocumentRecord,
+    ExceptionRecord,
     ExposureSnapshot,
     ExtractedField,
     FieldOverride,
@@ -47,6 +49,7 @@ class EffectiveValue:
     val_status: str
     source_desc: str
     is_overridden: bool = False
+    method: str = ""
 
     @property
     def is_usable_numeric(self) -> bool:
@@ -178,6 +181,7 @@ def build_effective_field_map(
                 val_status="OVERRIDDEN",
                 source_desc=f"Override by {ov.user_id} ({ov.selected_src or src})",
                 is_overridden=True,
+                method=f.extraction_method or "",
             )
         else:
             dec_v = parse_decimal_safe(f.norm_dec) if f.norm_dec is not None else parse_decimal_safe(f.raw_value)
@@ -192,6 +196,7 @@ def build_effective_field_map(
                 val_status=f.val_status,
                 source_desc=src,
                 is_overridden=False,
+                method=f.extraction_method or "",
             )
         by_key[(f.field_name, f.period)] = ev
         by_name.setdefault(f.field_name, []).append(ev)
@@ -237,8 +242,15 @@ def _pick_latest_fy_series(
             if yr < 100:
                 yr += 2000
             fy_items.append((yr, c))
-    fy_items.sort(key=lambda x: x[0])
-    return [x[1] for x in fy_items]
+    # One observation per fiscal year: prefer CONSOLIDATED over STANDALONE over unspecified so a
+    # filing that prints both bases never double-counts a year or mixes bases within one series.
+    rank = {"CONSOLIDATED": 0, "STANDALONE": 1}
+    best: dict[int, EffectiveValue] = {}
+    for yr, c in fy_items:
+        cur = best.get(yr)
+        if cur is None or rank.get(c.acct_basis, 2) < rank.get(cur.acct_basis, 2):
+            best[yr] = c
+    return [best[y] for y in sorted(best)]
 
 
 def _pick_stub_periods(by_name: dict[str, list[EffectiveValue]], field_name: str) -> list[EffectiveValue]:
@@ -356,6 +368,98 @@ def _guard_binary(
         "excel_cell": excel_cell,
         "exc_status": "OK",
     }
+
+
+
+def _print_tolerance_ok(printed_text: str | None, printed: Decimal, computed: Decimal) -> bool:
+    """Rounding-aware comparison: RHP ratios are printed to 2 dp, so allow half a unit of the last
+    printed decimal or the configured relative band (default 0.05%), whichever is larger."""
+    txt = (printed_text or "").replace(",", "").strip()
+    decimals = len(txt.split(".")[1]) if "." in txt else 0
+    half_ulp = Decimal(5) / (Decimal(10) ** (decimals + 1))
+    rel = abs(computed) * Decimal(str(settings.RATIO_COMPARISON_TOLERANCE_PCT)) / HUNDRED
+    return abs(printed - computed) <= max(half_ulp, rel)
+
+
+def _by_period(by_name: dict[str, list[EffectiveValue]], name: str, require_table: bool = False) -> dict[str, EffectiveValue]:
+    """period -> usable observation, preferring CONSOLIDATED."""
+    rank = {"CONSOLIDATED": 0, "STANDALONE": 1}
+    out: dict[str, EffectiveValue] = {}
+    for c in by_name.get(name, []):
+        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"} or c.dec_val is None:
+            continue
+        if require_table and not (c.method.startswith("RESTATED_TABLE") or c.method.startswith("PDFPLUMBER_TABLE") or c.is_overridden):
+            continue  # printed value without an explicit period column cannot be matched per period
+        cur = out.get(c.period)
+        if cur is None or rank.get(c.acct_basis, 2) < rank.get(cur.acct_basis, 2):
+            out[c.period] = c
+    return out
+
+
+def reconcile_basis_for_offer_price(by_name: dict[str, list[EffectiveValue]]) -> list[dict[str, Any]]:
+    """Recompute RoNW, NAV, EPS and P/E from restated statement values and compare with the printed
+    Basis-for-Offer-Price table. Any discrepancy beyond print rounding is flagged SELF_RECONCILE_MISMATCH
+    even when a verbatim quote matched (proposal Section 4.1 #3)."""
+    out: list[dict[str, Any]] = []
+    pat, nw = _by_period(by_name, "pat"), _by_period(by_name, "net_worth")
+    p_ronw, p_nav, p_eps = (_by_period(by_name, n, require_table=True) for n in ("roe_ronw_pct", "nav_per_share", "eps_basic_or_diluted"))
+    shares = _pick_single(by_name, "pre_post_issue_share_count")
+
+    def _emit(code: str, formula: str, variant: str, period: str, unit: str, computed: Decimal, printed: EffectiveValue, lineage: dict[str, Any]) -> None:
+        ok = _print_tolerance_ok(printed.value_text, printed.dec_val, computed)  # type: ignore[arg-type]
+        out.append(
+            {
+                "metric_code": code,
+                "scenario_id": None,
+                "formula": formula,
+                "formula_variant": variant,
+                "input_lineage": {**lineage, "printed": printed.lineage_dict()},
+                "unrounded_dec_str": str(computed),
+                "rounded_display_str": f"{format_decimal_display(computed, unit)} (printed {printed.value_text})"
+                + ("" if ok else " — MISMATCH"),
+                "unit": unit,
+                "period": period,
+                "stub_flag": False,
+                "excel_cell": "Engine Check (No Workbook Cell)",
+                "exc_status": "OK" if ok else "SELF_RECONCILE_MISMATCH",
+            }
+        )
+
+    for period, printed in p_ronw.items():
+        if period in pat and period in nw and nw[period].dec_val and nw[period].dec_val > 0:
+            with localcontext() as ctx:
+                ctx.prec = settings.DECIMAL_PRECISION
+                comp = (pat[period].dec_val / nw[period].dec_val) * HUNDRED  # type: ignore[operator]
+            _emit(f"self_reconcile_ronw_{period.lower()}", "(PAT / Net Worth) * 100", "BASIS_FOR_OFFER_PRICE", period, "PERCENT", comp, printed,
+                  {"pat": pat[period].lineage_dict(), "net_worth": nw[period].lineage_dict()})
+    if shares and shares.is_usable_numeric and shares.dec_val and shares.dec_val > 0:
+        for period, printed in p_nav.items():
+            if period in nw:
+                with localcontext() as ctx:
+                    ctx.prec = settings.DECIMAL_PRECISION
+                    comp = (nw[period].dec_val * ONE_CRORE) / shares.dec_val  # type: ignore[operator]
+                _emit(f"self_reconcile_nav_{period.lower()}", "(Net Worth INR Cr * 10^7) / pre-issue shares", "BASIS_FOR_OFFER_PRICE", period, "INR", comp, printed,
+                      {"net_worth": nw[period].lineage_dict(), "pre_issue_shares": shares.lineage_dict()})
+        for period, printed in p_eps.items():
+            if period in pat and re.fullmatch(r"FY\d{2}", period):
+                with localcontext() as ctx:
+                    ctx.prec = settings.DECIMAL_PRECISION
+                    comp = (pat[period].dec_val * ONE_CRORE) / shares.dec_val  # type: ignore[operator]
+                _emit(f"self_reconcile_eps_{period.lower()}", "(PAT INR Cr * 10^7) / pre-issue shares (weighted-average proxy)", "BASIS_FOR_OFFER_PRICE", period, "INR", comp, printed,
+                      {"pat": pat[period].lineage_dict(), "pre_issue_shares": shares.lineage_dict()})
+    # P/E at cap: cap price / printed latest-FY EPS vs printed P/E
+    pe_printed = _pick_single(by_name, "pe_ratio_at_cap_printed")
+    cap_px = _pick_single(by_name, "price_band_cap")
+    fy_eps = sorted((p for p in p_eps if re.fullmatch(r"FY\d{2}", p)))
+    if pe_printed and pe_printed.dec_val is not None and cap_px and cap_px.dec_val and fy_eps:
+        eps_latest = p_eps[fy_eps[-1]]
+        if eps_latest.dec_val and eps_latest.dec_val > 0:
+            with localcontext() as ctx:
+                ctx.prec = settings.DECIMAL_PRECISION
+                comp = cap_px.dec_val / eps_latest.dec_val
+            _emit("self_reconcile_pe_cap", "price_band_cap / printed basic EPS (latest FY)", "BASIS_FOR_OFFER_PRICE", fy_eps[-1], "RATIO", comp, pe_printed,
+                  {"price_band_cap": cap_px.lineage_dict(), "eps": eps_latest.lineage_dict()})
+    return out
 
 
 def compute_and_store_financial_metrics(
@@ -591,6 +695,8 @@ def compute_and_store_financial_metrics(
                 ronw_res["exc_status"] = "SELF_RECONCILE_MISMATCH"
         results.append(ronw_res)
 
+    results.extend(reconcile_basis_for_offer_price(by_name))
+
     if debt_fys and nw_fys:
         latest_debt = debt_fys[-1]
         latest_nw = next((n for n in nw_fys if n.period == latest_debt.period), nw_fys[-1])
@@ -712,12 +818,14 @@ def compute_and_store_financial_metrics(
         if sc_price is not None:
             with localcontext() as ctx:
                 ctx.prec = settings.DECIMAL_PRECISION
-                stop_loss_px = sc_price * Decimal("0.95")
+                _pc07 = next((r for r in (get_policy_rules_yaml().get("rules") or []) if r.get("rule_id") == "PC-07"), {})
+                _stop_pct = Decimal(str(_pc07.get("stop_loss_pct", "5.00")))
+                stop_loss_px = sc_price * (HUNDRED - _stop_pct) / HUNDRED
             results.append(
                 {
                     "metric_code": "scenario_stop_loss_trigger_inr",
                     "scenario_id": scenario.scenario_id,
-                    "formula": "assumed_price_inr * 0.95 (5% below acquisition price)",
+                    "formula": f"assumed_price_inr * (100 - stop_loss_pct={_stop_pct}) / 100 (below acquisition price)",
                     "formula_variant": "STAGE_B_POST_LISTING_PROPOSED",
                     "input_lineage": {"assumed_price_inr": scenario.assumed_price_inr},
                     "unrounded_dec_str": str(stop_loss_px),
@@ -789,6 +897,31 @@ def compute_and_store_financial_metrics(
                         "exc_status": "OK",
                     }
                 )
+
+    # Self-reconciliation mismatches surface as Unsupported-Calculation exceptions (never silent).
+    db.execute(
+        delete(ExceptionRecord).where(
+            ExceptionRecord.deal_id == deal.deal_id,
+            ExceptionRecord.category == "UNSUPPORTED_CALCULATION",
+            ExceptionRecord.linked_entity_type == "METRIC",
+            ExceptionRecord.resolution_status == "OPEN",
+        )
+    )
+    for item in results:
+        if item["exc_status"] == "SELF_RECONCILE_MISMATCH":
+            db.add(
+                ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}",
+                    deal_id=deal.deal_id,
+                    category="UNSUPPORTED_CALCULATION",
+                    severity="HIGH",
+                    linked_entity_type="METRIC",
+                    linked_entity_id=item["metric_code"],
+                    conflict_candidates_json=json.dumps(item["input_lineage"], ensure_ascii=False, default=str),
+                    trigger_detail=f"Self-reconciliation mismatch on {item['metric_code']} ({item['period']}): {item['rounded_display_str']}",
+                    resolution_status="OPEN",
+                )
+            )
 
     # Persist freshly calculated rows cleanly
     db.execute(delete(CalculatedMetric).where(CalculatedMetric.deal_id == deal.deal_id))

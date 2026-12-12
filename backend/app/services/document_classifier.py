@@ -1,4 +1,4 @@
-"""Document validation, sanitization, and UC2 6-tier source classification."""
+"""[Proposal module M1] Document validation, sanitization, and UC2 6-tier source classification."""
 
 from __future__ import annotations
 

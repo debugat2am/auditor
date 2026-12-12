@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tracenote.local/schemas/tonbo_golden_benchmark_schema.json",
-  "title": "TraceNote Tonbo Imaging Reference Case — Golden Benchmark Schema",
+  "$id": "https://auditor.local/schemas/tonbo_golden_benchmark_schema.json",
+  "title": "AUditor Tonbo Imaging Reference Case — Golden Benchmark Schema",
   "description": "Schema for ground-truth annotation across 8 UC2 extraction domains, source provenance, missing-vs-zero semantics, policy clause verification, and deterministic calculation validation.",
   "type": "object",
   "additionalProperties": false,

@@ -122,7 +122,7 @@ def test_sme_segment_dry_run_end_to_end_without_code_edits(
 def test_live_6_step_planted_error_mvp_demo_walkthrough(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Complete UC2 6-Step Planted-Error E2E Walkthrough (FINAL.pdf Section 9, p. 10-11)."""
+    """Complete UC2 6-Step Planted-Error E2E Walkthrough (the submitted Phase 3 proposal Section 9, p. 10-11)."""
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
         with TestClient(app) as client:
@@ -254,7 +254,7 @@ def test_live_6_step_planted_error_mvp_demo_walkthrough(
             assert app1.status_code == 200
             assert app1.json()["active_scenario"]["status"] == "APPROVED"
 
-            # Fork v2 -> Rs. 20 Cr (total 32.5 > 25 issuer limit -> breaches PC-08_10; v1 stays APPROVED intact!)
+            # Fork v2 -> Rs. 20 Cr (total 32.5 > 25 issuer limit -> breaches PC-08; v1 stays APPROVED intact!)
             sc2 = client.post(
                 f"/api/cases/{deal_id}/scenarios",
                 json={

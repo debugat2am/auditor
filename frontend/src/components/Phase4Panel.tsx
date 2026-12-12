@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CheckCircle2, Download, FileSpreadsheet, FileText, Play, ShieldAlert } from "lucide-react";
 import { apiClient, apiUrl } from "../api/client";
-import type { ExportBundleSummary } from "../types/tracenote";
+import type { ExportBundleSummary } from "../types/auditor";
 
 interface Phase4PanelProps {
   dealId: string;

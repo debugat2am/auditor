@@ -42,6 +42,7 @@ from app.services.override_service import (
     resolve_exception_record,
     verify_policy_rule_clause,
 )
+from app.services.insight_service import build_metric_lineage, find_binding_constraints
 from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
 from app.services.scenario_service import (
     approve_scenario,
@@ -343,3 +344,20 @@ def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[d
         }
         for r in rows
     ]
+
+
+@router.get("/api/cases/{deal_id}/binding-constraints")
+def get_binding_constraints(deal_id: str, scenario_id: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Largest ticket each holding/exposure rule allows (provisional, deterministic)."""
+    deal = _get_deal_or_404(deal_id, db)
+    return find_binding_constraints(db, deal, scenario_id)
+
+
+@router.get("/api/cases/{deal_id}/metrics/{calc_id}/lineage")
+def get_metric_lineage(deal_id: str, calc_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """'Why this number?' chain for one calculated metric."""
+    deal = _get_deal_or_404(deal_id, db)
+    res = build_metric_lineage(db, deal, calc_id)
+    if res is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Metric not found for this case.")
+    return res

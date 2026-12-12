@@ -1,4 +1,4 @@
-"""Modular cited extraction pipeline with strict confidentiality boundaries.
+"""[Proposal module M4] Modular cited extraction pipeline with strict confidentiality boundaries.
 
 Key guarantees:
 1. INTERNAL_POLICY and RESTRICTED_EXPOSURE never call external LLMs.
@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import time
+from pathlib import Path
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import uuid4
@@ -50,6 +51,13 @@ from app.services.conflict_detector import (
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.llm_adapter import LLMRequest, get_llm_adapter
 from app.services.page_indexer import create_citation_crop
+from app.services.restated_table_parser import (
+    detect_unit,
+    lines_from_pdf_page,
+    lines_from_text,
+    parse_financial_tables,
+)
+from app.services.section_index import SectionIndex, build_section_index
 
 # Deterministic alias & regex rules mapped cleanly to field_catalog.yaml keys.
 # Each entry: (field_name, [label_patterns], extraction_kind)
@@ -70,9 +78,9 @@ LABEL_PATTERNS: list[tuple[str, list[str], str]] = [
     ("ofs_shares", [r"offer\s+for\s+sale\s+shares", r"ofs\s+shares"], "shares"),
     ("price_band_floor", [r"floor\s+price", r"lower\s+price\s+band"], "inr"),
     ("price_band_cap", [r"cap\s+price", r"upper\s+price\s+band"], "inr"),
-    ("lot_size_shares", [r"(?:bid\s+)?lot\s+size", r"minimum\s+bid\s+lot"], "shares"),
-    ("bid_open_date", [r"bid\s*/?\s*offer\s+open(?:ing|s)?\s+date", r"bid\s+open(?:ing|s)?\s+date", r"issue\s+open(?:ing|s)?\s+date"], "date"),
-    ("bid_close_date", [r"bid\s*/?\s*offer\s+clos(?:ing|e)\s+date", r"bid\s+clos(?:ing|e)\s+date", r"issue\s+clos(?:ing|e)\s+date"], "date"),
+    ("lot_size_shares", [r"(?:bid\s+)?lot\s+size", r"minimum\s+bid\s+lot", r"bid\s+lot"], "shares"),
+    ("bid_open_date", [r"bid\s*/?\s*offer\s+open(?:ing|s)?\s+date", r"bid\s*/?\s*offer\s+opens?\s+on", r"bid\s+open(?:ing|s)?\s+date", r"issue\s+open(?:ing|s)?\s+date"], "date"),
+    ("bid_close_date", [r"bid\s*/?\s*offer\s+clos(?:ing|e)\s+date", r"bid\s*/?\s*offer\s+closes?\s+on", r"bid\s+clos(?:ing|e)\s+date", r"issue\s+clos(?:ing|e)\s+date"], "date"),
     ("brlm_names", [r"book\s+running\s+lead\s+managers?", r"\bbrlms?\b"], "text"),
     ("registrar_name", [r"registrar\s+to\s+the\s+offer", r"registrar"], "text"),
     ("accounting_basis", [r"accounting\s+basis", r"financial\s+basis", r"restated\s+(consolidated|standalone)"], "basis"),
@@ -87,8 +95,10 @@ LABEL_PATTERNS: list[tuple[str, list[str], str]] = [
     ("roe_ronw_pct", [r"\bronw\b", r"return\s+on\s+net\s+worth", r"\broe\b"], "percent"),
     ("roce_pct", [r"\broce\b", r"return\s+on\s+capital\s+employed"], "percent"),
     ("debt_to_equity", [r"debt[\s/-]+to[\s/-]+equity", r"debt\s*/\s*equity\s+ratio"], "ratio"),
-    ("pre_post_issue_share_count", [r"pre[\s/-]*issue\s+equity\s+shares", r"pre[\s/-]*post\s+issue\s+shares"], "shares"),
-    ("post_issue_total_shares", [r"post[\s/-]*issue\s+(?:total\s+)?(?:equity\s+)?shares"], "shares"),
+    ("pre_post_issue_share_count", [r"pre[\s/-]*(?:issue|offer)\s+equity\s+shares(?:\s+outstanding)?", r"pre[\s/-]*post\s+issue\s+shares", r"equity\s+shares\s+outstanding\s+prior\s+to\s+the\s+(?:offer|issue)"], "shares"),
+    ("post_issue_total_shares", [r"post[\s/-]*issue\s+(?:total\s+)?(?:equity\s+)?shares", r"post[\s/-]*offer\s+equity\s+shares(?:\s+outstanding)?", r"equity\s+shares\s+outstanding\s+after\s+the\s+(?:offer|issue)"], "shares"),
+    ("nav_per_share", [r"net\s+asset\s+value\s+per\s+(?:equity\s+)?share"], "inr"),
+    ("pe_ratio_at_cap_printed", [r"p\s*/\s*e\s+at\s+cap\s+price"], "ratio"),
     ("peer_company_names", [r"peer\s+(?:companies|group|comparison)"], "text"),
     ("peer_pe_ratio", [r"peer\s+p\s*/\s*e(?:\s+ratio)?"], "ratio"),
     ("peer_ev_ebitda", [r"peer\s+ev\s*/\s*ebitda"], "ratio"),
@@ -171,7 +181,7 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
 
     if kind == "date":
         m = re.search(
-            r"(\d{4}-\d{2}-\d{2}|\d{1,2}[-/ ]\w{3,9}[-/ ]\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})",
+            r"(\d{4}-\d{2}-\d{2}|\d{1,2}[-/ ]\w{3,9}[-/ ]\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|[A-Za-z]{3,9}\.?\s+\d{1,2},\s*\d{4})",
             cleaned,
         )
         if not m:
@@ -226,12 +236,15 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
     if kind == "amount":
         if unit_token.startswith(("cr",)):
             return m.group(0).strip(), "INR_CRORE", str(dec), "INR_CRORE"
-        if unit_token.startswith("mn") or "in millions" in lower_line or "₹ million" in lower_line or "inr million" in lower_line or "rs. million" in lower_line:
-            norm_cr = (dec / Decimal("10")).quantize(Decimal("0.0001"))
-            return m.group(0).strip(), "INR_MILLION", str(norm_cr), "INR_CRORE"
-        if unit_token.startswith("lakh") or "in lakhs" in lower_line:
-            norm_cr = (dec / Decimal("100")).quantize(Decimal("0.0001"))
-            return m.group(0).strip(), "INR_LAKH", str(norm_cr), "INR_CRORE"
+        # Caption-driven unit (handles "(₹ in million)", "(Rs. in lakhs)", "in ₹ crore", ...)
+        det = detect_unit(f"{cleaned} {page_text[:1500]}")
+        if unit_token.startswith("mn") or unit_token.startswith("million"):
+            det = ("INR_MILLION", Decimal("0.1"))
+        elif unit_token.startswith("lakh"):
+            det = ("INR_LAKH", Decimal("0.01"))
+        if det and det[0] != "INR_CRORE":
+            norm_cr = (dec * det[1]).quantize(Decimal("0.0001"))
+            return m.group(0).strip(), det[0], str(norm_cr), "INR_CRORE"
         return m.group(0).strip(), "INR_CRORE", str(dec), "INR_CRORE"
 
     if kind == "inr":
@@ -484,7 +497,7 @@ def _extract_from_lines(
             if spec is None:
                 continue
             for pat in patterns:
-                m = re.match(rf"^(?:{pat})\s*[:\-–|]\s*(.+)$", clean_line, re.IGNORECASE)
+                m = re.match(rf"^(?:{pat})(?:\s*\([^)]*\))?\s*[:\-–|]\s*(.+)$", clean_line, re.IGNORECASE)
                 if not m:
                     continue
                 val_segment = m.group(1).strip()
@@ -535,6 +548,122 @@ def _extract_from_lines(
                     )
                 )
                 break
+    return observations
+
+
+class _TitleBasis:
+    """Marker row: accounting basis read from a statement title."""
+
+    def __init__(self, basis: str, title: str) -> None:
+        self.basis = basis
+        self.title = title
+
+
+def _extract_from_financial_statements(
+    doc: DocumentRecord,
+    page: DocumentPage,
+    pdf_handle: Any,
+    page_text: str,
+    spec_map: dict[str, Any],
+    section_ref: str,
+) -> list[CandidateObservation]:
+    """Multi-period restated statements / Basis-for-Offer-Price tables (unruled, wrapped headers)."""
+    if not page_text or page.ocr_used and pdf_handle is None:
+        return []
+    try:
+        if pdf_handle is not None and not page.ocr_used:
+            lines = lines_from_pdf_page(pdf_handle.load_page(page.pdf_page_index - 1))
+        else:
+            lines = lines_from_text(page_text)
+        parsed = parse_financial_tables(lines, page_text)
+    except Exception:
+        return []
+
+    observations: list[CandidateObservation] = []
+    # Accounting basis is stated in the statement title ("Restated Consolidated Statement of ...").
+    basis_titles = {
+        (pv.basis, pv.title)
+        for pv in parsed
+        if pv.title and pv.basis in {"CONSOLIDATED", "STANDALONE"} and re.search(r"statement\s+of\s+profit", pv.title, re.I)
+    }
+    parsed = list(parsed)
+    for basis_val, title in sorted(basis_titles):
+        parsed.append(
+            _TitleBasis(basis_val, title)  # type: ignore[arg-type]
+        )
+    for pv in parsed:
+        if isinstance(pv, _TitleBasis):
+            spec = spec_map.get("accounting_basis")
+            if spec is None:
+                continue
+            cit = verify_quote_and_value_on_page(page_text, pv.basis, title_quote := pv.title)
+            if not cit.passed:
+                continue
+            conf, basis_str = compute_composite_confidence(
+                quote_matched=True, format_valid=True, ocr_used=page.ocr_used, ocr_conf=page.ocr_conf,
+                is_sot_primary=is_sot_primary_for_field("accounting_basis", spec.domain, doc.doc_type),
+            )
+            crop_uri, bbox_dict = create_citation_crop(doc.deal_id, doc, page, title_quote[:48], f"accounting_basis_{pv.basis[:4]}")
+            observations.append(
+                CandidateObservation(
+                    field_name="accounting_basis", domain=spec.domain, sot_domain=get_domain_to_sot_route(spec.domain),
+                    is_mandatory=True, missing_severity=spec.severity, doc_id=doc.doc_id, doc_name=doc.file_name,
+                    doc_type=doc.doc_type, source_tier=doc.source_tier, confidentiality=doc.confidentiality,
+                    page_id=page.page_id, pdf_page_index=page.pdf_page_index, printed_page_label=page.printed_page_label,
+                    section_ref=section_ref, raw_value=pv.basis, raw_unit="ENUM", norm_dec=None, norm_unit="ENUM",
+                    period="IPO_OFFER", acct_basis=pv.basis, verbatim_quote=title_quote,
+                    extraction_method="RESTATED_TABLE_GEOMETRY", confidence=conf, confidence_basis=basis_str,
+                    crop_uri=crop_uri, bbox_json=json.dumps(bbox_dict) if bbox_dict else None,
+                )
+            )
+            continue
+        spec = spec_map.get(pv.field_name)
+        if spec is None:
+            continue
+        cit = verify_quote_and_value_on_page(page_text, pv.raw_value, pv.quote)
+        if not cit.passed:
+            continue
+        primary_sot = is_sot_primary_for_field(pv.field_name, spec.domain, doc.doc_type)
+        conf, basis_str = compute_composite_confidence(
+            quote_matched=cit.quote_matched,
+            format_valid=True,
+            ocr_used=page.ocr_used,
+            ocr_conf=page.ocr_conf,
+            is_sot_primary=primary_sot,
+        )
+        crop_uri, bbox_dict = create_citation_crop(
+            doc.deal_id, doc, page, pv.label[:48], f"{pv.field_name}_{pv.period}_{pv.basis[:4]}"
+        )
+        observations.append(
+            CandidateObservation(
+                field_name=pv.field_name,
+                domain=spec.domain,
+                sot_domain=get_domain_to_sot_route(spec.domain),
+                is_mandatory=True,
+                missing_severity=spec.severity,
+                doc_id=doc.doc_id,
+                doc_name=doc.file_name,
+                doc_type=doc.doc_type,
+                source_tier=doc.source_tier,
+                confidentiality=doc.confidentiality,
+                page_id=page.page_id,
+                pdf_page_index=page.pdf_page_index,
+                printed_page_label=page.printed_page_label,
+                section_ref=section_ref,
+                raw_value=pv.raw_value,
+                raw_unit=pv.raw_unit,
+                norm_dec=pv.norm_dec,
+                norm_unit=pv.norm_unit,
+                period=pv.period,
+                acct_basis=pv.basis,
+                verbatim_quote=pv.quote,
+                extraction_method="RESTATED_TABLE_GEOMETRY" if pdf_handle is not None and not page.ocr_used else "RESTATED_TABLE_TEXT",
+                confidence=conf,
+                confidence_basis=basis_str,
+                crop_uri=crop_uri,
+                bbox_json=json.dumps(bbox_dict) if bbox_dict else None,
+            )
+        )
     return observations
 
 
@@ -763,7 +892,7 @@ def run_deal_extraction(
     run_row = ExtractionRun(
         run_id=run_id,
         deal_id=deal.deal_id,
-        model_name=f"tracenote-{model_used}",
+        model_name=f"auditor-{model_used}",
         model_ver="phase2-v1",
         temperature=settings.LLM_TEMPERATURE,
         prompt_hash=hashlib.sha256(f"{deal.deal_id}:{len(active_docs)}".encode()).hexdigest(),
@@ -774,6 +903,7 @@ def run_deal_extraction(
     db.flush()
 
     all_candidates: list[CandidateObservation] = []
+    doc_section_indexes: dict[str, dict[str, Any]] = {}
     local_only_docs: list[str] = []
     external_llm_calls = 0
 
@@ -797,7 +927,7 @@ def run_deal_extraction(
                 )
             )
 
-        # Tier-6 sample templates remain reference-only per FINAL.pdf Section 5
+        # Tier-6 sample templates remain reference-only per the submitted Phase 3 proposal Section 5
         if doc.doc_type == "SAMPLE_TEMPLATE":
             continue
 
@@ -817,22 +947,65 @@ def run_deal_extraction(
                 txt_path = settings.STORAGE_ROOT / page.text_uri
                 if txt_path.exists():
                     page_text = txt_path.read_text(encoding="utf-8")
-            tables = json.loads(page.tables_json) if page.tables_json else []
             pages_with_text.append((page, page_text))
 
-            if doc.doc_type == "EXPOSURE_SUMMARY":
-                _ingest_local_exposure_snapshot(db, deal, doc, tables, page_text)
+        # Chapter index (outline first, headings second) so each domain only reads its own chapters.
+        section_idx: SectionIndex = SectionIndex()
+        pdf_handle = None
+        if doc.doc_type in {"RHP", "RHP_ADDENDUM"} and pages_with_text:
+            section_idx = build_section_index(
+                doc.file_path,
+                {p.pdf_page_index: t for p, t in pages_with_text},
+                page_count=len(pages_with_text),
+            )
+        if doc.file_path and Path(str(doc.file_path)).suffix.lower() == ".pdf" and Path(str(doc.file_path)).exists():
+            try:
+                import pymupdf
 
-            sec_ref, p_basis, p_period = _detect_page_context(page_text)
-            tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
-            all_candidates.extend(tbl_cands)
+                pdf_handle = pymupdf.open(str(doc.file_path))
+            except Exception:
+                pdf_handle = None
 
-            line_cands = _extract_from_lines(doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
-            # Avoid duplicating exact same (field_name, period, doc_id) if table already caught it cleaner
-            seen_tbl = {(c.field_name, c.period, c.doc_id) for c in tbl_cands}
-            for lc in line_cands:
-                if (lc.field_name, lc.period, lc.doc_id) not in seen_tbl:
-                    all_candidates.append(lc)
+        try:
+            for page, page_text in pages_with_text:
+                tables = json.loads(page.tables_json) if page.tables_json else []
+
+                if doc.doc_type == "EXPOSURE_SUMMARY":
+                    _ingest_local_exposure_snapshot(db, deal, doc, tables, page_text)
+
+                sec_ref, p_basis, p_period = _detect_page_context(page_text)
+                chapter_key = section_idx.chapter_of(page.pdf_page_index)
+                if chapter_key and section_idx.is_reliable:
+                    sec_ref = next(
+                        (sp.title for sp in section_idx.spans if sp.start_page <= page.pdf_page_index <= sp.end_page),
+                        sec_ref,
+                    )
+
+                page_cands: list[CandidateObservation] = []
+                tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
+                page_cands.extend(tbl_cands)
+
+                # Real-layout restated tables (unruled, wrapped headers, units, stub periods, bases)
+                fin_cands = _extract_from_financial_statements(
+                    doc, page, pdf_handle, page_text, spec_map, sec_ref
+                )
+                page_cands.extend(fin_cands)
+
+                line_cands = _extract_from_lines(doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
+                # Avoid duplicating exact same (field_name, period, doc_id) if a table already caught it cleaner
+                seen_tbl = {(c.field_name, c.period, c.doc_id) for c in tbl_cands + fin_cands}
+                page_cands.extend(
+                    lc for lc in line_cands if (lc.field_name, lc.period, lc.doc_id) not in seen_tbl
+                )
+
+                # Domain-to-chapter scoping (no-op for short docs / unreliable indexes)
+                all_candidates.extend(
+                    c for c in page_cands if section_idx.allows(c.domain, page.pdf_page_index)
+                )
+        finally:
+            if pdf_handle is not None:
+                pdf_handle.close()
+        doc_section_indexes[doc.doc_id] = section_idx.to_dict()
 
         if use_llm_if_configured and not is_restricted:
             seen_doc = {(c.field_name, c.period) for c in all_candidates if c.doc_id == doc.doc_id}
@@ -1062,7 +1235,7 @@ def build_coverage_summary(
             catalog_raw.get("reconciled_with_detailed_data_doc", False)
         ),
         "catalog_reconciliation_notice": (
-            "Provisional 70-field initial target (60-80 range) pending Day-1 reconciliation with "
+            "Provisional 72-field initial target (60-80 range) pending Day-1 reconciliation with "
             "Detailed Data Document, Sample templates, and AU Bank Investment Policy."
         ),
         "total_catalog_fields": total_catalog,

@@ -1,6 +1,6 @@
-# Grounded in FINAL.pdf Section 4 Table 4.1 (~66-field initial target, 60-80 range)
+# Grounded in the submitted Phase 3 proposal Section 4 Table 4.1 (~66-field initial target, 60-80 range)
 # Mandatory field denominators must be reconciled on Day 1 against AU Bank's Detailed Data Document & Sample templates.
-catalog_version: "0.1-initial-target"
+catalog_version: "0.2-initial-target"
 reconciled_with_detailed_data_doc: false
 
 domains:
@@ -52,6 +52,8 @@ domains:
       - { name: "working_capital_days", severity: "NON-CRITICAL", unit: "DAYS" }
       - { name: "asset_turnover", severity: "NON-CRITICAL", unit: "RATIO" }
       - { name: "operating_cash_flow", severity: "NON-CRITICAL", unit: "INR_MILLION_OR_CRORE" }
+      - { name: "nav_per_share", severity: "NON-CRITICAL", unit: "INR" }              # Basis for Offer Price (self-reconciled)
+      - { name: "pe_ratio_at_cap_printed", severity: "NON-CRITICAL", unit: "RATIO" }  # Basis for Offer Price (self-reconciled)
 
   valuation_peers:
     target_chapter: "Basis for Offer Price; Market Snapshots"
