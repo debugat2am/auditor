@@ -1,3 +1,4 @@
+import { StatusPill } from "./StatusPill";
 import { useState, type FormEvent } from "react";
 import {
   AlertTriangle,
@@ -572,17 +573,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                     {t.headroom && <div style={{ color: "#475569" }}>HR: {t.headroom}</div>}
                   </td>
                   <td>
-                    <span
-                      className={`pill ${
-                        t.status_4state === "PASS"
-                          ? "pill-dark"
-                          : t.status_4state === "FAIL"
-                            ? "pill-err"
-                            : "pill-warn"
-                      }`}
-                    >
-                      {t.status_4state}
-                    </span>
+                    <StatusPill code={t.status_4state} />
                   </td>
                   <td style={{ fontSize: 12 }}>{t.explanation}</td>
                   <td>

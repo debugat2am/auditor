@@ -10,7 +10,6 @@ import {
   FolderOpen,
   GitBranch,
   History,
-  ShieldCheck,
 } from "lucide-react";
 import type { HealthResponse } from "../types/auditor";
 
@@ -64,7 +63,11 @@ export function Layout({
       <aside className="sidebar">
         <div className="brand-box">
           <div className="brand-title">
-            <ShieldCheck size={18} />
+            <svg className="brand-mark" viewBox="0 0 32 32" role="img" aria-label="AUditor mark">
+              <rect width="32" height="32" rx="9" fill="#fff" />
+              <path d="M8 23 L16 8 L24 23" fill="none" stroke="#69266B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M12 18.5 H20" stroke="#E6661F" strokeWidth="3" strokeLinecap="round" />
+            </svg>
             <span>AUditor</span>
           </div>
           <div className="brand-sub">
@@ -100,22 +103,9 @@ export function Layout({
         </div>
 
         {selectedCaseName && (
-          <div
-            style={{
-              margin: "0 6px 8px 6px",
-              padding: "8px 10px",
-              border: "1px solid #d4d4d8",
-              borderRadius: 6,
-              background: "#f4f4f5",
-              fontSize: 11,
-            }}
-          >
-            <div style={{ fontWeight: 700, color: "#09090b" }}>{selectedCaseName}</div>
-            {selectedCaseIsSynthetic && (
-              <div className="mono" style={{ marginTop: 2, color: "#3f3f46" }}>
-                [SYNTHETIC DEMO]
-              </div>
-            )}
+          <div className="sidebar-case">
+            <div style={{ fontWeight: 700 }}>{selectedCaseName}</div>
+            {selectedCaseIsSynthetic && <div className="mono" style={{ marginTop: 2 }}>[SYNTHETIC DEMO]</div>}
           </div>
         )}
 
@@ -137,7 +127,7 @@ export function Layout({
           </button>
         ))}
 
-        <div style={{ marginTop: "auto", padding: "12px 8px 0 8px", fontSize: 11, color: "#52525b", borderTop: "1px solid #e4e4e7" }}>
+        <div className="sidebar-note">
           Architecture Source: AUditor Phase 3 Final Proposal · AI reads, Python calculates, Humans decide.
         </div>
       </aside>
@@ -152,7 +142,7 @@ export function Layout({
             {healthError ? (
               <span className="pill pill-err">Backend Offline: {healthError}</span>
             ) : apiConnected ? (
-              <span className="pill pill-dark">
+              <span className="pill">
                 API Online · Office: {health.capabilities.office.selected} · SQLite{" "}
                 {health.database.journal_mode.toUpperCase()}
               </span>

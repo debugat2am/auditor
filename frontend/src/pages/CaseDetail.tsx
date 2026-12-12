@@ -1,3 +1,6 @@
+import { StatusPill } from "../components/StatusPill";
+import { DisclaimerStrip } from "../components/DisclaimerStrip";
+import { humanLabel } from "../lib/labels";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
@@ -7,7 +10,6 @@ import {
   FileCheck2,
   FileSearch,
   Play,
-  ShieldAlert,
   Upload,
 } from "lucide-react";
 import { apiClient, apiUrl } from "../api/client";
@@ -403,18 +405,55 @@ export function CaseDetailView({
       )
     : undefined;
 
+  const openCritical = exceptions.filter((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL");
+  const tests = phase3Summary?.compliance_tests ?? [];
+  const policyState: "done" | "blocked" | "review" | "pending" =
+    tests.length === 0
+      ? "pending"
+      : tests.some((t) => t.status_4state === "FAIL")
+        ? "blocked"
+        : tests.some((t) => t.status_4state === "MANUAL_REVIEW" || t.status_4state === "CONDITIONAL")
+          ? "review"
+          : "done";
+  const heroBlocked = openCritical.length > 0 || policyState === "blocked";
+  const nextAction: { text: string; cta: string; tab: CaseTab } =
+    docs.length === 0
+      ? { text: "Upload the public filing documents to start extraction.", cta: "Upload documents", tab: "vault" }
+      : fields.length === 0
+        ? { text: "Run extraction to populate the field catalog with cited evidence.", cta: "Run extraction", tab: "extraction" }
+        : openCritical.length > 0
+          ? { text: `Resolve ${openCritical.length} open critical item(s) — each needs a reviewer decision with evidence.`, cta: "Review critical items", tab: "extraction" }
+          : policyState === "blocked"
+            ? { text: "A policy check failed. Review the failing rule and its headroom.", cta: "Open policy checks", tab: "policy" }
+            : policyState === "review"
+              ? { text: "Some checks need manual review or rest on unverified clauses.", cta: "Open policy checks", tab: "policy" }
+              : !exportBundle
+                ? { text: "Everything is clear. Generate the IC Note bundle.", cta: "Go to exports", tab: "exports" }
+                : { text: "Deliverables generated. Route for human approval.", cta: "Open audit trail", tab: "audit" };
+
+  // Evidence inspector opens on the first CRITICAL item's crop by default.
+  useEffect(() => {
+    if (selectedField || fields.length === 0) return;
+    const crit = exceptions.find((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL" && fields.some((f) => f.field_id === e.linked_entity_id && f.doc_id));
+    const target =
+      (crit && fields.find((f) => f.field_id === crit.linked_entity_id)) ??
+      fields.find((f) => f.doc_id && f.pdf_page_index != null);
+    if (target) handleSelectField(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fields, exceptions]);
+
   return (
     <div>
       <div className="page-header">
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <h1 className="page-title">{detail.issuer_name}</h1>
-            <span className="pill pill-dark">{detail.status}</span>
+            <StatusPill code={detail.status} />
             {detail.is_synthetic_demo && <span className="pill pill-warn">SYNTHETIC DEMO ONLY</span>}
           </div>
           <p className="page-subtitle mono">
             {detail.deal_id} · {detail.segment} · {detail.offer_type} · Cut-Off: {detail.appraisal_as_of_date} · Docs:{" "}
-            {docs.length} · Ver: {detail.active_ver} · Gate: {phase3Summary?.overall_clearance_status ?? detail.policy_gate_status}
+            {docs.length} · Ver: {detail.active_ver} · Gate: {humanLabel(phase3Summary?.overall_clearance_status ?? detail.policy_gate_status)}
           </p>
         </div>
         <button type="button" className="btn" onClick={onBack}>
@@ -423,40 +462,35 @@ export function CaseDetailView({
         </button>
       </div>
 
-      <div className="tab-bar" style={{ flexWrap: "wrap" }}>
-        {[
-          { key: "overview" as CaseTab, label: "Deal Workspace" },
-          { key: "vault" as CaseTab, label: `Documents (${docs.length})` },
-          { key: "extraction" as CaseTab, label: `Extraction & Evidence (${fields.length})` },
-          { key: "financials" as CaseTab, label: `Financial Analysis (${phase3Summary?.metrics.length ?? 0})` },
-          { key: "policy" as CaseTab, label: `Policy Checks (${phase3Summary?.compliance_tests.length ?? 0})` },
-          { key: "scenarios" as CaseTab, label: `Scenarios (${phase3Summary?.scenarios.length ?? 0})` },
-          { key: "exports" as CaseTab, label: `Reports & Exports (${exportBundle ? exportBundle.artifacts.length : 0})` },
-          { key: "audit" as CaseTab, label: `Audit Trail (${auditEvents.length})` },
-        ].map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            className={`tab-btn ${activeTab === t.key ? "active" : ""}`}
-            onClick={() => onTabChange(t.key)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
       {busyMsg && <div className="banner">{busyMsg}</div>}
       {actionMsg && <div className="banner">{actionMsg}</div>}
       {actionErr && <div className="banner banner-critical">{actionErr}</div>}
 
       {activeTab === "overview" && (
         <div>
-          {detail.is_synthetic_demo && (
-            <div className="banner banner-critical">
-              <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-              <strong>Synthetic Test Case Separation:</strong> This workspace (<span className="mono">{detail.issuer_name}</span>) runs strictly on clearly labeled hypothetical test documents. Never cite these figures as Tonbo Imaging or AU Bank data.
+          <DisclaimerStrip id="case-overview">
+            <strong>Synthetic data only:</strong> this workspace (<span className="mono">{detail.issuer_name}</span>) runs on hypothetical test documents. Never cite these figures as Tonbo Imaging or AU Bank data. Policy clauses stay <em>provisional</em> until the Day-1 sources are verified.
+          </DisclaimerStrip>
+
+          <div className={`card hero-card ${heroBlocked ? "blocked" : ""}`}>
+            <div className="next-action">
+              <div>
+                <div className="card-title">Deal status</div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", margin: "6px 0", flexWrap: "wrap" }}>
+                  <StatusPill code={phase3Summary?.overall_clearance_status ?? detail.policy_gate_status} />
+                  <span className="pill pill-err" style={openCritical.length === 0 ? { background: "#fff", color: "var(--au-purple)", borderColor: "var(--au-purple)" } : undefined}>
+                    {openCritical.length} open critical item{openCritical.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+                <div className="stat-detail">
+                  <strong>Next action:</strong> {nextAction.text}
+                </div>
+              </div>
+              <button type="button" className="btn btn-cta" onClick={() => onTabChange(nextAction.tab)}>
+                {nextAction.cta}
+              </button>
             </div>
-          )}
+          </div>
 
           <div className="grid-3">
             <div className="card" style={{ marginBottom: 0 }}>
@@ -485,15 +519,7 @@ export function CaseDetailView({
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-title">Policy Gate &amp; Deliverables</div>
               <div className="stat-value" style={{ fontSize: 15 }}>
-                <span
-                  className={`pill ${
-                    (phase3Summary?.overall_clearance_status ?? "").startsWith("READY")
-                      ? "pill-dark"
-                      : "pill-err"
-                  }`}
-                >
-                  {phase3Summary?.overall_clearance_status ?? detail.policy_gate_status}
-                </span>
+                <StatusPill code={phase3Summary?.overall_clearance_status ?? detail.policy_gate_status} />
               </div>
               <div className="stat-detail">
                 Open Exceptions: <span className="mono">{exceptions.filter((e) => e.resolution_status === "OPEN").length}</span> ·
@@ -512,57 +538,57 @@ export function CaseDetailView({
                 {
                   tab: "vault" as CaseTab,
                   step: "Step 02 · Documents",
-                  done: docs.length > 0,
+                  state: docs.length > 0 ? "done" : "pending",
                   statusText: docs.length > 0 ? `${docs.length} indexed` : "Upload PDFs",
                 },
                 {
                   tab: "extraction" as CaseTab,
                   step: "Step 03 · Extraction & Evidence",
-                  done: fields.length > 0,
+                  state: fields.length === 0 ? "pending" : openCritical.length > 0 ? "blocked" : "done",
                   statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} populated · ${exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length} conflicts` : "Run Extraction",
                 },
                 {
                   tab: "financials" as CaseTab,
                   step: "Step 04 · Financial Analysis",
-                  done: (phase3Summary?.metrics.length ?? 0) > 0,
+                  state: (phase3Summary?.metrics.length ?? 0) > 0 ? "done" : "pending",
                   statusText: `${phase3Summary?.metrics.length ?? 0} Decimal metrics`,
                 },
                 {
                   tab: "policy" as CaseTab,
                   step: "Step 05 · Policy Checks",
-                  done: (phase3Summary?.compliance_tests.length ?? 0) > 0,
-                  statusText: phase3Summary?.overall_clearance_status ?? "Pending",
+                  state: policyState,
+                  statusText: humanLabel(phase3Summary?.overall_clearance_status ?? "Pending"),
                 },
                 {
                   tab: "scenarios" as CaseTab,
                   step: "Step 06 · Scenarios",
-                  done: (phase3Summary?.scenarios.length ?? 0) > 0,
+                  state: (phase3Summary?.scenarios.length ?? 0) > 0 ? "done" : "pending",
                   statusText: phase3Summary?.active_scenario ? `v${phase3Summary.active_scenario.scenario_ver} (${phase3Summary.active_scenario.status})` : "No Scenario",
                 },
                 {
                   tab: "exports" as CaseTab,
                   step: "Step 07 · Reports & Exports",
-                  done: Boolean(exportBundle),
+                  state: exportBundle ? "done" : "pending",
                   statusText: exportBundle ? `${exportBundle.artifacts.length} deliverables` : "Generate Bundle",
                 },
                 {
                   tab: "audit" as CaseTab,
                   step: "Step 08 · Review & Audit",
-                  done: auditEvents.length > 0,
+                  state: auditEvents.length > 0 ? "done" : "pending",
                   statusText: `${auditEvents.length} audit events`,
                 },
               ].map((s) => (
                 <button
                   key={s.step}
                   type="button"
-                  className="step-tile"
+                  className={`step-tile ${s.state === "blocked" ? "blocked" : s.state === "review" ? "review" : ""}`}
                   onClick={() => onTabChange(s.tab)}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <span className={`pill ${s.done ? "pill-dark" : "pill-warn"}`}>
-                      {s.done ? "READY" : "PENDING"}
-                    </span>
-                    <CheckCircle2 size={14} color={s.done ? "#09090b" : "#71717a"} />
+                    <StatusPill
+                      code={s.state === "done" ? "DONE" : s.state === "blocked" ? "BLOCKED" : s.state === "review" ? "MANUAL_REVIEW" : "PENDING"}
+                      label={{ done: "Done", blocked: "Blocked", review: "Needs review", pending: "Not started" }[s.state as string]}
+                    />
                   </div>
                   <div style={{ fontSize: 13, fontWeight: 700, color: "#09090b" }}>{s.step}</div>
                   <div className="mono" style={{ fontSize: 11, color: "#52525b", marginTop: 4 }}>
@@ -918,12 +944,9 @@ export function CaseDetailView({
 
       {activeTab === "extraction" && (
         <div>
-          <div className="banner banner-critical">
-            <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-            <strong>Provisional Catalog &amp; Anti-Fabrication Controls:</strong>{" "}
-            {coverage?.catalog_reconciliation_notice ??
-              "Fields reflect the provisional 70-field catalog pending Day-1 reconciliation. Missing fields remain flagged [DATA UNAVAILABLE], conflicts require explicit reviewer selection, and every override preserves original evidence."}
-          </div>
+          <DisclaimerStrip id="case-extraction">
+            <strong>Provisional catalog:</strong> {coverage?.catalog_reconciliation_notice ?? `Fields follow the provisional ${coverage?.total_catalog_fields ?? 72}-field catalog pending Day-1 reconciliation.`} Missing fields stay flagged [DATA UNAVAILABLE]; conflicts need an explicit reviewer choice; every override keeps the original evidence.
+          </DisclaimerStrip>
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -1046,9 +1069,7 @@ export function CaseDetailView({
                             )}
                           </td>
                           <td>
-                            <span className={`pill ${e.resolution_status === "OPEN" ? "pill-err" : "pill-dark"}`}>
-                              {e.resolution_status}
-                            </span>
+                            <StatusPill code={e.resolution_status === "OPEN" ? "FAIL" : "RESOLVED"} label={humanLabel(e.resolution_status)} />
                           </td>
                           <td style={{ textAlign: "right" }}>
                             <button

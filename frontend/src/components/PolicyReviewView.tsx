@@ -1,3 +1,4 @@
+import { StatusPill } from "./StatusPill";
 import { Fragment, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, Play, ShieldAlert, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -7,12 +8,6 @@ interface PolicyReviewViewProps {
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
-}
-
-function outcomeBadgeClass(status: string, autoBlocked: boolean): string {
-  if (status === "FAIL") return "pill pill-err";
-  if (status === "PASS" && !autoBlocked) return "pill pill-dark";
-  return "pill pill-warn";
 }
 
 export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewViewProps) {
@@ -265,9 +260,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                           {t.headroom && <div style={{ color: "#52525b" }}>HR: {t.headroom}</div>}
                         </td>
                         <td>
-                          <span className={outcomeBadgeClass(t.status_4state, t.auto_blocked_flag)}>
-                            {t.status_4state}
-                          </span>
+                          <StatusPill code={t.status_4state === "PASS" && t.auto_blocked_flag ? "MANUAL_REVIEW" : t.status_4state} />
                           {t.auto_blocked_flag && (
                             <div className="mono" style={{ fontSize: 10, marginTop: 3, fontWeight: 700 }}>
                               BLOCKED FOR APPROVAL

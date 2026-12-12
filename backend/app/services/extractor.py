@@ -1235,7 +1235,7 @@ def build_coverage_summary(
             catalog_raw.get("reconciled_with_detailed_data_doc", False)
         ),
         "catalog_reconciliation_notice": (
-            "Provisional 70-field initial target (60-80 range) pending Day-1 reconciliation with "
+            "Provisional 72-field initial target (60-80 range) pending Day-1 reconciliation with "
             "Detailed Data Document, Sample templates, and AU Bank Investment Policy."
         ),
         "total_catalog_fields": total_catalog,

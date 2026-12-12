@@ -1,3 +1,5 @@
+import { StatusPill } from "./StatusPill";
+import { humanLabel } from "../lib/labels";
 import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Download, History, MessageSquarePlus } from "lucide-react";
 import { apiClient, apiUrl } from "../api/client";
@@ -225,18 +227,14 @@ export function ReviewAuditView({
                 {exceptions.map((e) => (
                   <tr key={e.exception_id}>
                     <td className="mono" style={{ fontSize: 12 }}>
-                      <strong>{e.category}</strong>
+                      <strong title={e.category}>{humanLabel(e.category)}</strong>
                       <div style={{ color: "#52525b" }}>{e.exception_id}</div>
                     </td>
                     <td>
-                      <span className={`pill ${e.severity === "CRITICAL" ? "pill-err" : "pill-warn"}`}>
-                        {e.severity}
-                      </span>
+                      <StatusPill code={e.severity} />
                     </td>
                     <td>
-                      <span className={`pill ${e.resolution_status === "OPEN" ? "pill-warn" : "pill-dark"}`}>
-                        {e.resolution_status}
-                      </span>
+                      <StatusPill code={e.resolution_status === "OPEN" ? "PENDING" : "RESOLVED"} label={humanLabel(e.resolution_status)} />
                     </td>
                     <td style={{ fontSize: 12 }}>{e.trigger_detail}</td>
                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>

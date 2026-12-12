@@ -1,3 +1,4 @@
+import { humanLabel } from "../lib/labels";
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, GitBranch, ShieldAlert } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -216,7 +217,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                 <br />
                 Quantized Allotment: <strong>INR {activeScenario.proposed_allotment_cr} Cr</strong>
                 <br />
-                Overall Clearance Gate: <strong>{summary?.overall_clearance_status}</strong>
+                Overall Clearance Gate: <strong title={summary?.overall_clearance_status}>{humanLabel(summary?.overall_clearance_status)}</strong>
               </div>
               <div style={{ borderTop: "1px solid #e4e4e7", paddingTop: 10 }}>
                 <div className="form-label" style={{ marginBottom: 6 }}>
