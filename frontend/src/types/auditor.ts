@@ -441,3 +441,39 @@ export interface VisionFallbackResult {
   candidate_text: string | null;
   numeric_guess: string | null;
 }
+
+export interface BindingConstraintRow {
+  rule_id: string;
+  label: string;
+  max_ticket_cr: string | null;
+  max_ticket_display: string;
+  basis: string;
+  note: string;
+  already_breached: boolean;
+}
+
+export interface BindingConstraints {
+  deal_id: string;
+  scenario_id: string | null;
+  provisional: boolean;
+  notice: string;
+  constraints: BindingConstraintRow[];
+  binding_rule_id: string | null;
+  max_ticket_cr: string | null;
+  max_ticket_display?: string;
+}
+
+export interface MetricLineage {
+  calc_id: string;
+  metric_code: string;
+  chain: string[];
+  inputs: Array<Record<string, unknown>>;
+  formula: string;
+  value: string | null;
+  unrounded: string | null;
+  unit: string;
+  excel_cell: string | null;
+  policy_checks: Array<{ rule_id: string; status: string; actual_val: string | null; explanation: string }>;
+  ic_note_sentence: string;
+  llm_used: boolean;
+}

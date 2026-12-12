@@ -1,3 +1,4 @@
+import { BindingConstraintsCard } from "./BindingConstraintsCard";
 import { humanLabel } from "../lib/labels";
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, GitBranch, ShieldAlert } from "lucide-react";
@@ -203,6 +204,8 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
             </div>
           </form>
         </div>
+
+        <BindingConstraintsCard dealId={dealId} refreshKey={summary?.active_scenario?.scenario_id} />
 
         <div className="card">
           <div className="card-header">

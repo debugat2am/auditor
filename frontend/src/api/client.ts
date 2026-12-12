@@ -17,6 +17,8 @@ import type {
   ReviewCommentView,
   ExportBundleSummary,
   ReOcrResult,
+  BindingConstraints,
+  MetricLineage,
   VisionFallbackResult,
 } from "../types/auditor";
 
@@ -227,6 +229,12 @@ export const apiClient = {
       body: JSON.stringify({ actor_id: actorId }),
     }),
 
+  getBindingConstraints: (dealId: string) =>
+    requestJson<BindingConstraints>(`/api/cases/${encodeURIComponent(dealId)}/binding-constraints`),
+  getMetricLineage: (dealId: string, calcId: string) =>
+    requestJson<MetricLineage>(
+      `/api/cases/${encodeURIComponent(dealId)}/metrics/${encodeURIComponent(calcId)}/lineage`
+    ),
   reOcrField: (dealId: string, fieldId: string, actorId = "analyst_default") =>
     requestJson<ReOcrResult>(
       `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/re-ocr`,
