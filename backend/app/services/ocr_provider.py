@@ -1,7 +1,8 @@
-"""M3 — Modular OCR provider abstraction for AUditor.
+"""[Proposal module M2/M3] Modular OCR provider abstraction for AUditor.
 
-Supports RapidOCR (ONNX Runtime) on Python 3.12 by default while keeping
-Tesseract pluggable via a shared interface.
+Engine order (M2/M3): RapidOCR (ONNX Runtime, primary) -> Tesseract
+(pytesseract fallback) -> PaddleOCR (optional, only if installed).
+Runs on Python 3.12 (rapidocr-onnxruntime has no Python 3.13 wheels).
 """
 
 from __future__ import annotations
@@ -104,7 +105,7 @@ class RapidOCRProvider(OCRProvider):
 
 
 class TesseractProvider(OCRProvider):
-    """Tesseract OCR fallback (CLI + pytesseract)."""
+    """Tesseract OCR fallback (CLI binary + pytesseract)."""
 
     name = "tesseract"
 
@@ -139,26 +140,79 @@ class TesseractProvider(OCRProvider):
         )
 
 
+class PaddleOCRProvider(OCRProvider):
+    """Optional PaddleOCR adapter; usable only when `paddleocr` is installed."""
+
+    name = "paddleocr"
+
+    def __init__(self) -> None:
+        self._engine: Any | None = None
+
+    def is_available(self) -> bool:
+        return (
+            importlib.util.find_spec("paddleocr") is not None
+            and importlib.util.find_spec("paddle") is not None
+        )
+
+    def extract_text(self, image_bytes: bytes) -> OCRResult:
+        if not self.is_available():
+            raise RuntimeError("PaddleOCR is not installed (optional engine).")
+        import numpy as np
+        from PIL import Image
+
+        if self._engine is None:
+            from paddleocr import PaddleOCR
+
+            self._engine = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            arr = np.array(img.convert("RGB"))
+        raw = self._engine.ocr(arr, cls=True)
+        lines: list[dict[str, Any]] = []
+        texts: list[str] = []
+        confs: list[float] = []
+        for page in raw or []:
+            for item in page or []:
+                box, (txt, score) = item[0], item[1]
+                lines.append({"bbox": box, "text": str(txt), "confidence": round(float(score), 4)})
+                texts.append(str(txt))
+                confs.append(float(score))
+        mean_conf = round(sum(confs) / len(confs), 4) if confs else 0.0
+        return OCRResult(text="\n".join(texts), confidence=mean_conf, lines=lines, provider=self.name)
+
+
 def get_ocr_provider(preferred: str = "auto") -> OCRProvider:
     """Resolve an OCR provider according to preference and availability."""
     candidates: dict[str, OCRProvider] = {
         "rapidocr": RapidOCRProvider(),
         "tesseract": TesseractProvider(),
+        "paddleocr": PaddleOCRProvider(),
     }
     pref = preferred.lower().strip()
     if pref in candidates and candidates[pref].is_available():
         return candidates[pref]
 
-    for key in ("rapidocr", "tesseract"):
+    for key in ("rapidocr", "tesseract", "paddleocr"):
         if candidates[key].is_available():
             return candidates[key]
 
     return RapidOCRProvider()
 
 
+def get_alternate_ocr_provider(current: str) -> OCRProvider | None:
+    """Return an available OCR engine different from `current` (for Re-OCR)."""
+    for key, prov in (
+        ("rapidocr", RapidOCRProvider()),
+        ("tesseract", TesseractProvider()),
+        ("paddleocr", PaddleOCRProvider()),
+    ):
+        if key != current and prov.is_available():
+            return prov
+    return None
+
+
 def probe_ocr_providers(preferred: str = "auto") -> dict[str, Any]:
     """Inspect all registered OCR providers for `/api/health` diagnostics."""
-    providers = [RapidOCRProvider(), TesseractProvider()]
+    providers = [RapidOCRProvider(), TesseractProvider(), PaddleOCRProvider()]
     selected = get_ocr_provider(preferred=preferred)
     return {
         "selected": selected.name if selected.is_available() else "none",

@@ -16,6 +16,10 @@ import type {
   FieldOverrideCreate,
   ReviewCommentView,
   ExportBundleSummary,
+  ReOcrResult,
+  BindingConstraints,
+  MetricLineage,
+  VisionFallbackResult,
 } from "../types/auditor";
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
@@ -64,11 +68,6 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
-  reviewCrop: (deal: string, field: string, action: "re-ocr" | "vision-fallback") =>
-    requestJson<{ provider: string; text: string }>(
-      `/api/cases/${encodeURIComponent(deal)}/fields/${encodeURIComponent(field)}/${action}`,
-      { method: "POST" },
-    ),
   getHealth: () => requestJson<HealthResponse>("/api/health"),
   getPolicyRules: () => requestJson<PolicyRuleSummary[]>("/api/config/policy-rules"),
   listCases: () => requestJson<CaseSummary[]>("/api/cases"),
@@ -229,4 +228,21 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ actor_id: actorId }),
     }),
+
+  getBindingConstraints: (dealId: string) =>
+    requestJson<BindingConstraints>(`/api/cases/${encodeURIComponent(dealId)}/binding-constraints`),
+  getMetricLineage: (dealId: string, calcId: string) =>
+    requestJson<MetricLineage>(
+      `/api/cases/${encodeURIComponent(dealId)}/metrics/${encodeURIComponent(calcId)}/lineage`
+    ),
+  reOcrField: (dealId: string, fieldId: string, actorId = "analyst_default") =>
+    requestJson<ReOcrResult>(
+      `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/re-ocr`,
+      { method: "POST", body: JSON.stringify({ actor_id: actorId }) }
+    ),
+  visionFallbackField: (dealId: string, fieldId: string, actorId = "analyst_default") =>
+    requestJson<VisionFallbackResult>(
+      `/api/cases/${encodeURIComponent(dealId)}/fields/${encodeURIComponent(fieldId)}/vision-fallback`,
+      { method: "POST", body: JSON.stringify({ actor_id: actorId }) }
+    ),
 };

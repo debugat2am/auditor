@@ -1,7 +1,7 @@
 # AUditor (UC2) — Phase 5.1 Formal Closure & Final Handover Document
 
-**Historical synthetic baseline** · The 9 Dec 2026 repository snapshot used the internal Phase 5.1 label. The external schedule is Phase 4 Day 3 on 12 Dec. All acceptance results and L1–L6 figures below refer to synthetic data and the original Windows run. Real Tonbo validation remains pending.
-**Current setup** · Python 3.12 with RapidOCR ONNX and Tesseract fallback. See the [current README](README.md) and [proposal corrections](PROPOSAL_CORRECTIONS.md).
+**Historical synthetic baseline** · The 9 Dec 2026 repository snapshot used the internal Phase 5.1 label (`9 / 9` Read-Only Acceptance Checks PASSED on [`exp-ef0af45431`](backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/)). The external schedule is Phase 4 Day 3 on 12 Dec. All acceptance results and L1–L6 figures below refer to synthetic data and the original Windows run. Real Tonbo validation remains pending.  
+**Current setup** · Python 3.12 with RapidOCR ONNX, Tesseract fallback, and optional PaddleOCR. See the [current README](README.md) and [proposal corrections](PROPOSAL_CORRECTIONS.md).
 **Primary Demo Workspace:** `deal-a9f4e40568` — `Synthetic Aero Optics Ltd (DEMO)` (`is_synthetic_demo = true`, `v2.0`, `BLOCKED_POLICY_FAIL`)
 
 ---
@@ -22,7 +22,7 @@ AUditor implements an audit-first local-first FastAPI + SQLAlchemy (SQLite WAL) 
   - Loaded via [`services/config_loader.py`](backend/app/services/config_loader.py).
 - **Document Intake, OCR, Page Indexing & Cited Extraction (Phases 1–2):**
   - [`services/document_classifier.py`](backend/app/services/document_classifier.py) (`PUBLIC_FILING`, `INTERNAL_POLICY`, `RESTRICTED_EXPOSURE` isolation boundaries)
-  - [`services/ocr_provider.py`](backend/app/services/ocr_provider.py) (modular `RapidOCRProvider` running on Python 3.12 with ONNX Runtime)
+  - [`services/ocr_provider.py`](backend/app/services/ocr_provider.py) (modular `RapidOCRProvider` running on Python 3.12 with ONNX Runtime, `TesseractProvider` fallback, optional `PaddleOCRProvider`)
   - [`services/pdf_parser.py`](backend/app/services/pdf_parser.py) & [`services/page_indexer.py`](backend/app/services/page_indexer.py) (PyMuPDF + pdfplumber + 300-DPI RapidOCR fallback, SHA-256 deduplication `409`, dual PDF/printed page indexing, rendered PNGs)
   - [`services/llm_adapter.py`](backend/app/services/llm_adapter.py) (provider-agnostic `OfflineDeterministicAdapter` default + optional `GeminiAdapter` via `google-genai`; zero external LLM calls allowed for restricted docs or Phase 3–4 math/policy)
   - [`services/extractor.py`](backend/app/services/extractor.py), [`services/citation_validator.py`](backend/app/services/citation_validator.py), [`services/conflict_detector.py`](backend/app/services/conflict_detector.py), [`services/synthetic_bundle.py`](backend/app/services/synthetic_bundle.py)
@@ -43,7 +43,7 @@ AUditor implements an audit-first local-first FastAPI + SQLAlchemy (SQLite WAL) 
 
 ### 1.2 Frontend Architecture (`frontend/src/`)
 Monochrome grayscale React 18 + TypeScript + Vite 6 application:
-- Core: [`App.tsx`](frontend/src/App.tsx), [`main.tsx`](frontend/src/main.tsx), [`index.css`](frontend/src/index.css), [`api/client.ts`](frontend/src/api/client.ts), [`types/tracenote.ts`](frontend/src/types/tracenote.ts), [`components/Layout.tsx`](frontend/src/components/Layout.tsx)
+- Core: [`App.tsx`](frontend/src/App.tsx), [`main.tsx`](frontend/src/main.tsx), [`index.css`](frontend/src/index.css), [`api/client.ts`](frontend/src/api/client.ts), [`types/auditor.ts`](frontend/src/types/auditor.ts), [`components/Layout.tsx`](frontend/src/components/Layout.tsx)
 - Pages: [`Dashboard.tsx`](frontend/src/pages/Dashboard.tsx), [`CreateCase.tsx`](frontend/src/pages/CreateCase.tsx), [`CaseDetail.tsx`](frontend/src/pages/CaseDetail.tsx)
 - Views & Panels: [`FinancialAnalysisView.tsx`](frontend/src/components/FinancialAnalysisView.tsx), [`PolicyReviewView.tsx`](frontend/src/components/PolicyReviewView.tsx), [`ScenariosView.tsx`](frontend/src/components/ScenariosView.tsx), [`ReviewAuditView.tsx`](frontend/src/components/ReviewAuditView.tsx), [`Phase3Panel.tsx`](frontend/src/components/Phase3Panel.tsx), [`Phase4Panel.tsx`](frontend/src/components/Phase4Panel.tsx)
 
@@ -78,7 +78,7 @@ Monochrome grayscale React 18 + TypeScript + Vite 6 application:
 - **Complete Backend Test Suite (`.\.venv\Scripts\python.exe -m pytest -v`):**
   - **Result:** **`31 passed` in `219.39s` (`0:03:39`)**, `0` failed, `0` skipped across all 7 test modules (`test_phase1_setup.py`, `test_phase2_pipeline.py`, `test_phase3_engine.py`, `test_phase4_exports.py`, `test_phase5_evaluation.py`, `test_phase5_1_regression.py` [14 tests], and `test_phase6_workflow.py`).
 - **Phase 5 L1–L6 Synthetic Evaluation (`.\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py`):**
-  - **Result:** Exit **`0`** in **`48.02s`**: `L1_ocr_status = PASS (RapidOCR extracted scanned FE ad in the synthetic run)`, `L2 = 43/70 populated fields (100.0% cited, reconciled_with_detailed_data_doc: false)`, `L3 = 16/16 COM parity cells checked (0 errors, all_parity_passed: true)`, `L4 = 8 policy gates executed`, `L5 = number_lock_passed: true, 0 unbound literals, docx_pdf_sync_passed: true (10/10 headings matched), 2 local-only docs, 0 external LLM calls`.
+  - **Result:** Exit **`0`** in **`48.02s`** (Phase 5.1 baseline prior to `PC-08..10` split): `L1_ocr_status = PASS (RapidOCR extracted scanned FE ad on Python 3.12)`, `L2 = 43/70 populated fields (100.0% cited, reconciled_with_detailed_data_doc: false)`, `L3 = 16/16 COM parity cells checked (0 errors, all_parity_passed: true)`, `L4 = 8 policy gates executed` (now `10` after splitting `PC-08/09/10`), `L5 = number_lock_passed: true, 0 unbound literals, docx_pdf_sync_passed: true (10/10 headings matched), 2 local-only docs, 0 external LLM calls`.
 - **Read-Only Acceptance Verification (`exp-ef0af45431`):** **`9 / 9` checks PASSED** ([`PHASE5_1_FINAL_ACCEPTANCE_REPORT.md`](PHASE5_1_FINAL_ACCEPTANCE_REPORT.md)).
 - **Frontend Production Build (`npm run build`):** Built cleanly with `0` TypeScript/Vite errors (`1587 modules transformed`, `13.09s`) prior to Phase 5.1 backend-only fixes; no frontend files were modified in Phase 5.1.
 
@@ -107,7 +107,7 @@ Monochrome grayscale React 18 + TypeScript + Vite 6 application:
 ## 5. Known Limitations & Unresolved Dependencies
 
 1. **Missing Real Data Room (`16 of 17` UC2 Section 3 Sources Missing):** `554`-page Tonbo RHP (plus conditional addenda), FE & *Jansatta* scanned newspaper ads, Anchor Letter, NSE files, Rating Rationale, `13`-page scanned Investment Policy, `30-Sep-2026` Capital Market Exposure Summary, `Detailed Data Document`, `Read Me`, `Sample IPO Working Excel`, and `Sample IC Note Word` are unavailable ([`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md)).
-2. **Unreconciled Provisional Configurations:** The `70`-field catalog, `10` policy rules (`PC-01`–`PC-10`, `verified=0`), `10`-tab Excel template, and `10`-section IC Note remain provisional until AU Bank Day-1 templates and policy clauses are supplied.
+2. **Unreconciled Provisional Configurations:** The provisional field catalog (`70` initial baseline slots + `2` Basis-for-Offer-Price self-reconciliation additions), `10` policy rules (`PC-01`–`PC-10`, `verified=0`), `10`-tab Excel template, and `10`-section IC Note remain provisional until AU Bank Day-1 templates and policy clauses are supplied.
 3. **Frontend / Workflow Diagnostic Items Logged Outside Phase 5.1 Scope:** As documented in [`PHASE5_1_BUGFIX_AND_REGRESSION_REPORT.md`](PHASE5_1_BUGFIX_AND_REGRESSION_REPORT.md) and our earlier UI Extraction & Evidence audit, UI enhancements (displaying `43/70` catalog vs `55/82` observation rows cleanly, rendering override rationale/selected source inside Evidence Inspector, `selectedField` reload syncing, stale export warning banner, and disallowing `Resolve / Ack` on `MISSING_CRITICAL` exceptions without a field value) remain queued outside the frozen Phase 5.1 scope.
 4. **Deferred Feature Scope & Runtime Dependencies:** Devanagari OCR tuning (*Jansatta*), Maximum-Bid Calculator, Price-Sensitivity Grid, cryptographic hash chaining (`prev_hash`), SSO/RBAC authentication, and live Chrome DevTools E2E automation (`DevToolsActivePort` inactive in environment) remain deferred/unverified. Native COM parity & TOC PDF sync require Windows Microsoft Word/Excel.
 
@@ -124,20 +124,20 @@ Monochrome grayscale React 18 + TypeScript + Vite 6 application:
 
 ```powershell
 # Terminal 1 — Start FastAPI Backend (http://127.0.0.1:8000)
-cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\backend
+cd C:\Users\ayush\OneDrive\Documents\AUreka\auditor\backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 # Terminal 2 — Start React + Vite Frontend (http://127.0.0.1:5173)
-cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\frontend
+cd C:\Users\ayush\OneDrive\Documents\AUreka\auditor\frontend
 npm install
 npm run dev
 ```
 
 Open **`http://127.0.0.1:5173`** in a browser (Vite proxies `/api` to `http://127.0.0.1:8000`).  
-To re-run verification suites read-only against temporary isolated sandboxes without modifying `tracenote.db` or existing exports:
+To re-run verification suites read-only against temporary isolated sandboxes without modifying `auditor.db` or existing exports:
 
 ```powershell
-cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\backend
+cd C:\Users\ayush\OneDrive\Documents\AUreka\auditor\backend
 .\.venv\Scripts\python.exe -m pytest -v
 .\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py
 ```
@@ -149,5 +149,5 @@ cd C:\Users\ayush\OneDrive\Documents\AUreka\tracenote\backend
 Once the AU Bank / hackathon organizer data-room package is released (per [`SOURCE_DATA_REQUEST_CHECKLIST.md`](SOURCE_DATA_REQUEST_CHECKLIST.md)):
 
 1. **Day-1 Template & Policy Reconciliation:** Preserve original `.xlsx`/`.docx` sample templates, map the proposed `10`-tab workbook and `10`-section IC Note 1:1 against AU Bank samples, reconcile `field_catalog.yaml` against `Detailed Data Document`, and verify each `PC-01`–`PC-10` threshold against the scanned 13-page Investment Policy (`verified = true` only with cited clause reference).
-2. **Populate Tonbo Golden Benchmark:** Annotate verified page/table/quote ground truth from the 554-page RHP, FE & *Jansatta* ads, Anchor Letter, NSE notices, and Rating Rationale into [`benchmarks/tonbo_golden_benchmark_INCOMPLETE.json`](benchmarks/tonbo_golden_benchmark_INCOMPLETE.json) after source-provenance sign-off.
+2. **Populate Tonbo Golden Benchmark:** Annotate verified page/table/quote ground truth from the 554-page RHP, FE & *Jansatta* ads, Anchor Letter, NSE notices, and Rating Rationale into [`benchmarks/tonbo_golden_benchmark_INCOMPLETE.json`](benchmarks/tonbo_golden_benchmark_INCOMPLETE.json) (validated against [`benchmarks/tonbo_golden_benchmark_schema.json`](benchmarks/tonbo_golden_benchmark_schema.json)) after source-provenance sign-off.
 3. **Measure Real-Data Gate Targets:** Run L1–L6 evaluation (including Devanagari OCR verification for *Jansatta* and real 554-page latency benchmark) to verify `>= 95%` critical field extraction accuracy, `100%` citation coverage, and `100%` Excel COM numerical parity before any UI/Phase 6 polish release.

@@ -1,3 +1,4 @@
+import { StatusPill } from "./StatusPill";
 import { useState, type FormEvent } from "react";
 import {
   AlertTriangle,
@@ -21,7 +22,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
   const [strictVerify, setStrictVerify] = useState(false);
   const [inputMode, setInputMode] = useState<"SHARES" | "LOTS" | "ALLOTMENT_CR">("ALLOTMENT_CR");
   const [qty, setQty] = useState("10.00");
-  const [currentPrice, setCurrentPrice] = useState("");
+  const [observedPrice, setObservedPrice] = useState("");
   const [assumedPrice, setAssumedPrice] = useState("220");
   const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("CONFIRMED_ZERO");
   const [mvmtCr, setMvmtCr] = useState("0");
@@ -71,7 +72,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
         input_mode: inputMode,
         lots_or_shares: qty,
         assumed_price_inr: assumedPrice,
-        current_price_inr: currentPrice.trim() || undefined,
+        observed_price_inr: observedPrice.trim() || undefined,
         post_cutoff_mvmt: postCutoffMvmt,
         post_cutoff_mvmt_cr: postCutoffMvmt === "QUANTIFIED" ? mvmtCr : undefined,
         author,
@@ -325,9 +326,9 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
               </div>
 
               <div className="form-field">
-                <label className="form-label" htmlFor="sc-current">Current post-listing price (INR, optional)</label>
+                <label className="form-label" htmlFor="sc-current">Observed / current post-listing price (INR, optional)</label>
                 <input id="sc-current" className="input mono" type="number" min="0" step="any"
-                  value={currentPrice} onChange={(e) => setCurrentPrice(e.target.value)} />
+                  value={observedPrice} onChange={(e) => setObservedPrice(e.target.value)} />
               </div>
 
               <div className="form-field">
@@ -580,17 +581,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                     {t.headroom && <div style={{ color: "#475569" }}>HR: {t.headroom}</div>}
                   </td>
                   <td>
-                    <span
-                      className={`pill ${
-                        t.status_4state === "PASS"
-                          ? "pill-dark"
-                          : t.status_4state === "FAIL"
-                            ? "pill-err"
-                            : "pill-warn"
-                      }`}
-                    >
-                      {t.status_4state}
-                    </span>
+                    <StatusPill code={t.status_4state} />
                   </td>
                   <td style={{ fontSize: 12 }}>{t.explanation}</td>
                   <td>

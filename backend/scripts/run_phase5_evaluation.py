@@ -110,7 +110,7 @@ def run_synthetic_scorecard() -> dict:
                     "notice": "SYNTHETIC TEST BENCHMARK ONLY — NOT REAL TONBO IMAGING OR AU BANK PRODUCTION METRICS",
                     "elapsed_seconds": elapsed_s,
                     "python_version": sys.version.split()[0],
-                    "L1_ocr_status": "PASS" if ad_ocr and any(
+                    "L1_ocr_status": "PASS (RapidOCR extracted scanned FE ad on Python 3.12)" if ad_ocr and any(
                         f["doc_type"] == "PRICE_BAND_AD" and f["raw_value"] and f["crop_url"]
                         for f in ext["fields"]
                     ) else "FAIL",

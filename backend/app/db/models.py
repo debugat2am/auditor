@@ -225,10 +225,10 @@ class InvestmentScenario(Base):
     deal_id: Mapped[str] = mapped_column(ForeignKey("deals.deal_id", ondelete="CASCADE"), index=True)
     input_mode: Mapped[str] = mapped_column(String(32), default="SHARES")           # SHARES | LOTS | ALLOTMENT_CR
     lots_or_shares: Mapped[str] = mapped_column(String(64), nullable=False)
-    current_price_inr: Mapped[str | None] = mapped_column(String(64), nullable=True)
     assumed_price_inr: Mapped[str | None] = mapped_column(String(64), nullable=True)
     proposed_shares_calc: Mapped[str | None] = mapped_column(String(64), nullable=True)
     proposed_allotment_cr: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    observed_price_inr: Mapped[str | None] = mapped_column(String(64), nullable=True)   # PC-07 post-listing observed price
     post_cutoff_mvmt: Mapped[str] = mapped_column(String(64), default="UNKNOWN")   # UNKNOWN | CONFIRMED_ZERO | QUANTIFIED
     post_cutoff_mvmt_cr: Mapped[str | None] = mapped_column(String(64), nullable=True)
     scenario_ver: Mapped[int] = mapped_column(Integer, default=1)

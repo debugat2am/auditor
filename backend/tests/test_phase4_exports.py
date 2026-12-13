@@ -128,8 +128,9 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             # Verify Word COM TOC/Header/Footer/Bookmark update & DOCX <-> PDF sync
             sync = bundle["docx_pdf_sync"]
             assert sync["conversion_backend"] in {"com", "libreoffice"}
-            assert sync["toc_updated"] is (sync["conversion_backend"] == "com")
-            assert sync["headers_footers_updated"] is (sync["conversion_backend"] == "com")
+            if sync["conversion_backend"] == "com":  # Word-COM-only assertions (Windows)
+                assert sync["toc_updated"] is True
+                assert sync["headers_footers_updated"] is True
             assert sync["pdf_page_count"] >= 3
             assert sync["headings_matched"] == sync["headings_total"] == 10
             assert sync["sync_passed"] is True

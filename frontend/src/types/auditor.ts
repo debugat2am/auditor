@@ -281,10 +281,10 @@ export interface ComplianceTestView {
 }
 
 export interface ScenarioCreate {
-  current_price_inr?: string;
   input_mode: "SHARES" | "LOTS" | "ALLOTMENT_CR";
   lots_or_shares: string;
   assumed_price_inr: string;
+  observed_price_inr?: string;
   post_cutoff_mvmt: "UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED";
   post_cutoff_mvmt_cr?: string;
   author: string;
@@ -292,8 +292,6 @@ export interface ScenarioCreate {
 }
 
 export interface ScenarioView {
-  current_price_inr: string | null;
-  stop_loss_trigger_inr: string | null;
   scenario_id: string;
   deal_id: string;
   input_mode: string;
@@ -301,6 +299,8 @@ export interface ScenarioView {
   assumed_price_inr: string | null;
   proposed_shares_calc: string | null;
   proposed_allotment_cr: string | null;
+  observed_price_inr: string | null;
+  stop_loss_trigger_inr: string | null;
   post_cutoff_mvmt: string;
   post_cutoff_mvmt_cr: string | null;
   scenario_ver: number;
@@ -416,4 +416,67 @@ export interface ExportBundleSummary {
   docx_pdf_sync: DocxPdfSyncResult;
   artifacts: ExportFileArtifact[];
   provisional_notice: string;
+}
+
+export interface ReOcrResult {
+  field_id: string;
+  stored_value: string | null;
+  primary_engine: string;
+  alternate_engine: string | null;
+  status: string;
+  message: string;
+  local_only: boolean;
+  candidates: {
+    engine: string;
+    text: string;
+    confidence: number;
+    numeric_guess: string | null;
+    matches_stored_value: boolean;
+  }[];
+}
+
+export interface VisionFallbackResult {
+  field_id: string;
+  stored_value: string | null;
+  provider: string;
+  status: string;
+  message: string;
+  candidate_text: string | null;
+  numeric_guess: string | null;
+}
+
+export interface BindingConstraintRow {
+  rule_id: string;
+  label: string;
+  max_ticket_cr: string | null;
+  max_ticket_display: string;
+  basis: string;
+  note: string;
+  already_breached: boolean;
+}
+
+export interface BindingConstraints {
+  deal_id: string;
+  scenario_id: string | null;
+  provisional: boolean;
+  notice: string;
+  constraints: BindingConstraintRow[];
+  binding_rule_id: string | null;
+  max_ticket_cr: string | null;
+  max_ticket_display?: string;
+}
+
+export interface MetricLineage {
+  calc_id: string;
+  metric_code: string;
+  chain: string[];
+  inputs: Array<Record<string, unknown>>;
+  formula: string;
+  value: string | null;
+  unrounded: string | null;
+  unit: string;
+  excel_cell: string | null;
+  policy_checks: Array<{ rule_id: string; status: string; actual_val: string | null; explanation: string }>;
+  ic_note_sentence: string;
+  llm_used: boolean;
 }

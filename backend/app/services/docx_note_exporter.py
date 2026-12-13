@@ -1,6 +1,6 @@
-"""M9 — Proposed 10-Section IC Note Exporter (DOCX + Synchronized PDF via Word COM).
+"""[Proposal module M9] Proposed 10-Section IC Note Exporter (DOCX + Synchronized PDF via Word COM).
 
-Strictly implements FINAL.pdf Section 6, 8, and Requirements #4-#10:
+Strictly implements the submitted Phase 3 proposal Section 6, 8, and Requirements #4-#10:
 - Uses Number-Lock placeholder resolution + unbound-literal validation.
 - Section 9 (Policy Matrix) and Section 10 (Exposure, Scenarios & Blank Human
   IC Sign-Off Block) render 100% deterministically with ZERO LLM prose.

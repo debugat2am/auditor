@@ -1,10 +1,10 @@
-"""M7 — Configurable 4-State Investment Policy & Exposure Compliance Engine.
+"""[Proposal module M7] Configurable 4-State Investment Policy & Exposure Compliance Engine (M7).
 
 Follows AUreka UC2 AUditor Phase 3 Final Design Proposal (Section 7 Table 7.1):
 - Strict 4-state outputs: PASS | FAIL | CONDITIONAL | MANUAL_REVIEW
 - Zero LLM usage for any threshold test or exposure calculation.
 - Unverified policy clauses remain explicitly tagged as PROVISIONAL.
-- Pre-IC rules (PC-01..PC-06, PC-08..10) remain isolated from Stage B Post-Listing (PC-07).
+- Pre-IC rules (PC-01..PC-06, PC-08..PC-10) remain isolated from Stage B Post-Listing (PC-07).
 """
 
 from __future__ import annotations
@@ -166,6 +166,7 @@ def evaluate_policy_compliance(
         return quant_status, False, notes
 
     out_rows: list[ComplianceTest] = []
+    pending_breach_exceptions: list[tuple[str, str, dict[str, Any]]] = []
 
     for rule in rules:
         yr = yaml_by_id.get(rule.rule_id, {})
@@ -179,6 +180,7 @@ def evaluate_policy_compliance(
         status_4state = "MANUAL_REVIEW"
         auto_blocked = True
         explanation = ""
+        breach_exception_detail: str | None = None
 
         # ---------------- PC-01: Credit Rating >= BBB- (Stable) ----------------
         if rid == "PC-01":
@@ -426,12 +428,16 @@ def evaluate_policy_compliance(
 
         # ---------------- PC-07: Post-Listing Stop-Loss [STAGE B] ----------------
         elif rid == "PC-07":
-            current = parse_decimal_safe(scenario.current_price_inr) if scenario else None
-            lineage["current_price_inr"] = str(current) if current is not None else None
-            threshold_str = f"{yr['stop_loss_pct']}% below acquisition price (Post-Listing Stage B)"
+            stop_pct = Decimal(str(yr.get("stop_loss_pct", "5.00")))
+            factor = stop_loss_factor()
+            threshold_str = f"{stop_pct}% below acquisition price (Post-Listing Stage B)"
             lineage["scenario_assumed_price"] = str(sc_price) if sc_price is not None else None
-            if sc_price is not None:
-                trigger = sc_price * stop_loss_factor()
+            lineage["scenario"] = scenario.scenario_id if scenario else None
+            lineage["stop_loss_pct"] = str(stop_pct)
+            obs_price = parse_decimal_safe(getattr(scenario, "observed_price_inr", None)) if scenario else None
+            lineage["observed_price_inr"] = str(obs_price) if obs_price is not None else None
+            trigger = sc_price * factor if sc_price is not None else None
+            if trigger is not None:
                 actual_val = f"Trigger INR {format_decimal_display(trigger, 'INR')} (at bid INR {format_decimal_display(sc_price, 'INR')})"
             else:
                 actual_val = "Pending acquisition / bid price"
@@ -446,17 +452,15 @@ def evaluate_policy_compliance(
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
                 explanation = "Acquisition / assumed bid price missing for stop-loss calculation."
-            elif current is not None and current <= trigger:
+            elif obs_price is not None and trigger is not None and obs_price <= trigger:
                 status_4state = "FAIL"
                 auto_blocked = True
-                explanation = f"Current INR {current} at or below stop-loss trigger INR {trigger}."
-                exception_id = f"pc07-{scenario.scenario_id}"
-                if db.get(ExceptionRecord, exception_id) is None:
-                    db.add(ExceptionRecord(
-                        exception_id=exception_id, deal_id=deal.deal_id, category="POLICY_BREACH_OR_AMBIGUITY",
-                        severity="HIGH", linked_entity_type="SCENARIO",
-                        linked_entity_id=scenario.scenario_id, trigger_detail=explanation,
-                    ))
+                actual_val = f"Observed INR {format_decimal_display(obs_price, 'INR')} <= trigger INR {format_decimal_display(trigger, 'INR')}"
+                explanation = (
+                    f"Stop-loss breach: observed price INR {obs_price} is at or below the {stop_pct}% stop-loss "
+                    f"trigger INR {trigger} (acquisition INR {sc_price}). Linked exception raised."
+                )
+                breach_exception_detail = explanation
             else:
                 status_4state = "CONDITIONAL"
                 auto_blocked = False
@@ -464,31 +468,57 @@ def evaluate_policy_compliance(
                     f"Pre-IC gate satisfied conditionally: Post-Listing desk must monitor stop-loss trigger at {actual_val}."
                 )
 
-        elif rid in {"PC-08", "PC-09", "PC-10"}:
-            kind = {"PC-08": "issuer", "PC-09": "annual", "PC-10": "overall"}[rid]
+        # ---------------- PC-08 / PC-09 / PC-10: Issuer, Annual & Overall Exposure Limits ----------------
+        elif rid in ("PC-08", "PC-09", "PC-10"):
+            fallback_meta = {
+                "PC-08": ("issuer_limit_cr", "Issuer"),
+                "PC-09": ("annual_limit_cr", "Annual"),
+                "PC-10": ("overall_limit_cr", "Overall"),
+            }[rid]
+            limit_field = str(yr.get("limit_field", fallback_meta[0]))
+            limit_label = str(yr.get("limit_label", fallback_meta[1]))
+            threshold_str = f"{limit_label} limit headroom >= 0"
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
             lineage["scenario"] = scenario.scenario_id if scenario else None
-            limit = parse_decimal_safe(getattr(exp_snap, f"{kind}_limit_cr")) if exp_snap else None
-            existing = parse_decimal_safe(exp_snap.existing_exposure_cr) if exp_snap else None
-            threshold_str = f"{kind.title()} limit INR {limit} Cr" if limit is not None else f"{kind.title()} limit pending"
-            if existing is None or prop_cr is None or limit is None:
+            lineage["limit_field"] = limit_field
+
+            lim = parse_decimal_safe(getattr(exp_snap, limit_field, None)) if exp_snap else None
+            ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr) if exp_snap else None
+            if scenario is None or prop_cr is None or exp_snap is None:
                 status_4state = "MANUAL_REVIEW"
-                explanation = f"Missing bid, exposure or {kind} limit."
+                explanation = "Missing bid scenario or internal limits snapshot."
+            elif ex_cr is None:
+                status_4state = "MANUAL_REVIEW"
+                explanation = f"Existing exposure missing in Exposure Snapshot for {limit_label} limit (never silently treated as zero)."
+            elif lim is None:
+                status_4state = "MANUAL_REVIEW"
+                explanation = f"{limit_label} limit missing in Exposure Snapshot."
             else:
-                utilisation = existing + prop_cr + mvmt_cr
-                remaining = limit - utilisation
-                actual_val = f"Util INR {format_decimal_display(utilisation, 'INR_CRORE')} Cr"
-                headroom = f"INR {format_decimal_display(remaining, 'INR_CRORE')} Cr"
-                if remaining < 0:
+                post_util = ex_cr + prop_cr + mvmt_cr
+                hr = lim - post_util
+                actual_val = f"Util INR {format_decimal_display(post_util, 'INR_CRORE')} Cr"
+                headroom = f"INR {format_decimal_display(hr, 'INR_CRORE')} Cr"
+                if hr < Decimal("0"):
                     status_4state = "FAIL"
-                    explanation = f"{kind.title()} limit breached. Headroom {headroom}."
+                    explanation = (
+                        f"{limit_label} limit breach: headroom {headroom} < 0 "
+                        f"(limit INR {lim} Cr vs post-deal utilisation {actual_val})."
+                    )
                 elif exp_date_gap_days is not None and mvmt_status == "UNKNOWN":
                     status_4state = "MANUAL_REVIEW"
-                    explanation = f"Unknown movement since {exp_snap.as_of_date} for {kind} limit."
+                    explanation = (
+                        f"Dated utilisation ({actual_val}) within {limit_label} limit, but post-cutoff movements since "
+                        f"{exp_snap.as_of_date} are UNKNOWN ({exp_date_gap_days}d gap)."
+                    )
                 else:
                     status_4state, auto_blocked, explanation = _finalize_status(
-                        "PASS", rule, f"{kind.title()} limit retains {headroom} headroom."
+                        "PASS",
+                        rule,
+                        f"{limit_label} limit (INR {lim} Cr) retains non-negative headroom ({headroom}).",
                     )
+
+        if breach_exception_detail:
+            pending_breach_exceptions.append((rid, breach_exception_detail, dict(lineage)))
 
         out_rows.append(
             ComplianceTest(
@@ -512,6 +542,32 @@ def evaluate_policy_compliance(
     db.execute(delete(ComplianceTest).where(ComplianceTest.deal_id == deal.deal_id))
     for row in out_rows:
         db.add(row)
+
+    # Linked policy-breach exceptions (idempotent: refresh OPEN breach rows for evaluated rules).
+    breach_rule_ids = {"PC-07"}
+    db.execute(
+        delete(ExceptionRecord).where(
+            ExceptionRecord.deal_id == deal.deal_id,
+            ExceptionRecord.category == "POLICY_BREACH_OR_AMBIGUITY",
+            ExceptionRecord.linked_entity_type == "POLICY_RULE",
+            ExceptionRecord.linked_entity_id.in_(breach_rule_ids),
+            ExceptionRecord.resolution_status == "OPEN",
+        )
+    )
+    for rid_b, detail_b, lineage_b in pending_breach_exceptions:
+        db.add(
+            ExceptionRecord(
+                exception_id=f"exc-{uuid4().hex[:10]}",
+                deal_id=deal.deal_id,
+                category="POLICY_BREACH_OR_AMBIGUITY",
+                severity="CRITICAL",
+                linked_entity_type="POLICY_RULE",
+                linked_entity_id=rid_b,
+                conflict_candidates_json=json.dumps(lineage_b, ensure_ascii=False, default=str),
+                trigger_detail=detail_b,
+                resolution_status="OPEN",
+            )
+        )
     db.flush()
     return out_rows
 

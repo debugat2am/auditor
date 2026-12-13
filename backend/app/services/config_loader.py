@@ -91,4 +91,4 @@ def stop_loss_factor() -> Decimal:
     pct = Decimal(str(rule["stop_loss_pct"]))
     if not 0 < pct <= 100:
         raise ValueError("PC-07 stop_loss_pct must be in (0, 100]")
-    return 1 - pct / 100
+    return ((Decimal("100") - pct) / Decimal("100")).normalize()

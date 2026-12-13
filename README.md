@@ -1,6 +1,6 @@
 # AUditor — AI-Powered IPO Note and Investment Working Automation
 
-Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, based on the UC2 Phase 3 Solution Design proposal (`document_12_.pdf`).
+Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, aligned with the submitted UC2 Phase 3 Solution Design proposal (see also [`PROPOSAL_CORRECTIONS.md`](PROPOSAL_CORRECTIONS.md)).
 
 > **Phase 4 progress (12 Dec 2026, Day 3)** builds on the synthetic baseline committed 9 Dec under the internal label **Phase 5.1** (see [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md)) packaged with an end-to-end monochrome React + Vite & FastAPI workbench across **9 views** (Dashboard, Deal Workspace, Multi-Document Vault, Domain-Grouped Extraction & Evidence Review, Financial Analysis, Policy Checks, Scenario Comparison & Approval, Synchronized Reports & Exports, and Consolidated Audit Trail).
 > All active benchmarks run strictly on clearly labeled synthetic demonstration data (`Synthetic Aero Optics Ltd (DEMO)`), while real Tonbo Imaging & AU Bank data-room documents remain `BLOCKED` pending organizer release ([`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md)).
@@ -23,31 +23,34 @@ Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank,
 
 ---
 
-## Proposal workbench and implementation
+## Proposal Module Map & Implementation (M1–M10)
 
-The nine views split the proposal workbench into case selection and setup, document intake, evidence review, financial analysis, policy review, scenario decisions, exports and audit history. In evidence review, **Re-OCR** uses the alternate local engine. **Vision fallback** requires confirmation, `LLM_PROVIDER=gemini` and a server-side `GEMINI_API_KEY`. Only public price-band ad crops qualify. Both actions record an audit event and show suggestions. Analysts must use the override workflow to change a field.
+The workbench splits the proposal workflow into case selection and setup, document intake, evidence review, financial analysis, policy review, scenario decisions, exports, and audit history. In evidence review, **Re-OCR** uses the alternate local engine, while **Vision fallback** requires analyst confirmation, `LLM_PROVIDER=gemini`, and a server-side `GEMINI_API_KEY` (public price-band ad crops only). Both actions record an audit event and return candidate suggestions; analysts must use the documented override workflow to modify a field.
 
-| Module | Implementation under `backend/app` | Responsibility |
+| Module | Responsibility | Code (`backend/app/`) |
 |---|---|---|
-| M1 | `api/routes/documents.py` | Document intake |
-| M2 | `services/pdf_parser.py` | Parse pages and tables |
-| M3 | `services/ocr_provider.py`, `services/page_indexer.py` | OCR, page index and crops |
-| M4 | `services/extractor.py`, `services/llm_adapter.py` | Cited extraction |
-| M5 | `services/conflict_detector.py` | Source conflicts |
-| M6 | `services/financial_engine.py` | Decimal calculations |
-| M7 | `services/policy_engine.py`, `services/scenario_service.py` | Policy and scenarios |
-| M8 | `services/bundle_exporter.py` | Exceptions and export bundle |
-| M9 | `services/xlsx_exporter.py`, `services/docx_note_exporter.py` | Workbook and note |
-| M10 | `services/override_service.py` | Review and overrides |
+| M1 | Ingestion: checksum, as-of date, supersedes links, confidentiality tagging | `api/routes/documents.py`, `services/document_classifier.py` |
+| M2/M3 | PDF parsing, OCR (`RapidOCR` primary -> `Tesseract` fallback -> `PaddleOCR` optional), page index, section index, citation crops, Re-OCR | `services/pdf_parser.py`, `services/ocr_provider.py`, `services/page_indexer.py`, `services/section_index.py`, `services/ocr_review_service.py` |
+| M4 | Schema-bound cited extraction; LLM adapter (public filings only), gated Vision fallback | `services/extractor.py`, `services/restated_table_parser.py`, `services/llm_adapter.py`, `services/citation_validator.py` |
+| M5 | 6-tier precedence, Field-SOT routing, conflicts, freshness | `services/conflict_detector.py` |
+| M6 | Decimal financial engine, self-reconciliation, stub/basis guards | `services/financial_engine.py` |
+| M7 | YAML policy rules `PC-01`..`PC-10`, versioned scenarios, binding constraints | `services/policy_engine.py`, `services/scenario_service.py`, `services/insight_service.py` |
+| M8 | 6-category exception report | `services/bundle_exporter.py` (+ `ExceptionRecord`) |
+| M9 | Number-Lock XLSX / DOCX / PDF outputs | `services/xlsx_exporter.py`, `services/docx_note_exporter.py`, `services/number_lock.py` |
+| M10 | Overrides with rationale, approvals, audit trail | `services/override_service.py` |
 
-PC-07 uses the assumed bid as the acquisition basis. Enter an optional current price when creating a scenario. A verified price breach at or below the configured trigger creates a linked exception. PC-08, PC-09 and PC-10 check issuer, annual and overall limits independently using the same provisional exposure snapshot. Re-evaluate older cases to replace the combined result. The existing `tracenote.db` filename preserves local data.
+PC-07 uses the assumed bid as the acquisition basis and accepts an optional observed/current post-listing price when creating a scenario; a verified breach at or below the configured trigger creates a linked critical exception. PC-08, PC-09, and PC-10 check issuer, annual, and overall limits independently without silently coercing missing exposure to zero. By default fresh deployments use `auditor.db`, while existing `tracenote.db` databases are preserved automatically if present. See [`PROPOSAL_CORRECTIONS.md`](PROPOSAL_CORRECTIONS.md) and [`docs/PROPOSAL_ALIGNMENT_STATUS.md`](docs/PROPOSAL_ALIGNMENT_STATUS.md).
 
-Roles, comments and audit hash links have schema support. Role enforcement, comment workflows and hash-chain verification are deferred. See [proposal corrections](PROPOSAL_CORRECTIONS.md) for submission edits and data dependencies.
+> Python **3.12 is required** (`requires-python = ">=3.12,<3.13"`): `rapidocr-onnxruntime` does not have Python 3.13 wheels on standard Linux builds.
+> OCR engines: **RapidOCR primary, Tesseract fallback (`pytesseract` + binary), PaddleOCR optional.**
+> **All results in this repository are on synthetic data** (`Synthetic Aero Optics Ltd (DEMO)`). No Tonbo Imaging or AU Bank data is included.
+
+---
 
 ## Repository Layout
 
 ```text
-.
+auditor/
 ├── .env.example                           # Environment variable template (safe placeholders only)
 ├── .gitignore                             # Excludes .env*, SQLite DBs, storage/, exports, venv, node_modules
 ├── docker-compose.yml                     # Local multi-container packaging
@@ -79,7 +82,7 @@ Copy `.env.example` to `backend/.env` for local configuration. Never commit `.en
 |---|---|---|---|
 | `APP_NAME` | Backend | `AUditor` | FastAPI application title |
 | `APP_ENV` | Backend | `development` | Environment label (`development` / `production`) |
-| `DATABASE_URL` | Backend | `sqlite:///./storage/tracenote.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/tracenote.db` if unset on Railway) |
+| `DATABASE_URL` | Backend | `sqlite:///./storage/auditor.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/auditor.db` if unset on Railway) |
 | `STORAGE_ROOT` | Backend | `./storage` | Persistent root for uploaded docs, renders, crops, and exports |
 | `RAILWAY_VOLUME_MOUNT_PATH` | Backend | *(auto-injected on Railway)* | Persistent volume mount path fallback (e.g. `/data`) when `STORAGE_ROOT` / `DATABASE_URL` are unset |
 | `LLM_PROVIDER` | Backend | `offline` | `offline` (deterministic local) \| `gemini` \| `openai_compat` |
@@ -153,4 +156,4 @@ AUditor deploys cleanly as two separate Railway services from this repository:
 1. **Windows Office COM vs. Linux / Railway LibreOffice Fallback:** Native Microsoft Excel COM (`CalculateFullRebuild`) and Microsoft Word COM TOC/Bookmark PDF sync run **only on Windows with Microsoft Office installed** (`OFFICE_BACKEND=auto` -> `com_win32`). Linux Docker and Railway containers run headless LibreOffice (`OFFICE_BACKEND=libreoffice`) for workbook recalculation and DOCX-to-PDF conversion; Word COM bookmark synchronization and full Excel COM parity are unavailable on Linux and are not simulated.
 2. **Pending AU Bank & Tonbo Data-Room Inputs:** As audited in [`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md) and [`SOURCE_DATA_REQUEST_CHECKLIST.md`](SOURCE_DATA_REQUEST_CHECKLIST.md), `16 of 17` atomic UC2 Section 3 sources (+ conditional RHP Addenda) remain missing (`554`-p Tonbo RHP, FE & *Jansatta* scanned ads, Anchor Letter, NSE files, Rating Rationale, scanned `13`-page Investment Policy, `30-Sep-2026` Exposure Summary, `Detailed Data Document`, `Read Me`, `Sample IPO Working Excel`, and `Sample IC Note Word`).
 3. **Synthetic Data & Incomplete Benchmark Scaffold:** `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` retains `0/70` real Tonbo ground-truth fields (`BLOCKED`). Zero real Tonbo figures or verified AU Bank policy clauses exist in this repository.
-4. **Unreconciled Provisional Rules & Deferred Items:** All `70` catalog slots and `10` policy rules (`PC-01`–`PC-10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).
+4. **Unreconciled Provisional Rules & Deferred Items:** All `72` catalog slots (`70` initial proposal targets + `2` Basis-for-Offer-Price self-reconciliation fields) and `10` policy rules (`PC-01`–`PC-10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).

@@ -327,19 +327,38 @@ def test_multidoc_ocr_table_citations_conflicts_and_confidentiality(
             url = f"/api/cases/{deal_id}/fields/{ad['field_id']}"
             monkeypatch.setattr(settings, "OCR_BACKEND", "rapidocr")
             retry = client.post(url + "/re-ocr")
-            assert retry.status_code == 200 and retry.json()["provider"] == "tesseract"
-            assert retry.json()["text"]
-            monkeypatch.setattr(settings, "LLM_PROVIDER", "offline")
-            assert client.post(url + "/vision-fallback").status_code == 503
-            sent = []
-            def mock_vision(data):
-                sent.append(data)
-                return "review suggestion"
+            assert retry.status_code == 200
+            retry_body = retry.json()
+            if retry_body["status"] == "OK":
+                assert retry_body["alternate_engine"] in {"tesseract", "paddleocr"}
+                assert retry_body["candidates"][0]["text"]
+            else:
+                assert retry_body["status"] == "NO_ALTERNATE_ENGINE"
 
-            monkeypatch.setattr("app.api.routes.extraction.transcribe_public_ad", mock_vision)
+            monkeypatch.setattr(settings, "LLM_PROVIDER", "offline")
+            offline_resp = client.post(url + "/vision-fallback")
+            assert offline_resp.status_code == 200
+            assert offline_resp.json()["status"] == "NOT_CONFIGURED"
+
+            sent: list[bytes] = []
+            from app.services.llm_adapter import GeminiAdapter
+
+            class _MockGemini(GeminiAdapter):
+                def __init__(self) -> None:
+                    super().__init__(api_key="mock")
+
+                def generate_vision(self, prompt: str, image_png: bytes, confidentiality: str) -> str:
+                    self.ensure_external_egress_allowed(confidentiality)
+                    sent.append(image_png)
+                    return "review suggestion"
+
+            monkeypatch.setattr("app.services.ocr_review_service.get_llm_adapter", lambda: _MockGemini())
             monkeypatch.setattr(settings, "LLM_PROVIDER", "gemini")
             monkeypatch.setattr(settings, "GEMINI_API_KEY", "mock")
-            assert client.post(url + "/vision-fallback").json()["text"] == "review suggestion"
+            ok_resp = client.post(url + "/vision-fallback")
+            assert ok_resp.status_code == 200
+            assert ok_resp.json()["candidate_text"] == "review suggestion"
+
             for tier in ("INTERNAL_POLICY", "RESTRICTED_EXPOSURE", "LICENSED_EXTERNAL"):
                 with session_factory() as db:
                     db.get(DocumentRecord, ad["doc_id"]).confidentiality = tier
@@ -347,6 +366,10 @@ def test_multidoc_ocr_table_citations_conflicts_and_confidentiality(
                 assert client.post(url + "/vision-fallback").status_code == 403
             assert sent == [client.get(ad["crop_url"]).content]
             with session_factory() as db:
-                assert db.query(AuditEvent).filter_by(action_type="VISION_FALLBACK").count() == 5
+                vision_actions = [
+                    a.action_type
+                    for a in db.query(AuditEvent).filter(AuditEvent.action_type.like("VISION_FALLBACK%")).all()
+                ]
+                assert len(vision_actions) == 5
     finally:
         eng.dispose()

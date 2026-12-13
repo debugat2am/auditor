@@ -240,7 +240,7 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
             wb_val = openpyxl.load_workbook(arts["ipo_working_xlsx"], data_only=True)
             ws0 = wb_val["00_Control"]
             assert ws0["B12"].value == "1 field(s) / 2 event(s)"
-            assert ws0["B13"].value == 28  # Finalized OPEN count AFTER exc-8028caaa32 resolved!
+            assert ws0["B13"].value == 30  # OPEN count after resolving one exception (catalog now has 72 fields: +2 NON-CRITICAL Basis-for-Offer-Price fields)
             assert "PASS" in str(ws0["B14"].value)
             assert wb_val["01_Offer_Summary"]["C11"].value == 220  # Latest override, NOT 223!
             assert wb_val["01_Offer_Summary"]["C14"].value == pytest.approx(264.0)  # 12M * 220 / 10^7
@@ -252,7 +252,7 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
 
             ws9_rows = {row[0]: row for row in wb_val["09_Exceptions"].iter_rows(min_row=6, values_only=True) if row[0]}
             assert ws9_rows["exc-8028caaa32"][3] == "RESOLVED"
-            assert sum(1 for row in ws9_rows.values() if row[3] == "OPEN") == 28
+            assert sum(1 for row in ws9_rows.values() if row[3] == "OPEN") == 30
 
             ws7_rows = {row[0]: row for row in wb_val["07_Policy_Compliance"].iter_rows(min_row=6, values_only=True) if row[0]}
             assert ws7_rows["PC-01"][5] == "+2 notch(es) above BBB-"
@@ -260,27 +260,27 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
             assert ws7_rows["PC-02"][6] == "FAIL"
             wb_val.close()
 
-            # 2. Verify Exception Report XLSX & PDF reconcile identically (28 Open / 30 Total: 27 missing + 1 stale + 1 conflict RESOLVED + 1 parity RESOLVED)
+            # 2. Verify Exception Report XLSX & PDF reconcile identically (30 Open / 32 Total: 29 missing + 1 stale + 1 conflict RESOLVED + 1 parity RESOLVED)
             wb_ex = openpyxl.load_workbook(arts["exception_report_xlsx"], data_only=True)
             ex_sum = {row[0]: row for row in wb_ex["01_Exception_Summary"].iter_rows(min_row=5, values_only=True) if row[0]}
-            assert ex_sum["MISSING_MANDATORY_FIELD"][1] == 27
-            assert ex_sum["MISSING_MANDATORY_FIELD"][2] == 27
+            assert ex_sum["MISSING_MANDATORY_FIELD"][1] == 29
+            assert ex_sum["MISSING_MANDATORY_FIELD"][2] == 29
             assert ex_sum["MISSING_MANDATORY_FIELD"][4] == 12  # CRITICAL open
             assert ex_sum["CONFLICTING_SOURCE_VALUES"][1] == 1
             assert ex_sum["CONFLICTING_SOURCE_VALUES"][2] == 0   # RESOLVED by override
             assert ex_sum["UNSUPPORTED_CALCULATION"][1] == 1
             assert ex_sum["UNSUPPORTED_CALCULATION"][2] == 0   # RESOLVED by COM parity
-            assert ex_sum["TOTAL (ALL CATEGORIES)"][1] == 30
-            assert ex_sum["TOTAL (ALL CATEGORIES)"][2] == 28
+            assert ex_sum["TOTAL (ALL CATEGORIES)"][1] == 32
+            assert ex_sum["TOTAL (ALL CATEGORIES)"][2] == 30
             assert ex_sum["TOTAL (ALL CATEGORIES)"][4] == 12
             wb_ex.close()
 
             pdf_ex = pymupdf.open(str(arts["exception_report_pdf"]))
             ex_pdf_txt = " ".join(" ".join(pdf_ex.load_page(i).get_text("text").split()) for i in range(pdf_ex.page_count))
             pdf_ex.close()
-            assert "30 Total | 28 Open | 2 Resolved/Ack" in ex_pdf_txt
-            assert "CRITICAL=12, HIGH=1, MEDIUM=0, LOW=15 | Resolved CRITICAL=2" in ex_pdf_txt
-            assert "MISSING_MANDATORY_FIELD: 27 total | 27 open | 0 resolved" in ex_pdf_txt
+            assert "32 Total | 30 Open | 2 Resolved/Ack" in ex_pdf_txt
+            assert "CRITICAL=12, HIGH=1, MEDIUM=0, LOW=17 | Resolved CRITICAL=2" in ex_pdf_txt
+            assert "MISSING_MANDATORY_FIELD: 29 total | 29 open | 0 resolved" in ex_pdf_txt
             assert "CONFLICTING_SOURCE_VALUES: 1 total | 0 open | 1 resolved" in ex_pdf_txt
             assert "UNSUPPORTED_CALCULATION: 1 total | 0 open | 1 resolved" in ex_pdf_txt
             assert "post-cutoff exposure movements require reviewer sign-off." in ex_pdf_txt
@@ -301,7 +301,7 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
             assert "03_Restated_Financials!E16" in ic_txt
             for stale_ref in ("01_Offer_Summary!D10", "02_Valuation!D12", "02_Valuation!D15", "03_Restated_Fin!G10", "08_Lineage_&_Sources!E6"):
                 assert stale_ref not in ic_txt
-            assert "28 open exception(s) (12 CRITICAL:" in ic_txt
+            assert "30 open exception(s) (12 CRITICAL:" in ic_txt
             assert "1 open / 3 total non-missing" in ic_txt
             assert "1 unique overridden field(s) across 2 historical override event(s)" in ic_txt
             assert "post-cutoff exposure movements require reviewer sign-off." in ic_txt

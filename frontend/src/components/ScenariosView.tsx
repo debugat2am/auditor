@@ -1,3 +1,5 @@
+import { BindingConstraintsCard } from "./BindingConstraintsCard";
+import { humanLabel } from "../lib/labels";
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, GitBranch, ShieldAlert } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -12,7 +14,7 @@ interface ScenariosViewProps {
 export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewProps) {
   const [inputMode, setInputMode] = useState<"SHARES" | "LOTS" | "ALLOTMENT_CR">("ALLOTMENT_CR");
   const [qty, setQty] = useState("5.00");
-  const [currentPrice, setCurrentPrice] = useState("");
+  const [observedPrice, setObservedPrice] = useState("");
   const [assumedPrice, setAssumedPrice] = useState("220");
   const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("CONFIRMED_ZERO");
   const [mvmtCr, setMvmtCr] = useState("0");
@@ -41,7 +43,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
         input_mode: inputMode,
         lots_or_shares: qty,
         assumed_price_inr: assumedPrice,
-        current_price_inr: currentPrice.trim() || undefined,
+        observed_price_inr: observedPrice.trim() || undefined,
         post_cutoff_mvmt: postCutoffMvmt,
         post_cutoff_mvmt_cr: postCutoffMvmt === "QUANTIFIED" ? mvmtCr : undefined,
         author,
@@ -141,9 +143,9 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
               </div>
 
               <div className="form-field">
-                <label className="form-label" htmlFor="sc-current">Current post-listing price (INR, optional)</label>
+                <label className="form-label" htmlFor="sc-current">Observed / current post-listing price (INR, optional)</label>
                 <input id="sc-current" className="input mono" type="number" min="0" step="any"
-                  value={currentPrice} onChange={(e) => setCurrentPrice(e.target.value)} />
+                  value={observedPrice} onChange={(e) => setObservedPrice(e.target.value)} />
               </div>
 
               <div className="form-field">
@@ -211,6 +213,8 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
           </form>
         </div>
 
+        <BindingConstraintsCard dealId={dealId} refreshKey={summary?.active_scenario?.scenario_id} />
+
         <div className="card">
           <div className="card-header">
             <h2 className="card-title">Active Scenario Impact Summary</h2>
@@ -224,7 +228,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                 <br />
                 Quantized Allotment: <strong>INR {activeScenario.proposed_allotment_cr} Cr</strong>
                 <br />
-                Overall Clearance Gate: <strong>{summary?.overall_clearance_status}</strong>
+                Overall Clearance Gate: <strong title={summary?.overall_clearance_status}>{humanLabel(summary?.overall_clearance_status)}</strong>
               </div>
               <div style={{ borderTop: "1px solid #e4e4e7", paddingTop: 10 }}>
                 <div className="form-label" style={{ marginBottom: 6 }}>
@@ -281,7 +285,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                   <th>Quantized Bid Shares</th>
                   <th>Assumed Price</th>
                   <th>Allotment (INR Cr)</th>
-                  <th>Current Price</th>
+                  <th>Observed Price</th>
                   <th>Stop-Loss Trigger</th>
                   <th>Cutoff Mvmt</th>
                   <th>Status</th>
@@ -305,7 +309,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                       <td className="mono tabular">
                         <strong>{s.proposed_allotment_cr ?? "—"}</strong>
                       </td>
-                      <td className="mono tabular">{s.current_price_inr == null ? "—" : `INR ${s.current_price_inr}`}</td>
+                      <td className="mono tabular">{s.observed_price_inr == null ? "—" : `INR ${s.observed_price_inr}`}</td>
                       <td className="mono tabular">INR {stopLoss}</td>
                       <td className="mono" style={{ fontSize: 12 }}>
                         {s.post_cutoff_mvmt}

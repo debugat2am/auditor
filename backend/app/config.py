@@ -12,10 +12,11 @@ DEFAULT_STORAGE = BASE_DIR / "storage"
 class Settings(BaseSettings):
     APP_NAME: str = "AUditor"
     APP_ENV: str = "development"
-    DATABASE_URL: str = f"sqlite:///{(DEFAULT_STORAGE / 'tracenote.db').as_posix()}"
+    DB_FILENAME: str = "auditor.db"      # SQLite file name (configurable)
+    DATABASE_URL: str = ""               # derived from STORAGE_ROOT + DB_FILENAME when unset
     STORAGE_ROOT: Path = DEFAULT_STORAGE
 
-    # Provisional governance defaults per FINAL.pdf
+    # Provisional governance defaults per the submitted Phase 3 proposal
     CONFIDENCE_PROVISIONAL_THRESHOLD: float = 0.85
     RATIO_COMPARISON_TOLERANCE_PCT: float = 0.05
     EXCEL_PARITY_REL_TOLERANCE: float = 1e-9
@@ -31,7 +32,7 @@ class Settings(BaseSettings):
     OPENAI_BASE_URL: str = ""
 
     # Modular OCR & Office backends
-    OCR_BACKEND: str = "auto"           # auto | rapidocr | tesseract
+    OCR_BACKEND: str = "auto"           # auto | rapidocr | tesseract | paddleocr
     OFFICE_BACKEND: str = "auto"        # auto | com_win32 | libreoffice | none
     SOFFICE_PATH: str = ""
     TESSERACT_CMD: str = ""
@@ -51,8 +52,17 @@ class Settings(BaseSettings):
             vol_storage = Path(mount) / "storage"
             if "STORAGE_ROOT" not in self.model_fields_set:
                 self.STORAGE_ROOT = vol_storage
-            if "DATABASE_URL" not in self.model_fields_set:
-                self.DATABASE_URL = f"sqlite:///{(self.STORAGE_ROOT / 'tracenote.db').as_posix()}"
+
+        if "DATABASE_URL" not in self.model_fields_set or not self.DATABASE_URL:
+            target_dir = self.STORAGE_ROOT if mount else DEFAULT_STORAGE
+            db_name = self.DB_FILENAME
+            if (
+                "DB_FILENAME" not in self.model_fields_set
+                and not (target_dir / db_name).exists()
+                and (target_dir / "tracenote.db").exists()
+            ):
+                db_name = "tracenote.db"
+            self.DATABASE_URL = f"sqlite:///{(target_dir / db_name).as_posix()}"
 
     @property
     def cors_origin_list(self) -> List[str]:

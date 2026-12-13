@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, Database, FilePlus2, Play, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArrowRight, FilePlus2, Play, RefreshCw, ShieldAlert } from "lucide-react";
+import { StatusPill } from "../components/StatusPill";
+import { DisclaimerStrip } from "../components/DisclaimerStrip";
 import type { CaseTab } from "../components/Layout";
 import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/auditor";
 
@@ -15,12 +17,6 @@ interface DashboardProps {
   onOpenCase: (dealId: string, tab?: CaseTab) => void;
 }
 
-function gatePillClass(status: string): string {
-  if (status.startsWith("READY") || status === "APPROVED") return "pill pill-dark";
-  if (status.includes("FAIL") || status.includes("BLOCKED")) return "pill pill-err";
-  return "pill pill-warn";
-}
-
 export function Dashboard({
   health,
   healthError,
@@ -34,6 +30,9 @@ export function Dashboard({
 }: DashboardProps) {
   const [search, setSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState<"ALL" | "SYNTHETIC" | "NON_SYNTHETIC">("ALL");
+
+  const totalConflicts = cases.reduce((a, c) => a + c.open_conflicts_count, 0);
+  const totalOpen = cases.reduce((a, c) => a + c.open_exceptions_count, 0);
 
   const filteredCases = useMemo(() => {
     return cases.filter((c) => {
@@ -56,7 +55,7 @@ export function Dashboard({
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">IPO Appraisal Dashboard &amp; Case Portfolio</h1>
+          <h1 className="page-title">Deal portfolio</h1>
           <p className="page-subtitle">
             AUditor UC2 Decision-Support Workbench · Public filing citation extraction, deterministic Python Decimal math, configurable policy checks, versioned scenarios, and synchronized XLSX/DOCX/PDF/Audit deliverables.
           </p>
@@ -77,10 +76,9 @@ export function Dashboard({
         </div>
       </div>
 
-      <div className="banner banner-critical">
-        <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-        <strong>Data-Room &amp; Governance Boundary:</strong> Real AU Bank internal templates, the scanned 13-page Investment Policy, 30-Sep-2026 Exposure Summary, and complete Tonbo RHP filings are not in this workspace. All active evaluations run on cleanly labeled <strong>SYNTHETIC TEST DATA</strong> (never real Tonbo or AU Bank figures) and enforce <strong>PROVISIONAL / MANUAL_REVIEW</strong> safeguards until verified Day-1 sources are supplied.
-      </div>
+      <DisclaimerStrip id="dashboard">
+        <strong>Synthetic data only.</strong> The real AU Bank policy, exposure summary and Tonbo RHP are not in this workspace; every result here runs on <strong>Synthetic Aero Optics Ltd (DEMO)</strong>. Policy clauses stay provisional until verified.
+      </DisclaimerStrip>
 
       {healthError && (
         <div className="banner banner-critical">
@@ -88,62 +86,27 @@ export function Dashboard({
         </div>
       )}
 
-      {health && (
-        <div className="grid-3">
-          <div className="card" style={{ marginBottom: 0 }}>
-            <div className="card-header">
-              <span className="card-title">Database &amp; Governance Schema</span>
-              <Database size={15} />
-            </div>
-            <div className="stat-value tabular">
-              {health.database.table_count} / 16 Tables
-            </div>
-            <div className="stat-detail">
-              Journal: <span className="mono">{health.database.journal_mode.toUpperCase()}</span> · FK:{" "}
-              {health.database.foreign_keys_enabled ? "ON" : "OFF"}
-              <br />
-              Seeded Rules: <span className="tabular">{health.database.seeded_policy_rules}</span> · Roles:{" "}
-              <span className="tabular">{health.database.seeded_roles}</span>
-            </div>
-          </div>
-
-          <div className="card" style={{ marginBottom: 0 }}>
-            <div className="card-header">
-              <span className="card-title">YAML Config Packs</span>
-              <span className="pill pill-warn">Day-1 Unreconciled</span>
-            </div>
-            <div className="stat-value tabular">
-              {health.configs.field_catalog_count} Fields
-            </div>
-            <div className="stat-detail">
-              Field-SOT Routes: <span className="tabular">{health.configs.sot_matrix_routes}</span> · Profiles:{" "}
-              <span className="mono">{health.configs.allocation_profiles.join(", ")}</span>
-              <br />
-              Detailed Data Doc Reconciled:{" "}
-              <span className="mono">{String(health.configs.field_catalog_reconciled)}</span>
-            </div>
-          </div>
-
-          <div className="card" style={{ marginBottom: 0 }}>
-            <div className="card-header">
-              <span className="card-title">Local Processing &amp; LLM Guard</span>
-              <span className="pill">{health.capabilities.llm.active_mode}</span>
-            </div>
-            <div className="stat-value mono" style={{ fontSize: 16 }}>
-              OCR: {health.capabilities.ocr.selected} · Office: {health.capabilities.office.selected}
-            </div>
-            <div className="stat-detail">
-              Python <span className="mono">{health.python_version}</span> · Provider:{" "}
-              <span className="mono">{health.capabilities.llm.active_provider}</span>
-              <br />
-              Blocked Externally:{" "}
-              <span className="mono">
-                {health.capabilities.llm.restricted_tiers_blocked_externally.join(", ")}
-              </span>
-            </div>
-          </div>
+      <div className="grid-3">
+        <div className="card hero-card" style={{ marginBottom: 0 }}>
+          <div className="card-title">Cases in portfolio</div>
+          <div className="stat-value tabular">{cases.length}</div>
+          <div className="stat-detail">{cases.filter((c) => c.is_synthetic_demo).length} synthetic demo</div>
         </div>
-      )}
+        <div className={`card hero-card ${totalConflicts > 0 ? "blocked" : ""}`} style={{ marginBottom: 0 }}>
+          <div className="card-title">Open conflicts needing a decision</div>
+          <div className="stat-value tabular">{totalConflicts}</div>
+          <div className="stat-detail">{totalOpen} open exceptions across all deals</div>
+        </div>
+        <div className="card hero-card" style={{ marginBottom: 0 }}>
+          <div className="card-title">Next action</div>
+          <div className="stat-detail" style={{ margin: "6px 0 10px" }}>
+            {cases.length === 0 ? "Open the synthetic demo or start a new IPO case." : "Open a deal below; its workspace shows the blocking items first."}
+          </div>
+          <button type="button" className="btn btn-cta" onClick={cases.length === 0 ? onLaunchDemo : onCreateNew}>
+            {cases.length === 0 ? "Open synthetic demo" : "New IPO case"}
+          </button>
+        </div>
+      </div>
 
       <div className="card">
         <div className="card-header" style={{ flexWrap: "wrap", gap: 10 }}>
@@ -183,7 +146,7 @@ export function Dashboard({
               <thead>
                 <tr>
                   <th>Deal Name &amp; ID</th>
-                  <th>Appraisal Status</th>
+                  <th>Status</th>
                   <th>Docs</th>
                   <th>Pending Fields</th>
                   <th>Conflicts</th>
@@ -207,9 +170,7 @@ export function Dashboard({
                       )}
                     </td>
                     <td>
-                      <span className={`pill ${c.status === "APPROVED" ? "pill-dark" : ""}`}>
-                        {c.status}
-                      </span>
+                      <StatusPill code={c.status} />
                       <div className="mono" style={{ fontSize: 11, marginTop: 3 }}>
                         {c.active_ver}
                       </div>
@@ -234,7 +195,7 @@ export function Dashboard({
                       )}
                     </td>
                     <td>
-                      <span className={gatePillClass(c.policy_gate_status)}>{c.policy_gate_status}</span>
+                      <StatusPill code={c.policy_gate_status} />
                     </td>
                     <td className="mono" style={{ fontSize: 12 }}>
                       {c.prepared_by}
@@ -267,7 +228,7 @@ export function Dashboard({
           </h2>
           <span className="pill pill-warn">
             <ShieldAlert size={12} />
-            Pending AU Bank 13-Page Policy Reconciliation
+            Pending AU Bank policy reconciliation
           </span>
         </div>
         <div className="table-wrap">
@@ -291,9 +252,7 @@ export function Dashboard({
                   <td className="mono">{rule.lifecycle_stage}</td>
                   <td className="mono" style={{ fontSize: 12 }}>{rule.clause_ref}</td>
                   <td>
-                    <span className={`pill ${rule.verified ? "pill-dark" : "pill-warn"}`}>
-                      {rule.verified ? "VERIFIED" : "PROVISIONAL / UNVERIFIED"}
-                    </span>
+                    <StatusPill code={rule.verified ? "PASS" : "PENDING_POLICY_VERIFICATION"} label={rule.verified ? "Verified" : "Clause not yet verified"} />
                   </td>
                   <td className="mono">{rule.threshold_expr || "Manual Review"}</td>
                   <td>{rule.uc2_verbatim_rule}</td>
@@ -303,6 +262,22 @@ export function Dashboard({
           </table>
         </div>
       </div>
+
+      {health && (
+        <details className="card system-panel">
+          <summary className="card-title" style={{ cursor: "pointer" }}>System</summary>
+          <div style={{ marginTop: 10, lineHeight: 1.7 }}>
+            DB: <span className="mono">{health.database.table_count}/16 tables · {health.database.journal_mode.toUpperCase()} · FK {health.database.foreign_keys_enabled ? "on" : "off"}</span>
+            {" · "}Seeded rules <span className="mono">{health.database.seeded_policy_rules}</span> · roles <span className="mono">{health.database.seeded_roles}</span>
+            <br />
+            Config: <span className="mono">{health.configs.field_catalog_count} fields · {health.configs.sot_matrix_routes} SOT routes · {health.configs.allocation_profiles.join(", ")}</span>
+            <br />
+            Processing: OCR <span className="mono">{health.capabilities.ocr.selected}</span> · Office <span className="mono">{health.capabilities.office.selected}</span> · LLM <span className="mono">{health.capabilities.llm.active_mode}</span> · Python <span className="mono">{health.python_version}</span>
+            <br />
+            Never sent to an LLM: <span className="mono">{health.capabilities.llm.restricted_tiers_blocked_externally.join(", ")}</span>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

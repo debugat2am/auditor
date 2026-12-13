@@ -1,4 +1,4 @@
-# Grounded in FINAL.pdf Section 5 (Figure 3 & Table 5.1)
+# Grounded in the submitted Phase 3 proposal Section 5 (Figure 3 & Table 5.1)
 # Preserves UC2 6-tier precedence with Field-Specific SOT routing & no silent conflict resolution.
 
 uc2_source_hierarchy:
