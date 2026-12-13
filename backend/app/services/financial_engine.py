@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.services.config_loader import get_policy_rules_yaml
+from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.db.models import (
     CalculatedMetric,
     Deal,
@@ -818,14 +818,13 @@ def compute_and_store_financial_metrics(
         if sc_price is not None:
             with localcontext() as ctx:
                 ctx.prec = settings.DECIMAL_PRECISION
-                _pc07 = next((r for r in (get_policy_rules_yaml().get("rules") or []) if r.get("rule_id") == "PC-07"), {})
-                _stop_pct = Decimal(str(_pc07.get("stop_loss_pct", "5.00")))
-                stop_loss_px = sc_price * (HUNDRED - _stop_pct) / HUNDRED
+                _factor = stop_loss_factor()
+                stop_loss_px = sc_price * _factor
             results.append(
                 {
                     "metric_code": "scenario_stop_loss_trigger_inr",
                     "scenario_id": scenario.scenario_id,
-                    "formula": f"assumed_price_inr * (100 - stop_loss_pct={_stop_pct}) / 100 (below acquisition price)",
+                    "formula": f"assumed_price_inr * {_factor} (stop-loss below acquisition price)",
                     "formula_variant": "STAGE_B_POST_LISTING_PROPOSED",
                     "input_lineage": {"assumed_price_inr": scenario.assumed_price_inr},
                     "unrounded_dec_str": str(stop_loss_px),

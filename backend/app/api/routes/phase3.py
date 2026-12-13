@@ -116,7 +116,7 @@ def _compliance_to_view(t: ComplianceTest, rule_names: dict[str, str]) -> Compli
 def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
     rule_names = {
         r.rule_id: (r.uc2_verbatim_rule or r.rule_id)
-        for r in db.execute(select(PolicyRule)).scalars().all()
+        for r in db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10")).scalars().all()
     }
     scenarios = list(
         db.execute(

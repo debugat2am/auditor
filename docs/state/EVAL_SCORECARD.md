@@ -1,0 +1,66 @@
+# UC2 evaluation scorecard
+
+13 Dec 2026 · `eca53eb` · [UC2 page 4](../context/ps_aureka.pdf) · [Evidence](OUTPUT_SNAPSHOTS.md)
+
+Synthetic Benchmark Aero Ltd, extraction `run-34d6686c90`, export `exp-cd8bf66456`. The offline scorecard ran in 50.14 seconds on Linux Python 3.12.14 with headless LibreOffice (recalculation and PDF conversion only; Word COM TOC/bookmark sync requires Windows Office COM, separately verified on Windows `eca53eb` in `56.55s` with `"backend": "com"`, `16/16` parity, and `10/10` headings). Commit `0de8d6d` also added `50/50` passing `PUBLIC_DEMO_MODE` tests (`backend/tests/test_public_demo_mode.py`). There is no independently labeled Tonbo set. No weighted score can be justified.
+
+## Seven acceptance criteria
+
+| Criterion | Weight and target | Observed result and limit |
+|---|---|---|
+| Extraction accuracy | 20% · ≥95% mandatory | 43/72 catalog fields populated (59.7%), 41/53 critical. Coverage only. Mandatory accuracy unmeasured. |
+| Numerical accuracy | 20% · 100% | 16/16 Excel parity cells matched Python, zero formula errors. 18/18 stored metrics have OK status. No independent bank workbook comparison. |
+| Source traceability | 15% · 100% material facts | 100% reported citations for populated fields. Number-Lock found zero unbound literals. No independent audit of all material facts. |
+| Policy compliance | 15% · all applicable limits | 10/10 rules executed. 8 pass, 1 fail, 1 manual. Zero clauses human-verified. |
+| Output completeness | 10% · ≥90% standard sections | 10/10 proposed sections stored, 10/10 PDF headings matched. Missing facts remain. Bank template completeness unknown. |
+| Productivity | 10% · ≥60% time saved | 50.14 s for automated setup through export. No timed manual baseline or measured reviewer time. |
+| Usability and auditability | 10% · correct, approve, regenerate, inspect | 1 override, 1 scenario, 14 DB audit events, 1 export. Approval blocked in this case. Separate workflow tests exercise approval and forking. No user study. |
+
+## Missing values and formula checks
+
+- 12 critical gaps by group: anchor shares, amount, price, names and investor allocations (5), peer names, EV/EBITDA and RoNW (3), NII and RII subscriptions (2), statutory flags and pure-OFS applicability (2). Another 17 noncritical fields are missing.
+- Synthetic cap price ₹225 (exchange) vs ₹220 (ad) required a reviewer override to ₹220. The stale exposure warning remained open. Offer and post-issue share deltas both equal zero.
+- Separate 45-page synthetic RHP, `scripts/measure_rhp_extraction.py --json`: 41/72 names populated, 91/91 observations cited, zero missing or wrong values in the fixture's consolidated ground-truth subset. No failing formula surfaced. Anchor and subscription inputs require other sources.
+- The incomplete Tonbo benchmark cannot rank real field or formula errors. Do not count missing fixture documents as parser failures.
+
+## Policy results
+
+₹5 Cr scenario at ₹220. All thresholds are provisional. Clearance is `BLOCKED_POLICY_FAIL`.
+
+| ID | Result | Evidence |
+|---|---|---|
+| PC-01 | PASS | Synthetic BBB+ Stable vs BBB− Stable |
+| PC-02 | FAIL | ₹1,050–1,100 Cr market cap vs ₹2,000 Cr minimum |
+| PC-03 | PASS | Three positive PAT years, minimum ₹21 Cr |
+| PC-04 | PASS | Free float 24% vs 10% minimum |
+| PC-05 | PASS | Holding 0.47% vs strict 1% ceiling |
+| PC-06 | PASS | ₹17.50 Cr group utilization, ₹32.50 Cr remaining |
+| PC-07 | MANUAL_REVIEW | ₹209 trigger, unverified monitoring rule |
+| PC-08 | PASS | Issuer headroom ₹7.50 Cr |
+| PC-09 | PASS | Annual headroom ₹82.50 Cr |
+| PC-10 | PASS | Overall headroom ₹482.50 Cr |
+
+## Open questions
+
+IDs follow [proposal Table 11.2](../context/document_12_.pdf). A provisional implementation does not resolve a bank policy question.
+
+| ID | State | Evidence or decision needed |
+|---|---|---|
+| OQ-01 | Open | Rating agency mapping and issuer vs facility scope |
+| OQ-02 | Open | Basic vs diluted post-issue shares |
+| OQ-03 | Open | PAT currently used. Confirm profit measure. |
+| OQ-04 | Open | Lock-in exclusions from free float |
+| OQ-05 | Open | Bank holding perimeter and existing shares source |
+| OQ-06 | Open | Group and industry taxonomy |
+| OQ-07 | Open | Trigger mode and monitoring owner |
+| OQ-08 | Open | Tonbo issuer details from complete RHP |
+| OQ-09 | Open | Restated periods and accounting basis |
+| OQ-10 | Open | Issuer KPI definitions and reported numbers |
+| OQ-11 | Open | Offer, OFS and selling holders |
+| OQ-12 | Open | Price sensitivity grid inputs |
+| OQ-13 | Open | Compare workbook and note against bank samples |
+| OQ-14 | Resolved for fixture | Synthetic SME dry run in `backend/tests/test_phase5_evaluation.py`. Real SME validation remains open. |
+| OQ-15 | Open | Viewer masking and confidentiality requirements |
+| OQ-16 | Open | Approved India API, local or VPC hosting |
+| OQ-17 | Open | Comparable timed manual first draft |
+| OQ-18 | Open | Confirm stub annualization and EPS basis |

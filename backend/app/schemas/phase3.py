@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+
+from app.services.config_loader import stop_loss_factor
+from app.services.financial_engine import parse_decimal_safe
 
 
 class CalculatedMetricView(BaseModel):
@@ -49,14 +53,36 @@ class ScenarioCreate(BaseModel):
     input_mode: Literal["SHARES", "LOTS", "ALLOTMENT_CR"] = "SHARES"
     lots_or_shares: str = Field(..., min_length=1, max_length=64)
     assumed_price_inr: str = Field(..., min_length=1, max_length=64)
-    observed_price_inr: str | None = Field(default=None, max_length=64)
+    observed_price_inr: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
+    current_price_inr: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
     post_cutoff_mvmt: Literal["UNKNOWN", "CONFIRMED_ZERO", "QUANTIFIED"] = "UNKNOWN"
     post_cutoff_mvmt_cr: str | None = None
     author: str = Field(default="analyst_default", min_length=2, max_length=128)
     notes: str | None = None
 
+    @field_validator("observed_price_inr", "current_price_inr", mode="before")
+    @classmethod
+    def _empty_price_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _unify_observed_price(self) -> "ScenarioCreate":
+        if self.observed_price_inr is None and self.current_price_inr is not None:
+            self.observed_price_inr = self.current_price_inr
+        return self
+
 
 class ScenarioView(BaseModel):
+    @computed_field
+    @property
+    def stop_loss_trigger_inr(self) -> str | None:
+        price = parse_decimal_safe(self.assumed_price_inr)
+        if price is None:
+            return None
+        return str((price * stop_loss_factor()).quantize(Decimal("0.01")))
+
     scenario_id: str
     deal_id: str
     input_mode: str

@@ -130,6 +130,7 @@ class TesseractProvider(OCRProvider):
         from PIL import Image
 
         with Image.open(io.BytesIO(image_bytes)) as img:
+            pytesseract.pytesseract.tesseract_cmd = self._find_binary() or "tesseract"
             text = pytesseract.image_to_string(img)
         return OCRResult(
             text=text.strip(),

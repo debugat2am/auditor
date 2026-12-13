@@ -14,6 +14,7 @@ interface ScenariosViewProps {
 export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewProps) {
   const [inputMode, setInputMode] = useState<"SHARES" | "LOTS" | "ALLOTMENT_CR">("ALLOTMENT_CR");
   const [qty, setQty] = useState("5.00");
+  const [observedPrice, setObservedPrice] = useState("");
   const [assumedPrice, setAssumedPrice] = useState("220");
   const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("CONFIRMED_ZERO");
   const [mvmtCr, setMvmtCr] = useState("0");
@@ -42,6 +43,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
         input_mode: inputMode,
         lots_or_shares: qty,
         assumed_price_inr: assumedPrice,
+        observed_price_inr: observedPrice.trim() || undefined,
         post_cutoff_mvmt: postCutoffMvmt,
         post_cutoff_mvmt_cr: postCutoffMvmt === "QUANTIFIED" ? mvmtCr : undefined,
         author,
@@ -138,6 +140,12 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                   onChange={(e) => setAssumedPrice(e.target.value)}
                   required
                 />
+              </div>
+
+              <div className="form-field">
+                <label className="form-label" htmlFor="sc-current">Observed / current post-listing price (INR, optional)</label>
+                <input id="sc-current" className="input mono" type="number" min="0" step="any"
+                  value={observedPrice} onChange={(e) => setObservedPrice(e.target.value)} />
               </div>
 
               <div className="form-field">
@@ -252,7 +260,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
             </div>
           ) : (
             <div className="banner" style={{ marginBottom: 0 }}>
-              Create an initial bid scenario on the left to compute ticket allotment, bank holding %, group exposure headroom, and 5% stop-loss trigger.
+              Create an initial bid scenario on the left to compute ticket allotment, bank holding %, group exposure headroom, and stop-loss trigger.
             </div>
           )}
         </div>
@@ -277,7 +285,8 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                   <th>Quantized Bid Shares</th>
                   <th>Assumed Price</th>
                   <th>Allotment (INR Cr)</th>
-                  <th>Stop-Loss (5%)</th>
+                  <th>Observed Price</th>
+                  <th>Stop-Loss Trigger</th>
                   <th>Cutoff Mvmt</th>
                   <th>Status</th>
                   <th>Notes &amp; Author</th>
@@ -286,7 +295,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
               </thead>
               <tbody>
                 {scenarios.map((s) => {
-                  const stopLoss = s.assumed_price_inr ? (Number(s.assumed_price_inr) * 0.95).toFixed(2) : "—";
+                  const stopLoss = s.stop_loss_trigger_inr ? Number(s.stop_loss_trigger_inr).toFixed(2) : "—";
                   return (
                     <tr key={s.scenario_id}>
                       <td className="mono">
@@ -300,6 +309,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                       <td className="mono tabular">
                         <strong>{s.proposed_allotment_cr ?? "—"}</strong>
                       </td>
+                      <td className="mono tabular">{s.observed_price_inr == null ? "—" : `INR ${s.observed_price_inr}`}</td>
                       <td className="mono tabular">INR {stopLoss}</td>
                       <td className="mono" style={{ fontSize: 12 }}>
                         {s.post_cutoff_mvmt}

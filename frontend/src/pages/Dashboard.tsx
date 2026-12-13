@@ -13,6 +13,8 @@ interface DashboardProps {
   loading: boolean;
   onRefresh: () => void;
   onCreateNew: () => void;
+  /** Public demo mode: hide case-creation entry points (the API refuses them anyway). */
+  readOnly?: boolean;
   onLaunchDemo: () => void;
   onOpenCase: (dealId: string, tab?: CaseTab) => void;
 }
@@ -25,6 +27,7 @@ export function Dashboard({
   loading,
   onRefresh,
   onCreateNew,
+  readOnly = false,
   onLaunchDemo,
   onOpenCase,
 }: DashboardProps) {
@@ -69,10 +72,12 @@ export function Dashboard({
             <Play size={14} />
             <span>Open Synthetic Demo</span>
           </button>
-          <button type="button" className="btn btn-primary" onClick={onCreateNew} disabled={loading}>
-            <FilePlus2 size={14} />
-            <span>New IPO Case</span>
-          </button>
+          {!readOnly && (
+            <button type="button" className="btn btn-primary" onClick={onCreateNew} disabled={loading}>
+              <FilePlus2 size={14} />
+              <span>New IPO Case</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -102,8 +107,8 @@ export function Dashboard({
           <div className="stat-detail" style={{ margin: "6px 0 10px" }}>
             {cases.length === 0 ? "Open the synthetic demo or start a new IPO case." : "Open a deal below; its workspace shows the blocking items first."}
           </div>
-          <button type="button" className="btn btn-cta" onClick={cases.length === 0 ? onLaunchDemo : onCreateNew}>
-            {cases.length === 0 ? "Open synthetic demo" : "New IPO case"}
+          <button type="button" className="btn btn-cta" onClick={cases.length === 0 || readOnly ? onLaunchDemo : onCreateNew}>
+            {cases.length === 0 || readOnly ? "Open synthetic demo" : "New IPO case"}
           </button>
         </div>
       </div>

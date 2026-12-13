@@ -27,7 +27,7 @@ from app.db.models import (
     ExposureSnapshot,
     PolicyRule,
 )
-from app.services.config_loader import get_policy_rules_yaml
+from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.services.financial_engine import (
     ONE_CRORE,
     build_effective_field_map,
@@ -114,7 +114,7 @@ def evaluate_policy_compliance(
 ) -> list[ComplianceTest]:
     """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario."""
     _by_key, by_name = build_effective_field_map(db, deal.deal_id)
-    rules = list(db.execute(select(PolicyRule).order_by(PolicyRule.rule_id.asc())).scalars().all())
+    rules = list(db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10").order_by(PolicyRule.rule_id.asc())).scalars().all())
     yaml_pack = get_policy_rules_yaml()
     yaml_by_id = {r["rule_id"]: r for r in (yaml_pack.get("rules") or [])}
 
@@ -429,9 +429,10 @@ def evaluate_policy_compliance(
         # ---------------- PC-07: Post-Listing Stop-Loss [STAGE B] ----------------
         elif rid == "PC-07":
             stop_pct = Decimal(str(yr.get("stop_loss_pct", "5.00")))
-            factor = (Decimal("100") - stop_pct) / Decimal("100")
+            factor = stop_loss_factor()
             threshold_str = f"{stop_pct}% below acquisition price (Post-Listing Stage B)"
             lineage["scenario_assumed_price"] = str(sc_price) if sc_price is not None else None
+            lineage["scenario"] = scenario.scenario_id if scenario else None
             lineage["stop_loss_pct"] = str(stop_pct)
             obs_price = parse_decimal_safe(getattr(scenario, "observed_price_inr", None)) if scenario else None
             lineage["observed_price_inr"] = str(obs_price) if obs_price is not None else None
@@ -451,7 +452,7 @@ def evaluate_policy_compliance(
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
                 explanation = "Acquisition / assumed bid price missing for stop-loss calculation."
-            elif obs_price is not None and obs_price <= trigger:
+            elif obs_price is not None and trigger is not None and obs_price <= trigger:
                 status_4state = "FAIL"
                 auto_blocked = True
                 actual_val = f"Observed INR {format_decimal_display(obs_price, 'INR')} <= trigger INR {format_decimal_display(trigger, 'INR')}"
@@ -469,22 +470,30 @@ def evaluate_policy_compliance(
 
         # ---------------- PC-08 / PC-09 / PC-10: Issuer, Annual & Overall Exposure Limits ----------------
         elif rid in ("PC-08", "PC-09", "PC-10"):
-            limit_field = str(yr.get("limit_field", "issuer_limit_cr"))
-            limit_label = str(yr.get("limit_label", rid))
+            fallback_meta = {
+                "PC-08": ("issuer_limit_cr", "Issuer"),
+                "PC-09": ("annual_limit_cr", "Annual"),
+                "PC-10": ("overall_limit_cr", "Overall"),
+            }[rid]
+            limit_field = str(yr.get("limit_field", fallback_meta[0]))
+            limit_label = str(yr.get("limit_label", fallback_meta[1]))
             threshold_str = f"{limit_label} limit headroom >= 0"
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
             lineage["scenario"] = scenario.scenario_id if scenario else None
             lineage["limit_field"] = limit_field
 
             lim = parse_decimal_safe(getattr(exp_snap, limit_field, None)) if exp_snap else None
+            ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr) if exp_snap else None
             if scenario is None or prop_cr is None or exp_snap is None:
                 status_4state = "MANUAL_REVIEW"
                 explanation = "Missing bid scenario or internal limits snapshot."
+            elif ex_cr is None:
+                status_4state = "MANUAL_REVIEW"
+                explanation = f"Existing exposure missing in Exposure Snapshot for {limit_label} limit (never silently treated as zero)."
             elif lim is None:
                 status_4state = "MANUAL_REVIEW"
                 explanation = f"{limit_label} limit missing in Exposure Snapshot."
             else:
-                ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr) or Decimal("0")
                 post_util = ex_cr + prop_cr + mvmt_cr
                 hr = lim - post_util
                 actual_val = f"Util INR {format_decimal_display(post_util, 'INR_CRORE')} Cr"

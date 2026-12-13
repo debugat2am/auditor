@@ -1238,10 +1238,12 @@ export function CaseDetailView({
                   )}
 
                   <FieldRereadActions
+                    key={selectedField.field_id}
                     dealId={selectedField.deal_id}
                     fieldId={selectedField.field_id}
                     docType={selectedField.doc_type}
                     confidentiality={selectedField.confidentiality}
+                    onLogged={() => void apiClient.getAuditEvents(detail.deal_id).then(setAuditEvents).catch(() => {})}
                   />
 
                   {selectedOpenException && selectedField.val_status !== "CONFLICTING" && (

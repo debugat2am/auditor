@@ -1,5 +1,7 @@
 # Phase 5.1 Final Acceptance Report (`exp-ef0af45431`)
 
+> Historical synthetic baseline. Results predate the split of the combined exposure gate into PC-08, PC-09 and PC-10. Real Tonbo validation remains outstanding.
+
 > **Review Mode:** Strictly Read-Only Acceptance Audit (`?mode=ro` SQLite connection; zero modifications to source code, database, YAML configurations, or export bundles).  
 > **Target Bundle:** [`exp-ef0af45431`](backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/) (`deal-a9f4e40568` — `Synthetic Aero Optics Ltd (DEMO)`, v2.0).  
 > **Overall Acceptance Verdict:** **9 / 9 CHECKS PASSED** (`PHASE 5.1 ACCEPTED`).

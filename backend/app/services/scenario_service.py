@@ -159,7 +159,7 @@ def create_or_fork_scenario(
         assumed_price_inr=payload.assumed_price_inr.strip(),
         proposed_shares_calc=str(prop_shares.quantize(Decimal("1"))),
         proposed_allotment_cr=prop_cr_str,
-        observed_price_inr=(payload.observed_price_inr or "").strip() or None,
+        observed_price_inr=format(payload.observed_price_inr, "f") if payload.observed_price_inr is not None else None,
         post_cutoff_mvmt=payload.post_cutoff_mvmt,
         post_cutoff_mvmt_cr=mvmt_cr_clean,
         scenario_ver=next_ver,
@@ -185,6 +185,7 @@ def create_or_fork_scenario(
                 {
                     "scenario_ver": next_ver,
                     "status": new_status,
+                    "observed_price_inr": new_sc.observed_price_inr,
                     "assumed_price_inr": new_sc.assumed_price_inr,
                     "proposed_shares_calc": new_sc.proposed_shares_calc,
                     "proposed_allotment_cr": new_sc.proposed_allotment_cr,

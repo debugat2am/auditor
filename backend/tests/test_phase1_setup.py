@@ -85,7 +85,7 @@ def test_sqlite_wal_and_16_tables_seeded(tmp_path: Path) -> None:
         assert journal == "wal"
         assert fk == 1
         assert tables == EXPECTED_TABLES
-        assert len(rules) >= 8
+        assert len(rules) == 10
         assert all(not r.verified for r in rules)
         assert {r.role for r in roles} == {"ANALYST", "REVIEWER", "MASKED_VIEWER"}
     finally:
@@ -127,7 +127,7 @@ def test_ocr_and_office_capabilities_probe() -> None:
     if rapid.is_available():
         img = Image.new("RGB", (320, 80), color=(255, 255, 255))
         draw = ImageDraw.Draw(img)
-        draw.text((20, 28), "AUDITOR IPO 2026", fill=(0, 0, 0))
+        draw.text((20, 28), "AUditor IPO 2026", fill=(0, 0, 0))
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         res = rapid.extract_text(buf.getvalue())
@@ -198,7 +198,7 @@ def test_fastapi_health_config_and_cases_roundtrip(tmp_path: Path, monkeypatch: 
             assert detail_resp.status_code == 200
             detail = detail_resp.json()
             assert detail["deal_id"] == deal_id
-            assert detail["seeded_policy_rules_count"] >= 8
+            assert detail["seeded_policy_rules_count"] == 10
             assert len(detail["recent_audit_events"]) == 1
             assert detail["recent_audit_events"][0]["action_type"] == "CASE_CREATED"
 

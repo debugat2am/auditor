@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.config_loader import stop_loss_factor
 from app.db.models import (
     AuditEvent,
     CalculatedMetric,
@@ -480,8 +481,7 @@ def export_ipo_working_xlsx(
 
     pc07_cfg = next((r for r in (get_policy_rules_yaml().get("rules") or []) if r.get("rule_id") == "PC-07"), {})
     stop_pct = Decimal(str(pc07_cfg.get("stop_loss_pct", "5.00")))
-    stop_factor = ((Decimal("100") - stop_pct) / Decimal("100")).normalize()
-    stop_factor_str = format(stop_factor, "f")
+    stop_factor_str = format(stop_loss_factor(), "f")
     _write_table_row(ws6, 15, [
         f"Calculated: Post-Listing Stop-Loss Trigger ({stop_pct.normalize():f}%)", "INR",
         f'=IF(OR(NOT(ISNUMBER(C12)),C12<=0),"N/A - No Bid Price",C12*{stop_factor_str})',

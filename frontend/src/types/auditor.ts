@@ -46,6 +46,8 @@ export interface HealthResponse {
       restricted_tiers_blocked_externally: string[];
     };
   };
+  /** True when the backend runs with PUBLIC_DEMO_MODE (read-only, synthetic-only, redacted health). */
+  public_demo_mode?: boolean;
 }
 
 export interface PolicyRuleSummary {
@@ -284,6 +286,7 @@ export interface ScenarioCreate {
   input_mode: "SHARES" | "LOTS" | "ALLOTMENT_CR";
   lots_or_shares: string;
   assumed_price_inr: string;
+  observed_price_inr?: string;
   post_cutoff_mvmt: "UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED";
   post_cutoff_mvmt_cr?: string;
   author: string;
@@ -298,6 +301,8 @@ export interface ScenarioView {
   assumed_price_inr: string | null;
   proposed_shares_calc: string | null;
   proposed_allotment_cr: string | null;
+  observed_price_inr: string | null;
+  stop_loss_trigger_inr: string | null;
   post_cutoff_mvmt: string;
   post_cutoff_mvmt_cr: string | null;
   scenario_ver: number;

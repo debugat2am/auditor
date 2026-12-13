@@ -75,7 +75,8 @@ def run_synthetic_scorecard() -> dict:
                     },
                 ).json()
                 deal_id = c["deal_id"]
-                client.post(f"/api/cases/{deal_id}/load-synthetic-demo")
+                uploads = client.post(f"/api/cases/{deal_id}/load-synthetic-demo").raise_for_status().json()
+                ad_ocr = any(u["ocr_pages"] and u["document"]["doc_type"] == "PRICE_BAND_AD" for u in uploads)
                 ext = client.post(f"/api/cases/{deal_id}/extract", json={}).json()
 
                 # Resolve 2-source cap price conflict via override (L2 post-review step)
@@ -92,7 +93,7 @@ def run_synthetic_scorecard() -> dict:
                         "reviewer_role": "REVIEWER",
                     },
                 )
-                client.post(
+                scenario = client.post(
                     f"/api/cases/{deal_id}/scenarios",
                     json={
                         "input_mode": "ALLOTMENT_CR",
@@ -108,7 +109,11 @@ def run_synthetic_scorecard() -> dict:
                 report = {
                     "notice": "SYNTHETIC TEST BENCHMARK ONLY — NOT REAL TONBO IMAGING OR AU BANK PRODUCTION METRICS",
                     "elapsed_seconds": elapsed_s,
-                    "L1_ocr_status": "PASS (RapidOCR extracted scanned FE ad on Python 3.12)",
+                    "python_version": sys.version.split()[0],
+                    "L1_ocr_status": "PASS (RapidOCR extracted scanned FE ad on Python 3.12)" if ad_ocr and any(
+                        f["doc_type"] == "PRICE_BAND_AD" and f["raw_value"] and f["crop_url"]
+                        for f in ext["fields"]
+                    ) else "FAIL",
                     "L2_synthetic_coverage": {
                         "populated_fields": ext["coverage"]["populated_catalog_fields"],
                         "catalog_total_provisional": ext["coverage"]["total_catalog_fields"],
@@ -121,7 +126,7 @@ def run_synthetic_scorecard() -> dict:
                         "formula_errors": len(bundle["excel_parity"]["formula_error_cells"]),
                         "all_parity_passed": bundle["excel_parity"]["all_parity_passed"],
                     },
-                    "L4_policy_gates_executed": 8,
+                    "L4_policy_gates_executed": len(scenario.raise_for_status().json()["compliance_tests"]),
                     "L5_provenance_and_sync": {
                         "number_lock_passed": bundle["number_lock"]["number_lock_passed"],
                         "unbound_literals": bundle["number_lock"]["unbound_literal_violations"],

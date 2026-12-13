@@ -21,6 +21,13 @@ export function FieldRereadActions({ dealId, fieldId, docType, confidentiality, 
   const visionEligible = docType === "PRICE_BAND_AD" && confidentiality === "PUBLIC_FILING";
 
   const run = async (kind: "ocr" | "vision") => {
+    if (
+      kind === "vision" &&
+      typeof window !== "undefined" &&
+      !window.confirm("Send this public ad crop to Gemini for transcription?")
+    ) {
+      return;
+    }
     setBusy(kind);
     setErr(null);
     try {

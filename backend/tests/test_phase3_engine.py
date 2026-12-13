@@ -493,6 +493,51 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
         eng.dispose()
 
 
+def test_proposal_ticket_revision_and_verified_stop_loss(tmp_path, monkeypatch):
+    from app.services.config_loader import get_policy_rules_yaml
+
+    app, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    rule = next(r for r in get_policy_rules_yaml()["rules"] if r["rule_id"] == "PC-07")
+    monkeypatch.setitem(rule, "stop_loss_pct", "8")
+    try:
+        with TestClient(app) as client:
+            with sessions() as db:
+                deal, _ = _seed_deal_and_fields(
+                    db, floor_price="80", cap_price="100", post_shares="250000000", existing_exp_cr="42"
+                )
+                base = f"/api/cases/{deal.deal_id}"
+                db.get(PolicyRule, "PC-07").verified = True
+                db.commit()
+
+            def bid(ticket, current):
+                response = client.post(base + "/scenarios", json={
+                    "input_mode": "ALLOTMENT_CR", "lots_or_shares": ticket,
+                    "assumed_price_inr": "100", "current_price_inr": current,
+                    "post_cutoff_mvmt": "CONFIRMED_ZERO",
+                })
+                assert response.status_code == 201
+                return {r["rule_id"]: r for r in response.json()["compliance_tests"]}
+
+            first = bid("10", "93")
+            assert len(first) == 10
+            assert first["PC-06"]["status_4state"] == "FAIL"
+            assert "-2.00" in first["PC-06"]["headroom"]
+            assert first["PC-07"]["status_4state"] == "CONDITIONAL"
+            assert first["PC-08"]["status_4state"] == "FAIL"
+            assert first["PC-09"]["status_4state"] == first["PC-10"]["status_4state"] == "PASS"
+            second = bid("6", "92")
+            assert second["PC-06"]["status_4state"] == "PASS"
+            assert second["PC-07"]["status_4state"] == "FAIL"
+            assert client.post(base + "/evaluate", json={}).status_code == 200
+            with sessions() as db:
+                breach = db.query(ExceptionRecord).filter_by(category="POLICY_BREACH_OR_AMBIGUITY").one()
+                assert breach.linked_entity_id == "PC-07"
+                assert breach.severity == "CRITICAL"
+                assert second["PC-07"]["scenario_id"] in (breach.conflict_candidates_json or "")
+    finally:
+        eng.dispose()
+
+
 def _post_scenario(client, deal_id: str, allot_cr: str, price: str = "100"):
     resp = client.post(
         f"/api/cases/{deal_id}/scenarios",

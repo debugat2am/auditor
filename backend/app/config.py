@@ -40,6 +40,10 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # Public prototype hardening: read-only API, synthetic demo case only, redacted health,
+    # API docs disabled. Leave unset/false for local development and tests.
+    PUBLIC_DEMO_MODE: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -47,15 +51,22 @@ class Settings(BaseSettings):
     )
 
     def model_post_init(self, __context: object) -> None:
-        if "DATABASE_URL" not in self.model_fields_set or not self.DATABASE_URL:
-            self.DATABASE_URL = f"sqlite:///{(DEFAULT_STORAGE / self.DB_FILENAME).as_posix()}"
         mount = self.RAILWAY_VOLUME_MOUNT_PATH.strip()
         if mount:
             vol_storage = Path(mount) / "storage"
             if "STORAGE_ROOT" not in self.model_fields_set:
                 self.STORAGE_ROOT = vol_storage
-            if "DATABASE_URL" not in self.model_fields_set:
-                self.DATABASE_URL = f"sqlite:///{(self.STORAGE_ROOT / self.DB_FILENAME).as_posix()}"
+
+        if "DATABASE_URL" not in self.model_fields_set or not self.DATABASE_URL:
+            target_dir = self.STORAGE_ROOT if mount else DEFAULT_STORAGE
+            db_name = self.DB_FILENAME
+            if (
+                "DB_FILENAME" not in self.model_fields_set
+                and not (target_dir / db_name).exists()
+                and (target_dir / "tracenote.db").exists()
+            ):
+                db_name = "tracenote.db"
+            self.DATABASE_URL = f"sqlite:///{(target_dir / db_name).as_posix()}"
 
     @property
     def cors_origin_list(self) -> List[str]:

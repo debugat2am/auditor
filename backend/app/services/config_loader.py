@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -83,3 +84,11 @@ def get_domain_to_sot_route(domain: str) -> str:
         "anchor_book": "anchor_allotment",
     }
     return mapping.get(domain, "issuer_business_financials_ofs_objects")
+
+
+def stop_loss_factor() -> Decimal:
+    rule = next(r for r in get_policy_rules_yaml()["rules"] if r["rule_id"] == "PC-07")
+    pct = Decimal(str(rule["stop_loss_pct"]))
+    if not 0 < pct <= 100:
+        raise ValueError("PC-07 stop_loss_pct must be in (0, 100]")
+    return ((Decimal("100") - pct) / Decimal("100")).normalize()
