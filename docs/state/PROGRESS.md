@@ -33,7 +33,7 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 | M9 exports | Partial | XLSX, DOCX/PDF, exceptions and audit exports generated. Bank templates unavailable. |
 | M10 review | Partial | Overrides, comments, audit and approval checks. Role enforcement and viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
 | Public demo mode (`0de8d6d`) | Done | Server-side `403` write guard (`PublicDemoWriteGuard`), synthetic-only case scoping (`404`), redacted `/api/health`, disabled OpenAPI docs, `scripts/seed_public_demo.py`, and read-only UI mode. |
-| UI workbench | Partial | React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
+| UI workbench | Partial | AU-inspired palette, single sidebar navigation, shape-coded status pills, human enum labels, real workflow state, deal-status hero, lineage drawer and binding-constraint card (before/after shots in `docs/screenshots/`). React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
 | UI Vision success path | Mocked | Test adapter supplies transcription. Offline requests report unavailable configuration. |
 | Real Tonbo benchmark | Todo | Only an incomplete annotation scaffold and schema are present. |
 
@@ -44,6 +44,8 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 - From `frontend/` run `npm run build`. TypeScript and Vite passed with 1,593 modules transformed.
 - From `backend/` run `.venv/bin/python scripts/run_phase5_evaluation.py` and `.venv/bin/python scripts/measure_rhp_extraction.py --json`. Both completed (Linux LibreOffice: `50.14s`; Windows COM: `56.55s` in-memory `run_synthetic_scorecard()`). Results use different synthetic fixtures.
 - For snapshots retain the scorecard's temporary directory until excerpts are captured. Read `phase5_eval.db` and `storage/exports/<deal>/<run>/` from that same run. Never check in a real deal database or restricted source.
+
+- Merged `claude/admiring-gates-n2ncvq` with `main` (Linux, Python 3.12): **109 passed** in 70s; `npm run build` passed.
 
 ## Next 24 hours
 

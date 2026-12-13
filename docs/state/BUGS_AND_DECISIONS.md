@@ -24,6 +24,9 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 - `backend/app/services/office_bridge.py` supports headless LibreOffice on Linux (`OFFICE_BACKEND=libreoffice`) and `pywin32` Microsoft Office COM on Windows (`OFFICE_BACKEND=auto` -> `"com"`). Linux LibreOffice parity verifies Excel formulas and PDF conversion, but does not exercise Windows Excel `CalculateFullRebuild` or Word COM TOC/bookmark synchronization (verified only on Windows with Office installed).
 - `backend/app/services/financial_engine.py` keeps math deterministic and filters by basis. Spreadsheet parity detects formula divergence but cannot validate a shared incorrect assumption.
 - `backend/app/db/database.py` uses SQLite WAL and `backend/app/config.py` defaults to `auditor.db` under `STORAGE_ROOT` while automatically preserving an existing `tracenote.db` when `auditor.db` is absent. Local files and database rows must be retained together for evidence links to work.
+- `backend/app/services/insight_service.py` computes the binding-constraint ticket (PC-05/06/08/09/10) and the "Why this number?" lineage deterministically, with no LLM. Results are labelled provisional because the clauses are unverified.
+- UI palette (`frontend/src/index.css`) follows the written AU token values only. The brand reference image `docs/design/au-brand-reference.jpg` was never supplied; no AU logo or wordmark is used.
+- Deferred Phase 4 items: role workspaces, "Break it" judge mode, DOCX click-to-source links with evidence appendix, live rubric scorecard (L1-L6 criteria not available), command bar.
 
 ## Data observations
 
