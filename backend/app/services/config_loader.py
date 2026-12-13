@@ -1,4 +1,4 @@
-"""Cached loader for TraceNote Day-1 configurable YAML rule & field catalogs."""
+"""Cached loader for AUditor Day-1 configurable YAML rule & field catalogs."""
 
 from __future__ import annotations
 

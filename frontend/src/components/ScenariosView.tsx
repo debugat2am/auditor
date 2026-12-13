@@ -1,7 +1,9 @@
+import { BindingConstraintsCard } from "./BindingConstraintsCard";
+import { humanLabel } from "../lib/labels";
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, GitBranch, ShieldAlert } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface ScenariosViewProps {
   dealId: string;
@@ -203,6 +205,8 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
           </form>
         </div>
 
+        <BindingConstraintsCard dealId={dealId} refreshKey={summary?.active_scenario?.scenario_id} />
+
         <div className="card">
           <div className="card-header">
             <h2 className="card-title">Active Scenario Impact Summary</h2>
@@ -216,7 +220,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                 <br />
                 Quantized Allotment: <strong>INR {activeScenario.proposed_allotment_cr} Cr</strong>
                 <br />
-                Overall Clearance Gate: <strong>{summary?.overall_clearance_status}</strong>
+                Overall Clearance Gate: <strong title={summary?.overall_clearance_status}>{humanLabel(summary?.overall_clearance_status)}</strong>
               </div>
               <div style={{ borderTop: "1px solid #e4e4e7", paddingTop: 10 }}>
                 <div className="form-label" style={{ marginBottom: 6 }}>

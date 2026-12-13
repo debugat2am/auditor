@@ -141,7 +141,7 @@
       "availability_status": "MISSING",
       "validation_status": "BLOCKED",
       "is_scanned_ocr_required": true,
-      "suitable_for_extraction_or_validation": "UNAVAILABLE - STRICT LOCAL ONLY (never to LLM); blocks all PC-01..PC-08_10 clause verification",
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - STRICT LOCAL ONLY (never to LLM); blocks all PC-01..PC-08..PC-10 clause verification",
       "notes": "Absent from workspace. Keeps all PC rules in PROVISIONAL / MANUAL_REVIEW."
     },
     {
@@ -154,7 +154,7 @@
       "availability_status": "MISSING",
       "validation_status": "BLOCKED",
       "is_scanned_ocr_required": false,
-      "suitable_for_extraction_or_validation": "UNAVAILABLE - STRICT LOCAL ONLY (never to LLM); blocks PC-05/PC-06/PC-08_10",
+      "suitable_for_extraction_or_validation": "UNAVAILABLE - STRICT LOCAL ONLY (never to LLM); blocks PC-05/PC-06/PC-08..PC-10",
       "notes": "Absent from workspace. Exact schema (existing_shares, sector tags, issuer/annual/overall limits) unverified."
     },
     {
@@ -1365,7 +1365,7 @@
       ]
     },
     {
-      "rule_id": "PC-08_10",
+      "rule_id": "PC-08..PC-10",
       "lifecycle_stage": "PRE_IC",
       "uc2_verbatim_rule": "Issuer, annual & overall exposure limits with utilisation and headroom",
       "clause_ref": null,

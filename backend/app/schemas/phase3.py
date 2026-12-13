@@ -49,6 +49,7 @@ class ScenarioCreate(BaseModel):
     input_mode: Literal["SHARES", "LOTS", "ALLOTMENT_CR"] = "SHARES"
     lots_or_shares: str = Field(..., min_length=1, max_length=64)
     assumed_price_inr: str = Field(..., min_length=1, max_length=64)
+    observed_price_inr: str | None = Field(default=None, max_length=64)
     post_cutoff_mvmt: Literal["UNKNOWN", "CONFIRMED_ZERO", "QUANTIFIED"] = "UNKNOWN"
     post_cutoff_mvmt_cr: str | None = None
     author: str = Field(default="analyst_default", min_length=2, max_length=128)
@@ -63,6 +64,7 @@ class ScenarioView(BaseModel):
     assumed_price_inr: str | None = None
     proposed_shares_calc: str | None = None
     proposed_allotment_cr: str | None = None
+    observed_price_inr: str | None = None
     post_cutoff_mvmt: str
     post_cutoff_mvmt_cr: str | None = None
     scenario_ver: int

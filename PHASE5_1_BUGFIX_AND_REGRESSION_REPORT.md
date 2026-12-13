@@ -22,14 +22,14 @@
 ## 2. Files Modified & Created
 
 - **Backend Service & Route Fixes:**
-  - [bundle_exporter.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/services/bundle_exporter.py)
-  - [xlsx_exporter.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/services/xlsx_exporter.py)
-  - [financial_engine.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/services/financial_engine.py)
-  - [docx_note_exporter.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/services/docx_note_exporter.py)
-  - [policy_engine.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/services/policy_engine.py)
-  - [phase3.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/api/routes/phase3.py)
+  - [bundle_exporter.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/services/bundle_exporter.py)
+  - [xlsx_exporter.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/services/xlsx_exporter.py)
+  - [financial_engine.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/services/financial_engine.py)
+  - [docx_note_exporter.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/services/docx_note_exporter.py)
+  - [policy_engine.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/services/policy_engine.py)
+  - [phase3.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/api/routes/phase3.py)
 - **Regression Test Suite Added:**
-  - [test_phase5_1_regression.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/tests/test_phase5_1_regression.py) (`14` test cases)
+  - [test_phase5_1_regression.py](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/tests/test_phase5_1_regression.py) (`14` test cases)
 
 ---
 
@@ -39,14 +39,14 @@
 | :--- | :--- | :--- |
 | **Complete Pytest Suite (Phases 1–6 + 5.1)** | `.\.venv\Scripts\python.exe -m pytest -v` | **`31 passed` in `219.39s` (`0:03:39`)** — `0` failed, `0` skipped (`17` prior tests + `14` new Phase 5.1 regression tests in `test_phase5_1_regression.py`). |
 | **Phase 5 Synthetic Evaluation CLI** | `.\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py` | Exit **`0`** in **`48.02s`**: `populated_fields: 43 / 70`, `cited_pct: 100.0`, `reconciled_with_detailed_data_doc: false`, COM parity `16/16` (`0` formula errors), `8` policy gates, `number_lock_passed: true`, `docx_pdf_sync_passed: true` (`10` headings), `local_isolated_docs: 2`, `external_llm_calls: 0`. |
-| **Fresh Synthetic Demo Export Run** | `POST /api/cases/deal-a9f4e40568/exports/generate` | Generated new Run ID **[`exp-ef0af45431`](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431)** while leaving [`exp-caaeff3bdf`](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-caaeff3bdf) **100% untouched (`15` files intact)**. |
+| **Fresh Synthetic Demo Export Run** | `POST /api/cases/deal-a9f4e40568/exports/generate` | Generated new Run ID **[`exp-ef0af45431`](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431)** while leaving [`exp-caaeff3bdf`](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-caaeff3bdf) **100% untouched (`15` files intact)**. |
 
 ### Verified `exp-ef0af45431` Artifacts
-- [IPO_Working_deal-a9f4e40568_v2_0.xlsx](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/IPO_Working_deal-a9f4e40568_v2_0.xlsx) (`31,029` bytes) — Excel COM parity `PASS` (`16/16` cells, `0` formula errors).
-- [IC_Note_deal-a9f4e40568_v2_0.docx](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/IC_Note_deal-a9f4e40568_v2_0.docx) (`46,624` bytes) & [IC_Note_deal-a9f4e40568_v2_0.pdf](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/IC_Note_deal-a9f4e40568_v2_0.pdf) (`335,219` bytes, `8` pages) — Number-Lock `PASS` (`53/190` tokens referenced, `0` unbound literals), Word COM DOCX↔PDF sync `PASS` (`10/10` headings matched, TOC & bookmarks updated).
-- [Exception_Report_deal-a9f4e40568.xlsx](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Exception_Report_deal-a9f4e40568.xlsx) (`8,308` bytes) & [Exception_Report_deal-a9f4e40568.pdf](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Exception_Report_deal-a9f4e40568.pdf) (`18,367` bytes, `2` pages).
-- [Audit_Trail_deal-a9f4e40568.csv](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Audit_Trail_deal-a9f4e40568.csv) (`11,758` bytes, `34` rows) & [Audit_Trail_deal-a9f4e40568.json](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Audit_Trail_deal-a9f4e40568.json) (`21,605` bytes).
-- [manifest.json](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/manifest.json)
+- [IPO_Working_deal-a9f4e40568_v2_0.xlsx](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/IPO_Working_deal-a9f4e40568_v2_0.xlsx) (`31,029` bytes) — Excel COM parity `PASS` (`16/16` cells, `0` formula errors).
+- [IC_Note_deal-a9f4e40568_v2_0.docx](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/IC_Note_deal-a9f4e40568_v2_0.docx) (`46,624` bytes) & [IC_Note_deal-a9f4e40568_v2_0.pdf](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/IC_Note_deal-a9f4e40568_v2_0.pdf) (`335,219` bytes, `8` pages) — Number-Lock `PASS` (`53/190` tokens referenced, `0` unbound literals), Word COM DOCX↔PDF sync `PASS` (`10/10` headings matched, TOC & bookmarks updated).
+- [Exception_Report_deal-a9f4e40568.xlsx](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Exception_Report_deal-a9f4e40568.xlsx) (`8,308` bytes) & [Exception_Report_deal-a9f4e40568.pdf](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Exception_Report_deal-a9f4e40568.pdf) (`18,367` bytes, `2` pages).
+- [Audit_Trail_deal-a9f4e40568.csv](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Audit_Trail_deal-a9f4e40568.csv) (`11,758` bytes, `34` rows) & [Audit_Trail_deal-a9f4e40568.json](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/Audit_Trail_deal-a9f4e40568.json) (`21,605` bytes).
+- [manifest.json](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/manifest.json)
 
 ---
 

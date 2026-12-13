@@ -14,6 +14,10 @@ def seed_policy_rules(db: Session) -> None:
         data = yaml.safe_load(f) or {}
 
     version = data.get("policy_pack_version", "0.1-provisional")
+    # Legacy combined rule PC-08_10 was split into PC-08 / PC-09 / PC-10.
+    from app.db.models import ComplianceTest
+    db.query(ComplianceTest).filter(ComplianceTest.rule_id == "PC-08_10").delete()
+    db.query(PolicyRule).filter(PolicyRule.rule_id == "PC-08_10").delete()
     for r in data.get("rules", []):
         existing = db.get(PolicyRule, r["rule_id"])
         if existing is None:
@@ -65,6 +69,7 @@ _PHASE2_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("scenarios", "approved_by", "VARCHAR(128)"),
     ("scenarios", "approved_at", "DATETIME"),
     ("scenarios", "notes", "TEXT"),
+    ("scenarios", "observed_price_inr", "VARCHAR(64)"),
     ("field_overrides", "field_name", "VARCHAR(128) DEFAULT ''"),
     ("field_overrides", "reviewer_role", "VARCHAR(32) DEFAULT 'REVIEWER'"),
     ("field_overrides", "original_unit", "VARCHAR(64)"),

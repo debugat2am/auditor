@@ -1,7 +1,8 @@
+import { LineageChain } from "./LineageChain";
 import { Fragment, useState } from "react";
 import { Calculator, ChevronDown, ChevronRight, Play } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface FinancialAnalysisViewProps {
   dealId: string;
@@ -159,7 +160,7 @@ export function FinancialAnalysisView({ dealId, summary, onReloadAll }: Financia
                             onClick={() => setExpandedLineageId(isOpen ? null : m.calc_id)}
                           >
                             {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                            <span>Lineage</span>
+                            <span>Why this number?</span>
                           </button>
                         </td>
                       </tr>
@@ -167,11 +168,9 @@ export function FinancialAnalysisView({ dealId, summary, onReloadAll }: Financia
                         <tr>
                           <td colSpan={8} style={{ background: "#f8fafc", padding: 12 }}>
                             <div className="form-label" style={{ marginBottom: 6 }}>
-                              Input Lineage for <span className="mono">{m.metric_code}</span> ({m.period})
+                              Why this number? <span className="mono">{m.metric_code}</span> ({m.period})
                             </div>
-                            <pre className="quote-box" style={{ margin: 0, maxHeight: 240, overflowY: "auto" }}>
-                              {JSON.stringify(m.input_lineage, null, 2)}
-                            </pre>
+                            <LineageChain dealId={dealId} calcId={m.calc_id} />
                           </td>
                         </tr>
                       )}

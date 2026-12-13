@@ -1,19 +1,19 @@
 # Phase 5 Deliverable Reconciliation Audit (`deal-a9f4e40568` — v2.0)
 
 > **Audit Mode:** Strictly Read-Only Diagnostic Reconciliation (Zero edits made to source code, SQLite database, YAML configs, schemas, or existing export artifacts).  
-> **Evaluated Scope:** Latest exported v2.0 bundle [`exp-caaeff3bdf`](backend/storage/exports/deal-a9f4e40568/exp-caaeff3bdf/) (`2026-12-08T18:09:50Z`) cross-checked against live SQLite state ([`tracenote.db`](backend/storage/tracenote.db)), React UI / FastAPI aggregation code, and export generators.  
+> **Evaluated Scope:** Latest exported v2.0 bundle [`exp-caaeff3bdf`](backend/storage/exports/deal-a9f4e40568/exp-caaeff3bdf/) (`2026-12-08T18:09:50Z`) cross-checked against live SQLite state ([`auditor.db`](backend/storage/auditor.db)), React UI / FastAPI aggregation code, and export generators.  
 > **Data Separation Notice:** All artifacts evaluated belong to the hypothetical synthetic fixture **`Synthetic Aero Optics Ltd (DEMO)`** (`is_synthetic_demo = true`). No real Tonbo Imaging data or verified AU Small Finance Bank Investment Policy clauses are present or claimed.
 
 ---
 
 ## 1. Executive Summary
 
-Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_v2_0.xlsx`, `IC_Note_deal-a9f4e40568_v2_0.pdf`, `Exception_Report_deal-a9f4e40568.pdf`, and `Audit_Trail_deal-a9f4e40568.csv`) alongside the running TraceNote workbench identified **two primary causes explaining the reported discrepancies** plus **four additional cross-deliverable synchronization and reporting defects**:
+Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_v2_0.xlsx`, `IC_Note_deal-a9f4e40568_v2_0.pdf`, `Exception_Report_deal-a9f4e40568.pdf`, and `Audit_Trail_deal-a9f4e40568.csv`) alongside the running AUditor workbench identified **two primary causes explaining the reported discrepancies** plus **four additional cross-deliverable synchronization and reporting defects**:
 
 1. **Reviewer Override Count (`UI = 2` vs. `Deliverables = 1`) — Snapshot Staleness + Event-vs-Field Ambiguity:**
    - The `exp-caaeff3bdf` bundle was exported at **`2026-12-08T18:09:50Z`** (`23:39:50 IST`), when SQLite held **1 override** (`ovr-f1a152a39f`, `2026-12-07T23:51:59Z`) and **1 `FIELD_OVERRIDDEN` audit event** (`evt-c6491c9f6960`). All 4 deliverables accurately reflect that snapshot (`1`).
    - During subsequent manual validation at **`2026-12-08T19:30:58Z`** (`~81 minutes later`), a **second override submission (`ovr-83abdd0a6f`, `evt-279335a3ff56`)** was logged on the **same field (`price_band_cap`, `fld-8165fcdf23`)** retaining `225 -> 220 INR`, without regenerating the export bundle.
-   - **Authoritative Counts:** Unique overridden fields = **`1`** (`price_band_cap`); immutable override ledger submissions = **`1`** inside `exp-caaeff3bdf` (point-in-time valid) and **`2`** in live `tracenote.db` as of `19:30:58Z`.
+   - **Authoritative Counts:** Unique overridden fields = **`1`** (`price_band_cap`); immutable override ledger submissions = **`1`** inside `exp-caaeff3bdf` (point-in-time valid) and **`2`** in live `auditor.db` as of `19:30:58Z`.
 
 2. **Exception Counts (`Exception Report = 27 missing / 29 total / 28 open`, `IC Note = 12 critical missing & 13 open critical`, `Excel Control = 29`) — Intra-Bundle Execution-Order Bug:**
    - The underlying missing counts are **consistent once scoped**: `27` missing mandatory fields = `12 CRITICAL` + `15 LOW`, and IC Note Section 8 correctly isolates the `12 critical missing mandatory catalog field(s)`.
@@ -22,7 +22,7 @@ Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_
      - `IC_Note` **Section 8 (p.6)** and **`Exception_Report` (.pdf / .xlsx)** reflect the **post-recalc** state (`12` open critical / `28` open total, with `exc-8028caaa32` marked `RESOLVED`).
 
 3. **Policy & Template Governance — Verified Compliant:**
-   - All **8 policy rule entries (`PC-01`–`PC-08_10`)** remain explicitly marked `PROVISIONAL` (`verified = 0`, `PENDING_DAY_1_POLICY_VERIFICATION`).
+   - All **8 policy rule entries (`PC-01`–`PC-08`–`PC-10`)** remain explicitly marked `PROVISIONAL` (`verified = 0`, `PENDING_DAY_1_POLICY_VERIFICATION`).
    - Both the **10-tab workbook** and **10-section IC Note** carry explicit `PROPOSED ... SUBJECT TO DAY-1 RECONCILIATION` / `UNRECONCILED_DAY1` disclosures.
    - **`PC-02` (`FAIL`)** and overall **`BLOCKED_POLICY_FAIL`** gate status match across `manifest.json`, Excel, and IC Note.
 
@@ -30,7 +30,7 @@ Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_
 
 ## 2. Cross-File Consistency Matrix (`exp-caaeff3bdf` vs. Live SQLite / UI)
 
-| Control / Governance Metric | `tracenote.db` / Live UI (Current) | `manifest.json` (`exp-caaeff3bdf`) | `IPO_Working_..._v2_0.xlsx` | `IC_Note_..._v2_0.pdf` (v2.0) | `Exception_Report_...pdf` & `.xlsx` | `Audit_Trail_...csv` & `.json` | Reconciliation Status |
+| Control / Governance Metric | `auditor.db` / Live UI (Current) | `manifest.json` (`exp-caaeff3bdf`) | `IPO_Working_..._v2_0.xlsx` | `IC_Note_..._v2_0.pdf` (v2.0) | `Exception_Report_...pdf` & `.xlsx` | `Audit_Trail_...csv` & `.json` | Reconciliation Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Export Run ID** | `exp-caaeff3bdf` (latest folder) | `exp-caaeff3bdf` (`2026-12-08T18:09:50Z`) | `00_Control!B6`: `exp-caaeff3bdf` | Cover & Footers: `exp-caaeff3bdf` | Header: `exp-caaeff3bdf` | CSV row 30 / JSON key: `exp-caaeff3bdf` | **CONSISTENT** *(predates 19:30:58Z override #2)* |
 | **Deal / Synthetic Flag** | `deal-a9f4e40568` · `Synthetic Aero Optics Ltd (DEMO)` (`true`) | `deal-a9f4e40568` · `is_synthetic_demo: true` | `00_Control`: `True` (`SYNTHETIC`) | Cover & Notices: `SYNTHETIC TEST CASE` | `Synthetic: True` | `is_synthetic_demo: true` | **CONSISTENT** |
@@ -70,7 +70,7 @@ Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_
   - `IPO_Working` `00_Control!B13` states `Open Exceptions Count = 29`, and `09_Exceptions!R18` lists `exc-8028caaa32` (`UNSUPPORTED_CALCULATION`) as `OPEN`.
   - `IC_Note` **Section 1 (p.3)** states `13 open CRITICAL exception(s)`.
   - Meanwhile, `IC_Note` **Section 8 (p.6)** and **`Exception_Report` (.pdf & .xlsx)** show `exc-8028caaa32` as **`RESOLVED`**, leaving **`12` open CRITICAL** and **`28` open total**.
-- **Root Cause:** Execution ordering inside `generate_full_export_bundle()` ([bundle_exporter.py:314-359](file:///C:/Users/ayush/OneDrive/Documents/AUreka/tracenote/backend/app/services/bundle_exporter.py#L314-L359)):
+- **Root Cause:** Execution ordering inside `generate_full_export_bundle()` ([bundle_exporter.py:314-359](file:///C:/Users/ayush/OneDrive/Documents/AUreka/auditor/backend/app/services/bundle_exporter.py#L314-L359)):
   1. `compute_clearance_summary()` (`line 314`) runs **before** Excel COM verification and bakes `"13 open CRITICAL exception(s)..."` into `blockers`.
   2. `export_ipo_working_xlsx()` (`line 326`) queries `exceptions` (`xlsx_exporter.py:134`) and writes `00_Control!B13 = 29` and `09_Exceptions!D18 = OPEN` **before** `verify_workbook_recalculation()` (`line 560`) resolves `exc-8028caaa32` in DB (`lines 689-703`).
   3. `verify_workbook_recalculation()` (`lines 706-712`) patches only `00_Control` row 14 (`Excel COM Recalculation Parity`), leaving `00_Control!B13` and `09_Exceptions!D18` stale.
@@ -133,7 +133,7 @@ Manual review of the latest v2.0 deliverable pack (`IPO_Working_deal-a9f4e40568_
 ## 5. Items Requiring Human Verification (Pending Day-1 AU Bank & Tonbo Release)
 
 1. **Decide whether Duplicate No-Op Overrides Should Be Filtered or Labelled:** Confirm whether re-confirming the same override value (`price_band_cap: 225 -> 220`) should remain logged as a second audit/override row (`ovr-83abdd0a6f`) alongside a clean unique-field count in UI and deliverables.
-2. **Policy Clause & Threshold Sign-Off (`PC-01`–`PC-08_10`):** All 8 policy rules remain `PROVISIONAL`. Verify exact lock-in free-float definition (`PC-04`), `< 1%` holding threshold (`PC-05`), sector/group exposure cap (`PC-06`), 5% post-listing stop-loss monitoring ownership (`PC-07`), and whether any of the 12 currently missing critical fields (e.g., `statutory_regulatory_flags`, `anchor_*`) gate Pre-IC rules under AU Bank's scanned 13-page Investment Policy.
+2. **Policy Clause & Threshold Sign-Off (`PC-01`–`PC-08`–`PC-10`):** All 8 policy rules remain `PROVISIONAL`. Verify exact lock-in free-float definition (`PC-04`), `< 1%` holding threshold (`PC-05`), sector/group exposure cap (`PC-06`), 5% post-listing stop-loss monitoring ownership (`PC-07`), and whether any of the 12 currently missing critical fields (e.g., `statutory_regulatory_flags`, `anchor_*`) gate Pre-IC rules under AU Bank's scanned 13-page Investment Policy.
 3. **1:1 Template Reconciliation:** Reconcile proposed 10-tab `IPO_Working` structure and proposed 10-section `IC_Note` structure against AU Bank's actual `Sample IPO Working Excel` and `Sample IC Note Word`.
 4. **Exposure Cut-Off Gap Sign-Off (`exc-abcb035ff1`):** Verify post-cutoff (`2026-09-30` vs. `2026-10-15`) exposure movements before final IC submission.
 5. **Real Tonbo Source Data Room (`16 of 17` Sources Pending):** Re-run full extraction, workbook generation, COM parity, and `>= 95%` benchmark accuracy validation once the actual Tonbo Imaging data-room files and AU Bank templates are supplied.

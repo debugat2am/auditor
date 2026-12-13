@@ -1,4 +1,4 @@
-"""Phase 1 setup verification tests for TraceNote."""
+"""Phase 1 setup verification tests for AUditor."""
 
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ def test_ocr_and_office_capabilities_probe() -> None:
     if rapid.is_available():
         img = Image.new("RGB", (320, 80), color=(255, 255, 255))
         draw = ImageDraw.Draw(img)
-        draw.text((20, 28), "TRACENOTE IPO 2026", fill=(0, 0, 0))
+        draw.text((20, 28), "AUDITOR IPO 2026", fill=(0, 0, 0))
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         res = rapid.extract_text(buf.getvalue())

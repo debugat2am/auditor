@@ -10,12 +10,13 @@ DEFAULT_STORAGE = BASE_DIR / "storage"
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "TraceNote"
+    APP_NAME: str = "AUditor"
     APP_ENV: str = "development"
-    DATABASE_URL: str = f"sqlite:///{(DEFAULT_STORAGE / 'tracenote.db').as_posix()}"
+    DB_FILENAME: str = "auditor.db"      # SQLite file name (configurable)
+    DATABASE_URL: str = ""               # derived from STORAGE_ROOT + DB_FILENAME when unset
     STORAGE_ROOT: Path = DEFAULT_STORAGE
 
-    # Provisional governance defaults per FINAL.pdf
+    # Provisional governance defaults per the submitted Phase 3 proposal
     CONFIDENCE_PROVISIONAL_THRESHOLD: float = 0.85
     RATIO_COMPARISON_TOLERANCE_PCT: float = 0.05
     EXCEL_PARITY_REL_TOLERANCE: float = 1e-9
@@ -46,13 +47,15 @@ class Settings(BaseSettings):
     )
 
     def model_post_init(self, __context: object) -> None:
+        if "DATABASE_URL" not in self.model_fields_set or not self.DATABASE_URL:
+            self.DATABASE_URL = f"sqlite:///{(DEFAULT_STORAGE / self.DB_FILENAME).as_posix()}"
         mount = self.RAILWAY_VOLUME_MOUNT_PATH.strip()
         if mount:
             vol_storage = Path(mount) / "storage"
             if "STORAGE_ROOT" not in self.model_fields_set:
                 self.STORAGE_ROOT = vol_storage
             if "DATABASE_URL" not in self.model_fields_set:
-                self.DATABASE_URL = f"sqlite:///{(self.STORAGE_ROOT / 'tracenote.db').as_posix()}"
+                self.DATABASE_URL = f"sqlite:///{(self.STORAGE_ROOT / self.DB_FILENAME).as_posix()}"
 
     @property
     def cors_origin_list(self) -> List[str]:

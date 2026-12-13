@@ -1,6 +1,6 @@
-"""Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
+"""[Proposal module M9] Proposed 10-Tab IPO Working Excel Exporter & Windows Excel COM Parity Verifier (M9).
 
-Architecture aligned to FINAL.pdf Section 6 & Section 8:
+Architecture aligned to the submitted Phase 3 proposal Section 6 & Section 8:
 - Strictly labelled PROPOSED 10-TAB WORKBOOK STRUCTURE pending Day-1 reconciliation
   with AU Small Finance Bank's sample Excel template.
 - Pure minimal monochrome banking typography: white canvas, black/slate text,
@@ -23,6 +23,8 @@ from uuid import uuid4
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+
+from app.services.config_loader import get_policy_rules_yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -202,7 +204,7 @@ def export_ipo_working_xlsx(
     parity_cells: dict[str, tuple[str, str]] = {}
 
     # ---------------- 00_Control ----------------
-    r = _style_title_block(ws0, deal, "TraceNote — IPO Investment Working Control Sheet", 4)
+    r = _style_title_block(ws0, deal, "AUditor — IPO Investment Working Control Sheet", 4)
     ws0.column_dimensions["A"].width = 34
     ws0.column_dimensions["B"].width = 48
     ws0.column_dimensions["C"].width = 24
@@ -476,10 +478,14 @@ def export_ipo_working_xlsx(
     ws6.cell(14, 3).number_format = "#,##0.00"
     parity_cells["scenario_proposed_allotment_cr"] = ("06_Anchor_&_Exposure", "C14")
 
+    pc07_cfg = next((r for r in (get_policy_rules_yaml().get("rules") or []) if r.get("rule_id") == "PC-07"), {})
+    stop_pct = Decimal(str(pc07_cfg.get("stop_loss_pct", "5.00")))
+    stop_factor = ((Decimal("100") - stop_pct) / Decimal("100")).normalize()
+    stop_factor_str = format(stop_factor, "f")
     _write_table_row(ws6, 15, [
-        "Calculated: Post-Listing Stop-Loss Trigger (5%)", "INR",
-        '=IF(OR(NOT(ISNUMBER(C12)),C12<=0),"N/A - No Bid Price",C12*0.95)',
-        "Assumed Bid Price * 0.95 (Stage B Monitoring)", "CALCULATED"
+        f"Calculated: Post-Listing Stop-Loss Trigger ({stop_pct.normalize():f}%)", "INR",
+        f'=IF(OR(NOT(ISNUMBER(C12)),C12<=0),"N/A - No Bid Price",C12*{stop_factor_str})',
+        f"Assumed Bid Price * {stop_factor_str} (Stage B Monitoring; stop_loss_pct from policy YAML)", "CALCULATED"
     ])
     ws6.cell(15, 3).font = _FONT_FORMULA
     ws6.cell(15, 3).number_format = "#,##0.00"
@@ -507,7 +513,9 @@ def export_ipo_working_xlsx(
         "PC-05": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C6)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C11)),NOT(ISNUMBER(\'02_Valuation_&_Peers\'!C6)),\'02_Valuation_&_Peers\'!C6<=0),"N/A - Missing Inputs",((\'06_Anchor_&_Exposure\'!C6+\'06_Anchor_&_Exposure\'!C11)/\'02_Valuation_&_Peers\'!C6)*100)',
         "PC-06": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Exposure/Bid",\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0))',
         "PC-07": "='06_Anchor_&_Exposure'!C15",
-        "PC-08_10": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C8)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C9)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C10)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",MIN(\'06_Anchor_&_Exposure\'!C8,\'06_Anchor_&_Exposure\'!C9,\'06_Anchor_&_Exposure\'!C10)-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
+        "PC-08": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C8)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",\'06_Anchor_&_Exposure\'!C8-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
+        "PC-09": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C9)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",\'06_Anchor_&_Exposure\'!C9-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
+        "PC-10": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C10)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",\'06_Anchor_&_Exposure\'!C10-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
     }
 
     for idx_t, t in enumerate(compliance_tests, start=6):

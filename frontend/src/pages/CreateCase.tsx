@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
-import type { CaseCreate } from "../types/tracenote";
+import type { CaseCreate } from "../types/auditor";
 
 interface CreateCaseProps {
   onCancel: () => void;

@@ -1,4 +1,4 @@
-"""Document Vault endpoints: upload, classification, page index browser, and local assets."""
+"""[Proposal module M1] Document Vault endpoints: upload, classification, page index browser, and local assets."""
 
 from __future__ import annotations
 
@@ -253,3 +253,27 @@ def serve_deal_visual_artifact(deal_id: str, asset_path: str, db: Session = Depe
     if storage_root not in target.parents or not target.exists() or target.suffix.lower() != ".png":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact PNG not found.")
     return FileResponse(target, media_type="image/png")
+
+
+@router.get("/documents/{doc_id}/section-index")
+def get_document_section_index(deal_id: str, doc_id: str, db: Session = Depends(get_db)):
+    """Chapter index (outline or headings) used to scope extraction domains to their chapters."""
+    from app.db.models import DocumentPage
+    from app.services.section_index import build_section_index
+
+    _get_deal_or_404(deal_id, db)
+    doc = db.get(DocumentRecord, doc_id)
+    if doc is None or doc.deal_id != deal_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    pages = (
+        db.execute(select(DocumentPage).where(DocumentPage.doc_id == doc_id).order_by(DocumentPage.pdf_page_index.asc()))
+        .scalars()
+        .all()
+    )
+    texts: dict[int, str] = {}
+    for pg in pages:
+        if pg.text_uri:
+            tp = settings.STORAGE_ROOT / pg.text_uri
+            if tp.exists():
+                texts[pg.pdf_page_index] = tp.read_text(encoding="utf-8")
+    return build_section_index(doc.file_path, texts, page_count=len(pages)).to_dict()

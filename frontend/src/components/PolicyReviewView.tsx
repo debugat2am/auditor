@@ -1,18 +1,13 @@
+import { StatusPill } from "./StatusPill";
 import { Fragment, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, Play, ShieldAlert, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/tracenote";
+import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface PolicyReviewViewProps {
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
-}
-
-function outcomeBadgeClass(status: string, autoBlocked: boolean): string {
-  if (status === "FAIL") return "pill pill-err";
-  if (status === "PASS" && !autoBlocked) return "pill pill-dark";
-  return "pill pill-warn";
 }
 
 export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewViewProps) {
@@ -90,7 +85,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
         <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
         <strong>Verified Rules vs. Provisional Assumptions:</strong>{" "}
         {summary?.provisional_policy_notice ??
-          "All PC-01 to PC-08_10 checks evaluate deterministically from configurable rules. Any rule without Day-1 Investment Policy verification stays marked PROVISIONAL and blocks final IC clearance. TraceNote never makes or executes investment decisions."}
+          "All PC-01 to PC-08..PC-10 checks evaluate deterministically from configurable rules. Any rule without Day-1 Investment Policy verification stays marked PROVISIONAL and blocks final IC clearance. AUditor never makes or executes investment decisions."}
       </div>
 
       {msg && <div className="banner">{msg}</div>}
@@ -129,7 +124,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
             {preIcTests.length} Pre-IC · {postListingTests.length} Post-Listing
           </div>
           <div className="stat-detail">
-            Pre-IC checks (PC-01..PC-06, PC-08_10) execute cleanly separate from Stage B stop-loss monitoring (PC-07).
+            Pre-IC checks (PC-01..PC-06, PC-08..PC-10) execute cleanly separate from Stage B stop-loss monitoring (PC-07).
           </div>
         </div>
 
@@ -265,9 +260,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                           {t.headroom && <div style={{ color: "#52525b" }}>HR: {t.headroom}</div>}
                         </td>
                         <td>
-                          <span className={outcomeBadgeClass(t.status_4state, t.auto_blocked_flag)}>
-                            {t.status_4state}
-                          </span>
+                          <StatusPill code={t.status_4state === "PASS" && t.auto_blocked_flag ? "MANUAL_REVIEW" : t.status_4state} />
                           {t.auto_blocked_flag && (
                             <div className="mono" style={{ fontSize: 10, marginTop: 3, fontWeight: 700 }}>
                               BLOCKED FOR APPROVAL

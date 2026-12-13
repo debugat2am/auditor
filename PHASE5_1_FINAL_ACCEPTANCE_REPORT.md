@@ -13,11 +13,11 @@
 | **1** | `00_Control!B13` represents `28` OPEN exceptions, not total exceptions (`29`) | **PASS** | `IPO_Working` `00_Control!A13:D13` (`28`), `09_Exceptions` (`28 OPEN`, `1 RESOLVED`, `29` total) |
 | **2** | Exception Report shows `29` total, `28` open, and `1` resolved/acknowledged | **PASS** | `Exception_Report_...pdf` p.1, `Exception_Report_...xlsx` (`01_Exception_Summary` & `02_Exceptions_Detail`) |
 | **3** | IC Note Section 1 and Section 8 agree with the same finalized exception snapshot | **PASS** | `IC_Note_...pdf` p.3 (`12 open CRITICAL`), p.6 (`28 open`, `12` critical missing, `exc-8028caaa32 RESOLVED`) |
-| **4** | Latest override selected when multiple overrides exist for the same field | **PASS** | `tracenote.db` (`ovr-83abdd0a6f`), `IPO_Working` (`00_Control!B12`, `01_Offer_Summary!C11:D11`, `08_Lineage`), `IC_Note` Sec. 3 & 8 |
+| **4** | Latest override selected when multiple overrides exist for the same field | **PASS** | `auditor.db` (`ovr-83abdd0a6f`), `IPO_Working` (`00_Control!B12`, `01_Offer_Summary!C11:D11`, `08_Lineage`), `IC_Note` Sec. 3 & 8 |
 | **5** | Both historical override events remain preserved in Audit Trail CSV and JSON | **PASS** | `Audit_Trail_...csv` (`2` `FIELD_OVERRIDDEN` rows), `Audit_Trail_...json` (`2` `field_overrides`, `2` audit events) |
 | **6** | All workbook cell references in IC Note point to the correct live cells | **PASS** | All `6/6` `Sheet!Cell` refs in `IC_Note` match `IPO_Working` live formula cells & values |
 | **7** | `PC-01` correctly preserves `BBB+` and `BBB-` | **PASS** | `exp-ef0af45431` `07_Policy_Compliance` (`SYNTHETIC BBB+`, `+2 notch(es)`), `_parse_rating_grade` (`BBB+` & `BBB-`) |
-| **8** | All 8 policy rules remain `PROVISIONAL` and `PC-02` remains `FAIL` | **PASS** | `tracenote.db` `policy_rules` (`verified=0`), `IPO_Working` `07_Policy_Compliance`, `IC_Note` Sec. 9, `manifest.json` |
+| **8** | All 8 policy rules remain `PROVISIONAL` and `PC-02` remains `FAIL` | **PASS** | `auditor.db` `policy_rules` (`verified=0`), `IPO_Working` `07_Policy_Compliance`, `IC_Note` Sec. 9, `manifest.json` |
 | **9** | Previous export `exp-caaeff3bdf` remains unchanged | **PASS** | All `15` historical files in `exp-caaeff3bdf/` intact with original timestamps, byte sizes & SHA-256 hashes |
 
 ---
@@ -50,7 +50,7 @@
   - **Section 8 Table:** Lists `UNSUPPORTED_CALCULATION | CRITICAL | RESOLVED` alongside `STALE_SUPERSEDED_DATA | HIGH | OPEN` with complete untruncated detail (`"...post-cutoff exposure movements require reviewer sign-off."`).
 
 ### 4. Latest Override Selected Across Multiple Overrides on `price_band_cap` — **PASS**
-- `tracenote.db` (`field_overrides` for `fld-8165fcdf23` / `price_band_cap`):
+- `auditor.db` (`field_overrides` for `fld-8165fcdf23` / `price_band_cap`):
   1. Earlier override `ovr-f1a152a39f` (`2026-12-07 23:51:59.139093`): `225 -> 220`, `selected_src = PRICE_BAND_AD:synthetic_fe_price_band_scanned.pdf (p.1)`.
   2. Latest override `ovr-83abdd0a6f` (`2026-12-08 19:30:58.505055`): `225 -> 220`, `selected_src = EXCHANGE_NSE_BSE:synthetic_nse_issue_info.pdf (p.1)`.
 - Verified latest selection (`ovr-83abdd0a6f`) across deliverables:
@@ -86,7 +86,7 @@ All `6` `Sheet!Cell` citations extracted from [`IC_Note_deal-a9f4e40568_v2_0.doc
   - `_parse_rating_grade('ICRA BBB-')` -> `('BBB-', 9, False)`
 
 ### 8. All 8 Policy Rules Remain `PROVISIONAL` and `PC-02` Remains `FAIL` — **PASS**
-- `tracenote.db` `policy_rules`: all `8` rules (`PC-01`, `PC-02`, `PC-03`, `PC-04`, `PC-05`, `PC-06`, `PC-07`, `PC-08_10`) retain `verified = 0` and `clause_ref = 'PENDING_DAY_1_POLICY_VERIFICATION'`.
+- `auditor.db` `policy_rules`: all `8` rules (`PC-01`, `PC-02`, `PC-03`, `PC-04`, `PC-05`, `PC-06`, `PC-07`, `PC-08`–`PC-10`) retain `verified = 0` and `clause_ref = 'PENDING_DAY_1_POLICY_VERIFICATION'`.
 - `IPO_Working` `07_Policy_Compliance` and `IC_Note` Section 9: every rule shows `PROVISIONAL (UNVERIFIED)` / `PROVISIONAL`.
 - `PC-02` evaluates `1100` Cr `< >= INR 2000.00 Cr` (Headroom `-900.00 Cr`), Verdict **`FAIL`**, driving [`manifest.json`](backend/storage/exports/deal-a9f4e40568/exp-ef0af45431/manifest.json) `has_unverified_clauses = true` and `clearance_status = "BLOCKED_POLICY_FAIL"`.
 
