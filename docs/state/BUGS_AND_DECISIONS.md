@@ -1,6 +1,6 @@
 # Bugs and decisions
 
-13 Dec 2026 · `eca53eb` · [Results](EVAL_SCORECARD.md) · [Run excerpts](OUTPUT_SNAPSHOTS.md)
+13 Dec 2026 · `eca53eb` / `0de8d6d` · [Results](EVAL_SCORECARD.md) · [Run excerpts](OUTPUT_SNAPSHOTS.md)
 
 ## Open defects and risks
 
@@ -8,7 +8,7 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 
 | Severity | Finding and evidence | Exact implementation path |
 |---|---|---|
-| High | Reviewer identity and role come from the request. Seeded roles do not enforce viewer masking or reviewer authority. Keep the prototype on synthetic inputs. | `backend/app/services/override_service.py`, `backend/app/api/routes/phase3.py`, `backend/app/db/init_db.py` |
+| High | Reviewer identity and role come from the request. Seeded roles do not enforce viewer masking or reviewer authority. Keep the prototype on synthetic inputs (`PUBLIC_DEMO_MODE=true` from `0de8d6d` enforces server-side read-only `403` and synthetic-only `404` isolation for public demos, without adding user RBAC). | `backend/app/services/override_service.py`, `backend/app/api/routes/phase3.py`, `backend/app/db/init_db.py`, `backend/app/api/public_demo.py` |
 | High | Vision can fall back to the entire rendered public ad page when the crop is absent. This exceeds the crop-only scope. The restricted-tier guard still applies. Found by code inspection, no live Gemini request made. | `backend/app/services/ocr_review_service.py` (`_load_crop_bytes`, `vision_fallback_field`) |
 | Medium | Section persistence writes `calculated_facts_json` as an empty object even with calculated figures in the narrative. Section 1 also has an empty sources array. Heading counts cannot establish source completeness. | `backend/app/services/docx_note_exporter.py` (`_record_section`) |
 | Medium | All 72 fields are flagged mandatory, including 19 noncritical ones. All 29 missing fields entered the mandatory category. Confirm the required set before scoring accuracy. | `backend/app/services/extractor.py`, `backend/app/configs/field_catalog.yaml` |
@@ -21,9 +21,9 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 - `backend/app/services/llm_adapter.py` uses deterministic offline responses by default. Gemini requires explicit configuration. The setting comment mentions OpenAI compatibility but the factory selects only offline or Gemini.
 - `backend/app/services/synthetic_bundle.py` and `backend/app/services/synthetic_rhp_fixture.py` provide separate synthetic test inputs. They have different coverage denominators for field observations.
 - `backend/app/services/scenario_service.py` versions bids. An acknowledgement can remove the provisional-clause blocker. Other blockers still apply. This is a demo workflow, not an authenticated bank approval.
-- `backend/app/services/office_bridge.py` supports LibreOffice and Windows COM. Linux parity checks do not exercise Word field refresh or Windows automation.
+- `backend/app/services/office_bridge.py` supports headless LibreOffice on Linux (`OFFICE_BACKEND=libreoffice`) and `pywin32` Microsoft Office COM on Windows (`OFFICE_BACKEND=auto` -> `"com"`). Linux LibreOffice parity verifies Excel formulas and PDF conversion, but does not exercise Windows Excel `CalculateFullRebuild` or Word COM TOC/bookmark synchronization (verified only on Windows with Office installed).
 - `backend/app/services/financial_engine.py` keeps math deterministic and filters by basis. Spreadsheet parity detects formula divergence but cannot validate a shared incorrect assumption.
-- `backend/app/db/database.py` uses SQLite WAL. Local files and database rows must be retained together for evidence links to work.
+- `backend/app/db/database.py` uses SQLite WAL and `backend/app/config.py` defaults to `auditor.db` under `STORAGE_ROOT` while automatically preserving an existing `tracenote.db` when `auditor.db` is absent. Local files and database rows must be retained together for evidence links to work.
 
 ## Data observations
 

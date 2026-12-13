@@ -1,6 +1,6 @@
 # Architecture in use
 
-13 Dec 2026 · `eca53eb` · [Run and branch](PROGRESS.md)
+13 Dec 2026 · `0de8d6d` (adds `PUBLIC_DEMO_MODE` on top of tested base `eca53eb`) · [Run and branch](PROGRESS.md)
 
 ## Repository through depth two
 
@@ -27,7 +27,9 @@ Tracked source plus this documentation change. Generated files, hidden VCS data 
 
 ## Runtime
 
-React and Vite proxy `/api` to FastAPI. The backend uses SQLAlchemy and SQLite WAL. Files under the configured storage root hold originals, page text, PNGs, crops and export bundles. The default database is `backend/storage/tracenote.db`. The evaluation ran in temporary storage.
+React and Vite proxy `/api` to FastAPI. The backend uses SQLAlchemy and SQLite WAL. Files under the configured storage root hold originals, page text, PNGs, crops and export bundles. The default database is `auditor.db` under `STORAGE_ROOT` (`backend/storage/auditor.db` or `$RAILWAY_VOLUME_MOUNT_PATH/storage`); if `auditor.db` does not exist and `tracenote.db` is present, `backend/app/config.py` preserves `tracenote.db` automatically. The scorecard evaluation ran in temporary storage.
+
+When `PUBLIC_DEMO_MODE=true` (`backend/app/api/public_demo.py`), the API switches to read-only synthetic-only prototype mode: `PublicDemoWriteGuard` rejects all non-`GET/HEAD/OPTIONS` requests under `/api/` with `403 PUBLIC_DEMO_READ_ONLY`, `require_public_demo_case_scope` and `public_case_filter` restrict case endpoints to `is_synthetic_demo` cases with no non-synthetic documents (`404` otherwise), `/api/health` (`public_demo_mode: true`) redacts DB URL/tables/paths/binaries, `/docs`, `/redoc`, and `/openapi.json` are disabled, and `backend/scripts/seed_public_demo.py` seeds the demo in-process.
 
 ## Registered FastAPI routes
 
@@ -99,4 +101,4 @@ scenarios(scenario_id*, deal_id→deals.deal_id, input_mode, lots_or_shares, ass
 - Pillow 13.0.0 handles images. RapidOCR ONNX Runtime 1.4.4 with onnxruntime 1.32.0 ships `ch_PP-OCRv4_det_infer.onnx`, `ch_PP-OCRv4_rec_infer.onnx` and `ch_ppocr_mobile_v2.0_cls_infer.onnx`. Auto selection tries RapidOCR, Tesseract via pytesseract 0.3.13, then optional PaddleOCR. Selection by availability does not guarantee retry on low confidence.
 - `llm_adapter.py` defaults to offline `deterministic-local-v1`. Optional Gemini text and Vision use google-genai 3.9.0 and configured `gemini-2.5-flash`. No external model was called during the scorecard. Decimal calculations, YAML policy evaluation and template export are local.
 - `document_classifier.py` prevents downgrading recognized policy and exposure types. `extractor.py` skips external extraction on `INTERNAL_POLICY` and `RESTRICTED_EXPOSURE`. `llm_adapter.py` rejects both tiers. `ocr_review_service.py` requires a public price-band ad for Vision. Two synthetic documents were isolated locally. This verifies application routing for correctly classified inputs, not user authorization, network isolation or protection from mislabeled uploads.
-- openpyxl and python-docx build the files. This run used headless LibreOffice for recalculation and PDF generation. Windows COM was untested.
+- `openpyxl` and `python-docx` build the files. `backend/app/services/office_bridge.py` (`OFFICE_BACKEND=auto`) selects headless LibreOffice on Linux containers (verified in the Linux scorecard run for workbook recalculation and DOCX->PDF conversion; Word COM TOC/bookmark sync does not run on Linux) and selects `pywin32` Microsoft Excel/Word COM (`"com"` backend: `CalculateFullRebuild` + Word TOC/bookmark sync) on Windows hosts with Office installed (verified in Windows runs).

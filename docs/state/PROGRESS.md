@@ -1,6 +1,6 @@
 # AUditor project status
 
-**13 Dec 2026 UTC** · branch `isourxbh/auditor-proposal-fixes` · tested code `eca53eba2fc8b9338201797a07be59edb5a4dd89` · [PR #2](https://github.com/debugat2am/auditor/pull/2)
+**13 Dec 2026 UTC** · branch `isourxbh/auditor-proposal-fixes` · base `eca53eba2fc8b9338201797a07be59edb5a4dd89` + `0de8d6d` (`PUBLIC_DEMO_MODE`) · [PR #2](https://github.com/debugat2am/auditor/pull/2)
 
 The branch includes the merged PR #1. These results describe this checkout, not the deployed site. All financial evidence is synthetic. The reference deal remains **BLOCKED_POLICY_FAIL**.
 
@@ -31,16 +31,18 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 | M7 policy and scenarios | Partial | Ten provisional checks, scenario forks and binding limits. Clause verification outstanding. |
 | M8 exceptions | Partial | Six report categories. This run exercised three. Mandatory labeling needs review. |
 | M9 exports | Partial | XLSX, DOCX/PDF, exceptions and audit exports generated. Bank templates unavailable. |
-| M10 review | Partial | Overrides, comments, audit and approval checks. Role enforcement and viewer masking outstanding. |
+| M10 review | Partial | Overrides, comments, audit and approval checks. Role enforcement and viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
+| Public demo mode (`0de8d6d`) | Done | Server-side `403` write guard (`PublicDemoWriteGuard`), synthetic-only case scoping (`404`), redacted `/api/health`, disabled OpenAPI docs, `scripts/seed_public_demo.py`, and read-only UI mode. |
 | UI workbench | Partial | React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
 | UI Vision success path | Mocked | Test adapter supplies transcription. Offline requests report unavailable configuration. |
 | Real Tonbo benchmark | Todo | Only an incomplete annotation scaffold and schema are present. |
 
 ## Latest checks
 
-- Linux, Python 3.12.14, `backend/.venv`. From `backend/` run `.venv/bin/python -m pytest -q`. **59 passed** in 255.05 seconds, zero failed or skipped.
+- Linux, Python 3.12.14, `backend/.venv`. From `backend/` run `.venv/bin/python -m pytest -q`. **59 passed** in 255.05 seconds, zero failed or skipped (pre-`0de8d6d` headless LibreOffice run; Word COM TOC/bookmark sync is not available on Linux).
+- Windows, Python 3.13.3 venv (`0de8d6d`): `.venv\Scripts\python.exe -m pytest tests/test_public_demo_mode.py -q` -> **50 passed** in `12.54s` (`109` tests collected across `11` files); pre-`0de8d6d` `eca53eb` full suite passed `59/59` in `231.14s` with Windows Office COM (`com` backend).
 - From `frontend/` run `npm run build`. TypeScript and Vite passed with 1,593 modules transformed.
-- From `backend/` run `.venv/bin/python scripts/run_phase5_evaluation.py` and `.venv/bin/python scripts/measure_rhp_extraction.py --json`. Both completed. Results use different synthetic fixtures.
+- From `backend/` run `.venv/bin/python scripts/run_phase5_evaluation.py` and `.venv/bin/python scripts/measure_rhp_extraction.py --json`. Both completed (Linux LibreOffice: `50.14s`; Windows COM: `56.55s` in-memory `run_synthetic_scorecard()`). Results use different synthetic fixtures.
 - For snapshots retain the scorecard's temporary directory until excerpts are captured. Read `phase5_eval.db` and `storage/exports/<deal>/<run>/` from that same run. Never check in a real deal database or restricted source.
 
 ## Next 24 hours
