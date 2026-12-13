@@ -1,0 +1,32 @@
+# Bugs and decisions
+
+13 Dec 2026 · `eca53eb` · [Results](EVAL_SCORECARD.md) · [Run excerpts](OUTPUT_SNAPSHOTS.md)
+
+## Open defects and risks
+
+Severity reflects impact on a real review. High blocks use with sensitive or decision-critical inputs. Medium affects evidence quality or coverage.
+
+| Severity | Finding and evidence | Exact implementation path |
+|---|---|---|
+| High | Reviewer identity and role come from the request. Seeded roles do not enforce viewer masking or reviewer authority. Keep the prototype on synthetic inputs. | `backend/app/services/override_service.py`, `backend/app/api/routes/phase3.py`, `backend/app/db/init_db.py` |
+| High | Vision can fall back to the entire rendered public ad page when the crop is absent. This exceeds the crop-only scope. The restricted-tier guard still applies. Found by code inspection, no live Gemini request made. | `backend/app/services/ocr_review_service.py` (`_load_crop_bytes`, `vision_fallback_field`) |
+| Medium | Section persistence writes `calculated_facts_json` as an empty object even with calculated figures in the narrative. Section 1 also has an empty sources array. Heading counts cannot establish source completeness. | `backend/app/services/docx_note_exporter.py` (`_record_section`) |
+| Medium | All 72 fields are flagged mandatory, including 19 noncritical ones. All 29 missing fields entered the mandatory category. Confirm the required set before scoring accuracy. | `backend/app/services/extractor.py`, `backend/app/configs/field_catalog.yaml` |
+| Medium | Scanned tables lack the word geometry used for wrapped headers. Multi-line OCR headers and multi-row Objects tables remain coverage gaps. | `backend/app/services/restated_table_parser.py`, `backend/app/services/extractor.py` |
+| Medium | Separate issuer, annual and overall checks use one existing exposure value. Confirm distinct utilization bases and instrument scope before relying on headroom. | `backend/app/services/policy_engine.py`, `backend/app/db/models.py` |
+| Low | The scorecard labels successful ad extraction RapidOCR on Python 3.12 without checking the actual engine. The label can become stale after configuration changes. | `backend/scripts/run_phase5_evaluation.py` |
+
+## Deliberate choices and temporary substitutes
+
+- `backend/app/services/llm_adapter.py` uses deterministic offline responses by default. Gemini requires explicit configuration. The setting comment mentions OpenAI compatibility but the factory selects only offline or Gemini.
+- `backend/app/services/synthetic_bundle.py` and `backend/app/services/synthetic_rhp_fixture.py` provide separate synthetic test inputs. They have different coverage denominators for field observations.
+- `backend/app/services/scenario_service.py` versions bids. An acknowledgement can remove the provisional-clause blocker. Other blockers still apply. This is a demo workflow, not an authenticated bank approval.
+- `backend/app/services/office_bridge.py` supports LibreOffice and Windows COM. Linux parity checks do not exercise Word field refresh or Windows automation.
+- `backend/app/services/financial_engine.py` keeps math deterministic and filters by basis. Spreadsheet parity detects formula divergence but cannot validate a shared incorrect assumption.
+- `backend/app/db/database.py` uses SQLite WAL. Local files and database rows must be retained together for evidence links to work.
+
+## Data observations
+
+**No Tonbo document quirks have been verified.** Only the problem statement, design proposal and an incomplete benchmark are available for context. The real RHP, ads, anchor data, policy, exposure source and bank templates remain outstanding.
+
+The synthetic ad says ₹220 and the exchange notice ₹225. A logged override selects ₹220. The September exposure snapshot predates the October appraisal. Negative numbers in parentheses, stub periods and dual accounting bases belong to the separate test fixture. None of these observations should be attributed to Tonbo.

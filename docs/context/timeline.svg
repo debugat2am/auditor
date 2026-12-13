@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 410" width="1050" height="410" role="img" aria-labelledby="title desc">
+<title id="title">AUreka Hackathon 2026 journey</title>
+<desc id="desc">Transcription of the three complete milestones visible in the supplied screenshot, phases 3 through 5.</desc>
+<style>text{font-family:Arial,sans-serif;fill:#31104e} .phase{font-weight:bold;fill:white;font-size:19px} .name{font-weight:bold;font-size:22px} .date{font-weight:bold;font-size:21px} .body{fill:#332936;font-size:17px}</style>
+<rect width="1050" height="410" rx="18" fill="#fdf9ff"/>
+<text x="32" y="47" font-size="29" font-weight="bold">AUreka 2026 · December milestones</text>
+<g text-anchor="middle">
+<g transform="translate(181 0)">
+<rect x="-150" y="95" width="300" height="256" rx="20" fill="#f5eafa"/>
+<rect x="-63" y="75" width="126" height="40" rx="20" fill="#681487"/>
+<text class="phase" y="101">Phase 3</text>
+<text class="name" y="159">Solution Design</text>
+<text class="date" y="226">3–9 December 2026</text>
+<text class="body" y="267">Ideate and submit<tspan x="0" dy="24">your proposed solution</tspan><tspan x="0" dy="24">against the problem statement.</tspan></text>
+</g>
+<g transform="translate(525 0)">
+<rect x="-150" y="95" width="300" height="256" rx="20" fill="#fff0e3"/>
+<rect x="-63" y="75" width="126" height="40" rx="20" fill="#be4900"/>
+<text class="phase" y="101">Phase 4</text>
+<text class="name" y="147">Solution Deployment<tspan x="0" dy="27">&amp; Submission</tspan></text>
+<text class="date" y="226">11–20 December 2026</text>
+<text class="body" y="267">Develop, refine and<tspan x="0" dy="24">deploy your solution</tspan><tspan x="0" dy="24">against the problem statement.</tspan></text>
+</g>
+<g transform="translate(869 0)">
+<rect x="-150" y="95" width="300" height="256" rx="20" fill="#f5eafa"/>
+<rect x="-63" y="75" width="126" height="40" rx="20" fill="#681487"/>
+<text class="phase" y="101">Phase 5</text>
+<text class="name" y="159">Virtual Presentation</text>
+<text class="date" y="226">22 December 2026</text>
+<text class="body" y="267">Shortlisted teams present<tspan x="0" dy="24">their solutions virtually</tspan><tspan x="0" dy="24">to the evaluation panel.</tspan></text>
+</g></g>
+<text x="32" y="388" font-size="15">Transcribed from the supplied timeline image · Only the three fully visible phases are shown.</text>
+</svg>
