@@ -28,6 +28,7 @@ class HealthResponse(BaseModel):
     configs: dict[str, Any]
     storage: dict[str, Any]
     capabilities: dict[str, Any]
+    public_demo_mode: bool = False
 
 
 class CaseCreate(BaseModel):

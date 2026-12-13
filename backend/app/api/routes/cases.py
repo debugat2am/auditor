@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.public_demo import is_public_demo_mode, public_case_filter
 from app.db.database import get_db
 from app.db.models import (
     AuditEvent,
@@ -110,6 +111,8 @@ def _to_case_summary(deal: Deal, db: Session) -> CaseSummary:
 def list_cases(db: Session = Depends(get_db)) -> list[CaseSummary]:
     """List all IPO appraisal cases ordered newest-first with operational counts."""
     stmt = select(Deal).order_by(Deal.created_at.desc())
+    if is_public_demo_mode():
+        stmt = stmt.where(public_case_filter())
     deals = list(db.execute(stmt).scalars().all())
     return [_to_case_summary(d, db) for d in deals]
 
@@ -164,7 +167,7 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
     existing = (
         db.execute(
             select(Deal)
-            .where(Deal.is_synthetic_demo.is_(True))
+            .where(public_case_filter() if is_public_demo_mode() else Deal.is_synthetic_demo.is_(True))
             .order_by(Deal.created_at.asc())
         )
         .scalars()

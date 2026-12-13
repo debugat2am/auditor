@@ -46,6 +46,7 @@ export function Layout({
   children,
 }: LayoutProps) {
   const apiConnected = health !== null && health.status === "ok";
+  const publicDemo = health?.public_demo_mode === true;
 
   const dealNavItems: Array<{ tab: CaseTab; label: string; icon: ReactNode; stepNum: string }> = [
     { tab: "overview", label: "Deal Workspace", icon: <Activity size={15} />, stepNum: "01" },
@@ -87,16 +88,18 @@ export function Layout({
           </span>
         </button>
 
-        <button
-          type="button"
-          className={`nav-btn ${activeView === "create" ? "active" : ""}`}
-          onClick={() => onNavigate("create")}
-        >
-          <span className="nav-btn-left">
-            <FilePlus2 size={15} />
-            <span>New IPO Case</span>
-          </span>
-        </button>
+        {!publicDemo && (
+          <button
+            type="button"
+            className={`nav-btn ${activeView === "create" ? "active" : ""}`}
+            onClick={() => onNavigate("create")}
+          >
+            <span className="nav-btn-left">
+              <FilePlus2 size={15} />
+              <span>New IPO Case</span>
+            </span>
+          </button>
+        )}
 
         <div className="nav-section-label">
           Appraisal Workflow {selectedCaseName ? "" : "(Open Case)"}
@@ -152,7 +155,18 @@ export function Layout({
           </div>
         </header>
 
-        <main className="content">{children}</main>
+        <main className="content">
+          {publicDemo && (
+            <div className="strip" role="status">
+              <span>
+                <strong>Public read-only demo.</strong> Only the synthetic case <strong>Synthetic Aero Optics Ltd (DEMO)</strong> is
+                shown. Uploads, edits, overrides, scenario approvals, policy verification and export generation are disabled on
+                the server. Do not enter real or confidential information.
+              </span>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

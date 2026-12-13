@@ -46,6 +46,8 @@ export interface HealthResponse {
       restricted_tiers_blocked_externally: string[];
     };
   };
+  /** True when the backend runs with PUBLIC_DEMO_MODE (read-only, synthetic-only, redacted health). */
+  public_demo_mode?: boolean;
 }
 
 export interface PolicyRuleSummary {

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.api.public_demo import is_public_demo_mode, redact_health_payload
 from app.config import CONFIG_DIR, settings
 from app.db.database import get_db
 from app.db.models import PolicyRule, UserRole
@@ -79,7 +80,7 @@ def get_health(db: Session = Depends(get_db)) -> HealthResponse:
     db_ok = journal_mode == "wal" and len(table_names) == 16 and policy_count > 0
     overall_status = "ok" if (db_ok and storage_status["writable"]) else "degraded"
 
-    return HealthResponse(
+    payload = dict(
         status=overall_status,
         app_name=settings.APP_NAME,
         version="0.1.0-phase1",
@@ -106,7 +107,11 @@ def get_health(db: Session = Depends(get_db)) -> HealthResponse:
             "office": office_probe,
             "llm": llm_probe,
         },
+        public_demo_mode=is_public_demo_mode(),
     )
+    if is_public_demo_mode():
+        payload = redact_health_payload(payload)
+    return HealthResponse(**payload)
 
 
 @router.get("/config/policy-rules", response_model=list[PolicyRuleSummary])

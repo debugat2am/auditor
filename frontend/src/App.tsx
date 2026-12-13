@@ -61,7 +61,17 @@ export function App() {
   const handleOpenSyntheticDemo = async () => {
     setLoading(true);
     try {
-      const demo = await apiClient.ensureSyntheticDemo();
+      let demo: CaseDetail;
+      if (health?.public_demo_mode === true) {
+        // Public demo is read-only: open the operator-pre-seeded synthetic case via GETs only.
+        const seeded = (await apiClient.listCases()).find((c) => c.is_synthetic_demo);
+        if (!seeded) {
+          throw new Error("The synthetic demo case has not been seeded on this deployment yet.");
+        }
+        demo = await apiClient.getCaseDetail(seeded.deal_id);
+      } else {
+        demo = await apiClient.ensureSyntheticDemo();
+      }
       await loadBaseline();
       setSelectedDetail(demo);
       setCaseTab("overview");
@@ -99,12 +109,13 @@ export function App() {
           loading={loading}
           onRefresh={() => void loadBaseline()}
           onCreateNew={() => setView("create")}
+          readOnly={health?.public_demo_mode === true}
           onLaunchDemo={() => void handleOpenSyntheticDemo()}
           onOpenCase={(id, tab) => void handleOpenCase(id, tab ?? "overview")}
         />
       )}
 
-      {view === "create" && (
+      {view === "create" && health?.public_demo_mode !== true && (
         <CreateCase
           onCancel={() => setView("dashboard")}
           onSubmit={handleCreateCase}

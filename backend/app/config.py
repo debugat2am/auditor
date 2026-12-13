@@ -40,6 +40,10 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
+    # Public prototype hardening: read-only API, synthetic demo case only, redacted health,
+    # API docs disabled. Leave unset/false for local development and tests.
+    PUBLIC_DEMO_MODE: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

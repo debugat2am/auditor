@@ -93,6 +93,7 @@ Copy `.env.example` to `backend/.env` for local configuration. Never commit `.en
 | `PORT` | Backend / Frontend | `8000` (backend) / `80` (nginx) | HTTP bind port injected dynamically by Railway at runtime |
 | `VITE_API_BASE_URL` | Frontend build | *(empty locally)* | Backend origin baked at Vite build time for cross-origin deployments (e.g. `https://<backend>.up.railway.app`) |
 | `VITE_API_PROXY` | Frontend dev | `http://127.0.0.1:8000` | Local Vite dev-server proxy target for `/api` |
+| `PUBLIC_DEMO_MODE` | Backend | `false` | `true` for any public URL: read-only API (403 on every write; demo case pre-seeded by `scripts/seed_public_demo.py`), only clean synthetic demo cases visible (others 404), redacted `/api/health`, API docs disabled. Leave unset locally |
 
 ---
 
@@ -134,6 +135,60 @@ npm run build
 cd backend
 .\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py
 ```
+
+---
+
+## Public Prototype Deployment (Vercel frontend + Render backend)
+
+A public URL **must** run the backend with `PUBLIC_DEMO_MODE=true`. The backend has no user authentication; demo mode is what keeps a public deployment safe:
+
+- **Read-only API, enforced server-side.** Every `POST/PUT/PATCH/DELETE` under `/api/` returns `403 PUBLIC_DEMO_READ_ONLY` before the request body is read: uploads, case creation, extraction runs, re-OCR / Vision fallback, evaluation, scenario creation/approval, overrides, exception resolution, comments, policy-clause verification and export generation. There are no exceptions (including `POST /api/cases/demo/ensure`); the synthetic demo case is pre-seeded by the operator-only `scripts/seed_public_demo.py` (step 6 below, required).
+- **Synthetic-only scope.** `GET /api/cases` lists, and every `/api/cases/{deal_id}/...` route serves, only cases flagged `is_synthetic_demo` that hold no non-synthetic documents. Anything else answers `404`.
+- **No internal details.** `/api/health` redacts the DB URL, storage root, table names, Python version and Office/OCR binary paths, while keeping the fields the UI shows; `/docs`, `/redoc` and `/openapi.json` are disabled.
+- Human-in-the-loop and confidentiality safeguards are unchanged: policy clauses stay `clause_verified_by_human: false`, and `LLM_PROVIDER` should stay `offline`.
+
+Implementation: [`backend/app/api/public_demo.py`](backend/app/api/public_demo.py); tests: [`backend/tests/test_public_demo_mode.py`](backend/tests/test_public_demo_mode.py).
+
+### Render (backend)
+
+1. **New → Web Service**, connect the repository and branch. **Runtime:** Docker. **Root Directory:** `backend`. **Dockerfile Path:** `./Dockerfile`.
+2. **Instance type:** a paid instance (persistent disks are not available on the free tier; 2 GB RAM recommended for OCR + LibreOffice). Keep **one** instance (SQLite WAL).
+3. **Disks → Add Disk:** mount path `/var/data`, 1–5 GB.
+4. **Health Check Path:** `/api/health`. Do not set `PORT` (Render injects it; the Dockerfile honours it).
+5. **Environment:**
+
+   ```text
+   PUBLIC_DEMO_MODE=true
+   APP_ENV=production
+   STORAGE_ROOT=/var/data/storage
+   DATABASE_URL=sqlite:////var/data/storage/auditor.db
+   LLM_PROVIDER=offline
+   OCR_BACKEND=auto
+   OFFICE_BACKEND=libreoffice
+   CORS_ORIGINS=https://<your-project>.vercel.app
+   ```
+
+   Set `DATABASE_URL` explicitly (four slashes = absolute path): without `RAILWAY_VOLUME_MOUNT_PATH` the default DB location is inside the container image, not on the disk. Do **not** set `GEMINI_API_KEY` / `OPENAI_API_KEY`.
+6. After the first deploy, open the **Shell** tab and seed the demo case plus one export bundle (in-process, not reachable over HTTP; idempotent):
+
+   ```bash
+   python scripts/seed_public_demo.py            # add --force-export to regenerate deliverables
+   ```
+
+### Vercel (frontend)
+
+1. **Add New → Project**, import the repository. **Root Directory:** `frontend`. **Framework Preset:** Vite. **Build Command:** `npm run build`. **Output Directory:** `dist`. **Install Command:** `npm ci`. **Node.js:** 22.x.
+2. **Environment Variables (Production):** `VITE_API_BASE_URL=https://<your-service>.onrender.com` (no trailing slash). It is baked in at build time; redeploy after changing it. Never put secrets in `VITE_*` variables: they ship to the browser.
+3. No rewrites are needed (the app has no client-side routes).
+
+### Wire-up and verification
+
+1. Deploy Render first; copy its URL into Vercel's `VITE_API_BASE_URL`; deploy Vercel.
+2. Put the exact Vercel production origin into Render's `CORS_ORIGINS` and redeploy Render (preview URLs are not matched).
+3. `GET https://<service>.onrender.com/api/health` → `status: ok`, `public_demo_mode: true`, `journal_mode: wal`, `table_count: 16`, redacted paths.
+4. `POST .../api/cases` → `403 PUBLIC_DEMO_READ_ONLY`; `GET .../openapi.json` → `404`.
+5. In the browser: the read-only banner shows, **Open Synthetic Demo** works, the export downloads, and devtools shows no CORS errors.
+6. Restart the Render service and confirm the demo case and export are still present (disk persistence).
 
 ---
 
