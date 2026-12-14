@@ -501,7 +501,8 @@ def reconcile_basis_for_offer_price(by_name: dict[str, list[EffectiveValue]]) ->
     pe_printed = _pick_single(by_name, "pe_ratio_at_cap_printed")
     cap_px = _pick_single(by_name, "price_band_cap")
     fy_eps = sorted((p for p in p_eps if re.fullmatch(r"FY\d{2}", p)))
-    if pe_printed and pe_printed.dec_val is not None and cap_px and cap_px.dec_val and fy_eps:
+    if (pe_printed and pe_printed.is_usable_numeric and cap_px and cap_px.is_usable_numeric and fy_eps
+            and pe_printed.period in {"IPO_OFFER", fy_eps[-1]}):
         eps_latest = p_eps[fy_eps[-1]]
         if eps_latest.dec_val and eps_latest.dec_val > 0:
             with localcontext() as ctx:

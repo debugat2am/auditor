@@ -22,6 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.filing_disclosures import ProspectusDisclosures, basic_cap_multiple, exchange_status
 from app.services.filing_terms import peer_terms, terms
 from app.db.models import (
     AuditEvent,
@@ -682,10 +683,15 @@ def _extract_from_financial_statements(
     return observations
 
 
-def _filing_terms(doc, page, text, specs, section, tables):
+def _filing_terms(doc, page, text, specs, section, tables, disclosures):
     observations = [(name, raw, quote, norm, "IPO_OFFER") for name, raw, quote, norm in terms(doc.doc_type, text)]
-    if doc.doc_type == "RHP":
+    if doc.doc_type in {"RHP", "RHP_ADDENDUM"}:
         observations.extend(peer_terms(text))
+        observations.extend(disclosures.scan(text, page.pdf_page_index))
+    if doc.doc_type == "EXCHANGE_NSE_BSE":
+        observations.extend(exchange_status(text))
+    if doc.doc_type == "PRICE_BAND_AD":
+        observations.extend(basic_cap_multiple(text))
     if doc.doc_type == "ANCHOR_LETTER":
         for table in tables:
             header = " ".join(" ".join(row) for row in table[:10]).lower()
@@ -735,6 +741,8 @@ def _valid_label_value(c):
     if c.field_name == "anchor_investor_names" and c.doc_type not in {"ANCHOR_LETTER", "EXCHANGE_NSE_BSE"}:
         return False
     if c.field_name in invalid and re.search(invalid[c.field_name], c.raw_value or "", re.I):
+        return False
+    if c.field_name == "debt_to_equity" and re.search(r"\bnet\s+debt|\bgearing\b", c.verbatim_quote, re.I):
         return False
     if c.field_name == "net_worth" and re.search(r"debt\s*/|times|\bratio\b", c.verbatim_quote, re.I):
         return False
@@ -1053,6 +1061,7 @@ def run_deal_extraction(
             except Exception:
                 pdf_handle = None
 
+        disclosures = ProspectusDisclosures()
         try:
             for page, page_text in pages_with_text:
                 tables = json.loads(page.tables_json) if page.tables_json else []
@@ -1068,7 +1077,7 @@ def run_deal_extraction(
                         sec_ref,
                     )
 
-                page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables))
+                page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables, disclosures))
                 tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
                 page_cands.extend(tbl_cands)
 
@@ -1093,6 +1102,9 @@ def run_deal_extraction(
                         "object_line_items", "object_amounts_inr", "statutory_auditor", "subsidiaries",
                         "listing_exchange", "listing_date", "allotment_date", "sector_industry",
                         "contingent_liabilities_cr", "contingent_liabilities_nature",
+                        # Explicit corporate governance and legal summary headings can
+                        # sit outside the inferred risk chapter in a long prospectus.
+                        "governance_notes", "material_litigations",
                     })
                 )
         finally:

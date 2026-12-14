@@ -19,8 +19,8 @@ At the end of every major feature, bug fix, or daily test run, update the releva
   - [docs/state/BUGS_AND_DECISIONS.md](docs/state/BUGS_AND_DECISIONS.md) — Open defects/risks, deliberate design choices, and data observations.
   - [docs/state/OUTPUT_SNAPSHOTS.md](docs/state/OUTPUT_SNAPSHOTS.md) — Actual synthetic DB, Exception Report, IC Note Section 3, and Audit CSV snapshots.
 - **Authoritative Specifications & Historical Baselines:**
-  - [docs/context/ps_aureka.pdf](docs/context/ps_aureka.pdf) — Original 4-page UC2 problem statement.
-  - [docs/context/document_12_.pdf](docs/context/document_12_.pdf) — Authoritative 12-page Phase 3 Solution Design proposal (`FINAL_AUREKA_PROPOSAL.pdf`).
+  - `docs/context/ps_aureka.pdf` (local only) — Original 4-page UC2 problem statement.
+  - `docs/context/document_12_.pdf` (local only) — Authoritative 12-page Phase 3 Solution Design proposal (`FINAL_AUREKA_PROPOSAL.pdf`).
   - [docs/context/timeline.svg](docs/context/timeline.svg) — AUreka Hackathon 2026 milestones timeline (Phases 3–5, transcribed from supplied image).
   - [PROPOSAL_CORRECTIONS.md](PROPOSAL_CORRECTIONS.md), [docs/PROPOSAL_ALIGNMENT_STATUS.md](docs/PROPOSAL_ALIGNMENT_STATUS.md), [docs/PHASE2_RHP_ROBUSTNESS.md](docs/PHASE2_RHP_ROBUSTNESS.md), [PHASE5_1_FINAL_HANDOVER.md](PHASE5_1_FINAL_HANDOVER.md).
 

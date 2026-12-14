@@ -1,6 +1,8 @@
 # Bugs and decisions
 
-**14 Dec 2026 update** · [Current results and policy rules](PROGRESS.md) cover 118 passing tests and the segment-specific policy pack. The snapshot below preserves the earlier implementation and results.
+**14 Dec 2026 · `2b2a28f`** · [Current results and policy rules](PROGRESS.md) · [Evaluation](EVAL_SCORECARD.md)
+
+A missing prediction never removes a field from scoring. Exclusions require recorded review evidence. Exchange navigation labels and order limits cannot establish actual subscription demand. Printed net gearing cannot stand in for gross debt-to-equity.
 
 ## Historical snapshot
 
