@@ -6,12 +6,13 @@ import { apiClient } from "../api/client";
 import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface ScenariosViewProps {
+  readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
 }
 
-export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewProps) {
+export function ScenariosView({ readOnly, dealId, summary, onReloadAll }: ScenariosViewProps) {
   const [inputMode, setInputMode] = useState<"SHARES" | "LOTS" | "ALLOTMENT_CR">("ALLOTMENT_CR");
   const [qty, setQty] = useState("5.00");
   const [observedPrice, setObservedPrice] = useState("");
@@ -34,6 +35,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
 
   const handleCreateScenario = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     setBusy(true);
     setMsg(null);
     setErr(null);
@@ -202,7 +204,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
               </div>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
+              <button type="submit" className="btn btn-primary" disabled={readOnly || busy}>
                 <GitBranch size={14} />
                 <span>{hasApprovedScenario ? "Fork Scenario & Re-Evaluate" : "Create Scenario & Re-Evaluate"}</span>
               </button>
@@ -331,7 +333,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                           <button
                             type="button"
                             className="btn btn-primary"
-                            disabled={busy}
+                            disabled={readOnly || busy}
                             onClick={() => void handleApproveScenario(s.scenario_id)}
                           >
                             <CheckCircle2 size={13} />

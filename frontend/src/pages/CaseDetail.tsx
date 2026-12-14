@@ -33,6 +33,7 @@ import type {
 } from "../types/auditor";
 
 interface CaseDetailProps {
+  readOnly: boolean;
   detail: CaseDetail;
   activeTab: CaseTab;
   onTabChange: (tab: CaseTab) => void;
@@ -99,6 +100,7 @@ function fieldStatusClass(valStatus: string): string {
 }
 
 export function CaseDetailView({
+  readOnly,
   detail,
   activeTab,
   onTabChange,
@@ -168,6 +170,7 @@ export function CaseDetailView({
 
   const handleUploadSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (uploadFiles.length === 0) {
       setActionErr("Select one or more PDF, PNG/JPG, CSV, TXT, XLSX or exposure PPTX documents to upload.");
       return;
@@ -313,6 +316,7 @@ export function CaseDetailView({
 
   const handleSubmitOverride = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (!selectedField || !ovValue.trim() || ovReason.trim().length < 3) {
       setActionErr("Provide revised value and mandatory rationale (min 3 characters).");
       return;
@@ -607,7 +611,7 @@ export function CaseDetailView({
                   type="button"
                   className="btn"
                   onClick={() => void handleLoadSyntheticDemo()}
-                  disabled={Boolean(busyMsg)}
+                  disabled={readOnly || Boolean(busyMsg)}
                 >
                   <FileCheck2 size={14} />
                   <span>Load demo documents</span>
@@ -626,6 +630,7 @@ export function CaseDetailView({
                     id="doc-file"
                     className="input"
                     type="file"
+                    disabled={readOnly}
                     multiple
                     accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xlsx,.pptx"
                     onChange={(e) => setUploadFiles(Array.from(e.target.files ?? []))}
@@ -733,7 +738,7 @@ export function CaseDetailView({
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-                <button type="submit" className="btn btn-primary" disabled={Boolean(busyMsg)}>
+                <button type="submit" className="btn btn-primary" disabled={readOnly || Boolean(busyMsg)}>
                   <Upload size={14} />
                   <span>Upload &amp; Index {uploadFiles.length > 1 ? `${uploadFiles.length} Files` : "Document"}</span>
                 </button>
@@ -790,7 +795,7 @@ export function CaseDetailView({
                   onTabChange("extraction");
                   void handleRunExtraction();
                 }}
-                disabled={docs.length === 0 || Boolean(busyMsg)}
+                disabled={readOnly || docs.length === 0 || Boolean(busyMsg)}
               >
                 <Play size={14} />
                 <span>Run Cited Extraction</span>
@@ -990,7 +995,7 @@ export function CaseDetailView({
               type="button"
               className="btn btn-primary"
               onClick={() => void handleRunExtraction()}
-              disabled={docs.length === 0 || Boolean(busyMsg)}
+              disabled={readOnly || docs.length === 0 || Boolean(busyMsg)}
             >
               <FileSearch size={14} />
               <span>Run Cited Extraction</span>
@@ -1079,7 +1084,7 @@ export function CaseDetailView({
                                 if (target) handleSelectField(target);
                               }}
                             >
-                              Inspect &amp; Resolve
+                              {readOnly ? "Inspect" : "Inspect & Resolve"}
                             </button>
                           </td>
                         </tr>
@@ -1240,6 +1245,7 @@ export function CaseDetailView({
                   )}
 
                   <FieldRereadActions
+                    readOnly={readOnly}
                     key={selectedField.field_id}
                     dealId={selectedField.deal_id}
                     fieldId={selectedField.field_id}
@@ -1271,7 +1277,7 @@ export function CaseDetailView({
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={Boolean(busyMsg)}
+                        disabled={readOnly || Boolean(busyMsg)}
                         onClick={() => void handleAcceptInspectedEvidence()}
                       >
                         <CheckCircle2 size={13} />
@@ -1304,6 +1310,7 @@ export function CaseDetailView({
                               key={idx}
                               type="button"
                               className="btn"
+                              disabled={readOnly}
                               onClick={() => {
                                 setOvValue(String(cand.raw_value ?? ""));
                                 setOvUnit(String(cand.raw_unit ?? selectedField.raw_unit ?? ""));
@@ -1349,7 +1356,7 @@ export function CaseDetailView({
                       />
                     </div>
                     <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
-                      <button type="submit" className="btn btn-primary" disabled={Boolean(busyMsg)}>
+                      <button type="submit" className="btn btn-primary" disabled={readOnly || Boolean(busyMsg)}>
                         Save Override &amp; Recalculate
                       </button>
                     </div>
@@ -1363,6 +1370,7 @@ export function CaseDetailView({
 
       {activeTab === "financials" && (
         <FinancialAnalysisView
+          readOnly={readOnly}
           dealId={detail.deal_id}
           summary={phase3Summary}
           onReloadAll={async () => {
@@ -1374,6 +1382,7 @@ export function CaseDetailView({
 
       {activeTab === "policy" && (
         <PolicyReviewView
+          readOnly={readOnly}
           dealId={detail.deal_id}
           summary={phase3Summary}
           onReloadAll={async () => {
@@ -1385,6 +1394,7 @@ export function CaseDetailView({
 
       {activeTab === "scenarios" && (
         <ScenariosView
+          readOnly={readOnly}
           dealId={detail.deal_id}
           summary={phase3Summary}
           onReloadAll={async () => {
@@ -1396,6 +1406,7 @@ export function CaseDetailView({
 
       {activeTab === "exports" && (
         <Phase4Panel
+          readOnly={readOnly}
           dealId={detail.deal_id}
           bundle={exportBundle}
           onBundleGenerated={async (b) => {
@@ -1408,6 +1419,7 @@ export function CaseDetailView({
 
       {activeTab === "audit" && (
         <ReviewAuditView
+          readOnly={readOnly}
           dealId={detail.deal_id}
           auditEvents={auditEvents}
           exceptions={exceptions}

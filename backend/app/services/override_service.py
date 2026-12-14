@@ -123,6 +123,13 @@ def apply_field_override(
 
     # Deterministically recompute financial metrics & policy gates with zero LLM calls
     active_sc = get_latest_scenario(db, deal.deal_id)
+    if deal.status == "APPROVED":
+        deal.status = "AWAITING_REASSESSMENT"
+        deal.approved_by = None
+    if active_sc and active_sc.status == "APPROVED":
+        active_sc.status = "AWAITING_ASSESSMENT"
+        active_sc.approved_by = None
+        active_sc.approved_at = None
     compute_and_store_financial_metrics(db, deal, scenario=active_sc)
     evaluate_policy_compliance(db, deal, scenario=active_sc)
 

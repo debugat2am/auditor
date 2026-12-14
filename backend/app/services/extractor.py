@@ -14,7 +14,7 @@ import json
 import re
 import time
 from pathlib import Path
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.services.filing_disclosures import ProspectusDisclosures, basic_cap_multiple, exchange_status
 from app.services.filing_terms import peer_terms, terms
+from app.services.financial_engine import ACCOUNTING_NUMBER, parse_decimal_safe
 from app.db.models import (
     AuditEvent,
     Deal,
@@ -234,13 +235,14 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
         return val[:280], "TEXT", None, "TEXT"
 
     # Numeric kinds: amount, inr, shares, percent, ratio
-    m = re.search(r"(-?\d[\d,]*(?:\.\d+)?)\s*(%|x|cr\.?|crores?|mn|millions?|lakhs?|shares?)?", cleaned, re.IGNORECASE)
+    m = re.search(
+        rf"({ACCOUNTING_NUMBER}|-?\d[\d,]*(?:\.\d+)?)\s*(%|x|cr\.?|crores?|mn|millions?|lakhs?|shares?)?",
+        cleaned, re.IGNORECASE,
+    )
     if not m:
         return None
-    num_str = m.group(1).replace(",", "")
-    try:
-        dec = Decimal(num_str)
-    except InvalidOperation:
+    dec = parse_decimal_safe(m.group(1))
+    if dec is None:
         return None
 
     unit_token = (m.group(2) or "").lower()
@@ -1291,7 +1293,8 @@ def run_deal_extraction(
             version_tag=deal.active_ver,
         )
     )
-    db.commit()
+    # The caller commits after refreshing dependent metrics and policy checks.
+    db.flush()
 
     coverage = build_coverage_summary(
         stored_fields=stored_fields,

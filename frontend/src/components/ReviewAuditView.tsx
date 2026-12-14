@@ -12,6 +12,7 @@ import type {
 } from "../types/auditor";
 
 interface ReviewAuditViewProps {
+  readOnly: boolean;
   dealId: string;
   auditEvents: AuditEventSummary[];
   exceptions: ExceptionView[];
@@ -23,6 +24,7 @@ interface ReviewAuditViewProps {
 }
 
 export function ReviewAuditView({
+  readOnly,
   dealId,
   auditEvents,
   exceptions,
@@ -63,6 +65,7 @@ export function ReviewAuditView({
 
   const handleResolveException = async (e: FormEvent, statusVal: "RESOLVED" | "ACKNOWLEDGED") => {
     e.preventDefault();
+    if (readOnly) return;
     if (!resolvingId || resolveReason.trim().length < 3) {
       setErr("Provide a rationale (at least 3 characters) before resolving or acknowledging an exception.");
       return;
@@ -88,6 +91,7 @@ export function ReviewAuditView({
 
   const handleAddComment = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (commentText.trim().length < 2) return;
     setBusy(true);
     setErr(null);
@@ -177,14 +181,14 @@ export function ReviewAuditView({
               />
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
+              <button type="submit" className="btn btn-primary" disabled={readOnly || busy}>
                 <CheckCircle2 size={13} />
                 <span>Acknowledge</span>
               </button>
               <button
                 type="button"
                 className="btn"
-                disabled={busy}
+                disabled={readOnly || busy}
                 onClick={(e) => void handleResolveException(e as unknown as FormEvent, "RESOLVED")}
               >
                 <span>Mark Resolved</span>
@@ -241,6 +245,7 @@ export function ReviewAuditView({
                         <button
                           type="button"
                           className="btn"
+                          disabled={readOnly}
                           onClick={() => {
                             setResolvingId(e.exception_id);
                             setResolveReason("");
@@ -314,7 +319,7 @@ export function ReviewAuditView({
                 onChange={(e) => setCommentText(e.target.value)}
                 placeholder="Add audit-logged comment..."
               />
-              <button type="submit" className="btn btn-primary" disabled={busy}>
+              <button type="submit" className="btn btn-primary" disabled={readOnly || busy}>
                 <MessageSquarePlus size={14} />
                 <span>Log</span>
               </button>

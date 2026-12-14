@@ -4,6 +4,7 @@ import { apiClient } from "../api/client";
 import type { ReOcrResult, VisionFallbackResult } from "../types/auditor";
 
 interface Props {
+  readOnly: boolean;
   dealId: string;
   fieldId: string;
   docType?: string | null;
@@ -12,7 +13,7 @@ interface Props {
 }
 
 /** Re-OCR (local, alternate engine) and gated Vision fallback (public price-band ad crops only). */
-export function FieldRereadActions({ dealId, fieldId, docType, confidentiality, onLogged }: Props) {
+export function FieldRereadActions({ readOnly, dealId, fieldId, docType, confidentiality, onLogged }: Props) {
   const [busy, setBusy] = useState<"ocr" | "vision" | null>(null);
   const [ocr, setOcr] = useState<ReOcrResult | null>(null);
   const [vision, setVision] = useState<VisionFallbackResult | null>(null);
@@ -45,13 +46,13 @@ export function FieldRereadActions({ dealId, fieldId, docType, confidentiality, 
     <div className="reread-actions">
       <div className="form-label">Re-read this crop</div>
       <div className="row-gap">
-        <button type="button" className="btn" disabled={busy !== null} onClick={() => void run("ocr")}>
+        <button type="button" className="btn" disabled={readOnly || busy !== null} onClick={() => void run("ocr")}>
           <ScanText size={13} /> <span>{busy === "ocr" ? "Reading…" : "Re-OCR crop"}</span>
         </button>
         <button
           type="button"
           className="btn"
-          disabled={busy !== null || !visionEligible}
+          disabled={readOnly || busy !== null || !visionEligible}
           title={
             visionEligible
               ? "Vision-LLM fallback on this public price-band ad crop. Each use is audit-logged."

@@ -5,12 +5,13 @@ import { apiClient } from "../api/client";
 import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface FinancialAnalysisViewProps {
+  readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
 }
 
-export function FinancialAnalysisView({ dealId, summary, onReloadAll }: FinancialAnalysisViewProps) {
+export function FinancialAnalysisView({ readOnly, dealId, summary, onReloadAll }: FinancialAnalysisViewProps) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -83,7 +84,7 @@ export function FinancialAnalysisView({ dealId, summary, onReloadAll }: Financia
             type="button"
             className="btn btn-primary"
             onClick={() => void handleRecompute()}
-            disabled={busy}
+            disabled={readOnly || busy}
           >
             <Play size={14} />
             <span>{busy ? "Computing..." : "Run Decimal Calculation Engine"}</span>

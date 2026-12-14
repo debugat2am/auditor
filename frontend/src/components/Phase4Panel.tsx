@@ -4,12 +4,13 @@ import { apiClient, apiUrl } from "../api/client";
 import type { ExportBundleSummary } from "../types/auditor";
 
 interface Phase4PanelProps {
+  readOnly: boolean;
   dealId: string;
   bundle: ExportBundleSummary | null;
   onBundleGenerated: (b: ExportBundleSummary) => Promise<void>;
 }
 
-export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelProps) {
+export function Phase4Panel({ readOnly, dealId, bundle, onBundleGenerated }: Phase4PanelProps) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -72,7 +73,7 @@ export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelPr
             Generates all 4 UC2 outputs under one Export Run ID with formula recalculation parity and PDF synchronization.
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => void handleGenerate()} disabled={busy}>
+        <button type="button" className="btn btn-primary" onClick={() => void handleGenerate()} disabled={readOnly || busy}>
           <Play size={14} />
           <span>{busy ? "Generating Export Pack..." : "Generate Synchronized Export Pack"}</span>
         </button>

@@ -5,12 +5,13 @@ import { apiClient } from "../api/client";
 import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface PolicyReviewViewProps {
+  readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
 }
 
-export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewViewProps) {
+export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: PolicyReviewViewProps) {
   const [strictVerify, setStrictVerify] = useState(false);
   const [verifyRuleId, setVerifyRuleId] = useState<string | null>(null);
   const [verifyClauseRef, setVerifyClauseRef] = useState("");
@@ -47,6 +48,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
 
   const handleVerifySubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (!verifyRuleId || verifyClauseRef.trim().length < 2 || verifyReason.trim().length < 3) {
       setErr("Provide an exact verified Policy clause reference and rationale (at least 3 chars).");
       return;
@@ -134,6 +136,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
             <input
               type="checkbox"
               checked={strictVerify}
+              disabled={readOnly}
               onChange={(e) => {
                 setStrictVerify(e.target.checked);
                 void handleRunPolicy(e.target.checked);
@@ -145,7 +148,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
             type="button"
             className="btn btn-primary"
             onClick={() => void handleRunPolicy()}
-            disabled={busy}
+            disabled={readOnly || busy}
           >
             <Play size={14} />
             <span>{busy ? "Evaluating..." : "Run Policy Compliance Engine"}</span>
@@ -191,7 +194,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
               />
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
+              <button type="submit" className="btn btn-primary" disabled={readOnly || busy}>
                 Record Verified Clause
               </button>
               <button type="button" className="btn" onClick={() => setVerifyRuleId(null)}>
@@ -273,6 +276,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                               <button
                                 type="button"
                                 className="btn"
+                                disabled={readOnly}
                                 onClick={() => {
                                   setVerifyRuleId(t.rule_id);
                                   setVerifyClauseRef("");

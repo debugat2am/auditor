@@ -124,6 +124,7 @@ export function App() {
 
       {view === "detail" && selectedDetail && (
         <CaseDetailView
+          readOnly={health?.public_demo_mode === true}
           detail={selectedDetail}
           activeTab={caseTab}
           onTabChange={setCaseTab}

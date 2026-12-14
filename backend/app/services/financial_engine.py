@@ -79,13 +79,19 @@ class EffectiveValue:
         }
 
 
+# Keep accounting signs intact when finding a numeric token inside a labelled value.
+ACCOUNTING_NUMBER = r"\(\s*(?:₹\s*)?-?(?:\d[\d,]*(?:\.\d*)?|\.\d+)\s*%?\s*\)"
+
+
 def parse_decimal_safe(raw: str | None) -> Decimal | None:
     if raw is None:
         return None
     cleaned = str(raw).replace(",", "").strip()
     if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?", cleaned):
         return Decimal(cleaned)
-    m = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+    m = re.search(rf"{ACCOUNTING_NUMBER}|-?\d+(?:\.\d+)?", cleaned)
+    if m and m[0].startswith("("):
+        return Decimal(re.sub(r"[^\d.]", "", m[0])).copy_negate()
     if not m:
         return None
     try:
