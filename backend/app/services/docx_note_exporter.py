@@ -254,6 +254,13 @@ def export_ic_note_docx_and_pdf(
             return [label, "[DATA UNAVAILABLE]", "DATA_UNAVAILABLE", "Missing across SOT"]
         return [label, e.display_text, e.badge, e.citation]
 
+    def _disclosure_rows(label, name):
+        entries = sorted({v.period for v in by_name.get(name, [])})
+        if not entries or entries == ["IPO_OFFER"]:
+            return [_reg_row(label, f"field.{name}")]
+        return [_reg_row(f"{label} · {period.replace('_', ' ').title()}", f"field.{name}.{period}")
+                for period in entries]
+
     doc = docx.Document()
     _enable_update_fields_on_open(doc)
 
@@ -394,7 +401,7 @@ def export_ic_note_docx_and_pdf(
         _reg_row("CIN Number", "field.cin_number"),
         _reg_row("Sector / Industry", "field.sector_industry"),
         _reg_row("Promoters", "field.promoters_list"),
-        _reg_row("Key Product Lines", "field.product_lines"),
+        *_disclosure_rows("Product line", "product_lines"),
         _reg_row("Registered Office", "field.registered_office"),
         _reg_row("Statutory Auditor", "field.statutory_auditor"),
     ]
@@ -437,6 +444,11 @@ def export_ic_note_docx_and_pdf(
                          ("PAT", "pat"), ("Net Worth", "net_worth")):
         for year in years if field in {"revenue_from_operations", "pat"} else years[-1:]:
             fin_rows.append(_reg_row(f"{label} ({year})", f"field.{field}.{year}"))
+    if "calc.reconciled_debt_to_equity" in registry:
+        token = f"field.total_debt.{years[-1]}"
+        if token in registry:
+            fin_rows.append(_reg_row(f"Borrowings ({years[-1]})", token))
+        fin_rows.append(_reg_row(f"Debt / equity ({years[-1]})", "calc.reconciled_debt_to_equity"))
     growth = f"calc.revenue_yoy_growth_{years[-1].lower()}_pct"
     if growth in registry:
         fin_rows.append(_reg_row("Latest Revenue YoY Growth", growth))
@@ -447,7 +459,6 @@ def export_ic_note_docx_and_pdf(
     doc.add_heading(SECTION_TITLES[4], level=1)
     s5_text = _bind(
         "Issuer-Stated Positioning & Market Snapshots (neutrally framed without endorsement): "
-        "Product lines described by the issuer cover {{field.product_lines}}. "
         "Anchor shares reported: {{field.anchor_total_shares}}; Total QIB subscription: {{field.qib_subscription_times}}. "
         "Indicative Grey Market Premium (if supplied): {{field.indicative_gmp_snapshot}} (UNOFFICIAL & INDICATIVE ONLY — excluded from valuation and policy gates)."
     )
@@ -456,7 +467,10 @@ def export_ic_note_docx_and_pdf(
         _reg_row("Anchor Total Shares", "field.anchor_total_shares"),
         _reg_row("Anchor Amount (INR Cr)", "field.anchor_amount_inr"),
         _reg_row("Total Subscription (x)", "field.total_subscription_times"),
-        _reg_row("Issue Status", "field.issue_status"),
+        _reg_row("Issue Status at capture", "field.issue_status"),
+        _reg_row("QIB subscription (x)", "field.qib_subscription_times"),
+        _reg_row("NII subscription (x)", "field.nii_subscription_times"),
+        _reg_row("Retail subscription (x)", "field.rii_subscription_times"),
     ]
     _add_styled_table(doc, ["Market / Anchor Item", "Value", "Tag", "Source Citation"], s5_rows, [1.8, 1.8, 1.0, 2.2])
     _record_section(5, SECTION_TITLES[4], s5_text, s5_rows)
@@ -464,8 +478,9 @@ def export_ic_note_docx_and_pdf(
     # -------- Section 6 --------
     doc.add_heading(SECTION_TITLES[5], level=1)
     s6_rows = [
-        _reg_row("Top Quantified Risk Factors", "field.top_quantified_risks"),
-        _reg_row("Material Litigations", "field.material_litigations"),
+        *_disclosure_rows("Quantified risk", "top_quantified_risks"),
+        *_disclosure_rows("Material litigation", "material_litigations"),
+        _reg_row("Governance statement", "field.governance_notes"),
         _reg_row("Statutory / Regulatory Flags", "field.statutory_regulatory_flags"),
         _reg_row("Credit Rating Grade", "field.credit_rating_grade"),
         _reg_row("Rating Agency & Outlook", "field.credit_rating_agency_outlook"),
@@ -486,6 +501,7 @@ def export_ic_note_docx_and_pdf(
         _reg_row("Post-Issue MCap (Cap)", "calc.post_issue_mcap_cap_cr"),
         _reg_row("Implied P/E (Cap)", "calc.implied_pe_cap"),
         _reg_row("First reported peer P/E", "field.peer_pe_ratio"),
+        _reg_row("Peer EV / EBITDA", "field.peer_ev_ebitda"),
     ]
     if "calc.pre_offer_eps" in registry:
         s7_rows.append(_reg_row("EPS on pre-offer shares", "calc.pre_offer_eps"))

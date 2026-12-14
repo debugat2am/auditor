@@ -168,7 +168,9 @@ def export_ipo_working_xlsx(
         return None
 
     def _disp_or_tag(fname: str) -> str | float:
-        ev = _ev(fname)
+        return _display_value(_ev(fname))
+
+    def _display_value(ev) -> str | float:
         if not ev or ev.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
             return "[DATA UNAVAILABLE]"
         if ev.val_status == "CONFLICTING":
@@ -499,11 +501,30 @@ def export_ipo_working_xlsx(
         ("statutory_regulatory_flags", "OFFICIAL_FILING", "Regulatory disclosures"),
         ("total_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
         ("qib_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
-        ("issue_status", "EXCHANGE_OFFICIAL", "Exchange status"),
+        ("nii_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
+        ("rii_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
+        ("peer_ev_ebitda", "PEER_COMPARISON", "Do not substitute P/E"),
+        ("issue_status", "EXCHANGE_OFFICIAL", "Status at capture"),
+        ("product_lines", "OFFICIAL_FILING", "Issuer categories"),
+        ("governance_notes", "OFFICIAL_FILING", "Issuer statement"),
+        ("fiscal_period_labels", "OFFICIAL_FILING", "Statement columns"),
+        ("working_capital_days", "OFFICIAL_FILING", "Days"),
+        ("anchor_terms_summary", "OFFICIAL_FILING", "Anchor lock-in"),
+        ("pe_ratio_at_cap_printed", "OFFICIAL_FILING", "Basic EPS"),
         ("indicative_gmp_snapshot", "UNOFFICIAL_INDICATIVE_ONLY", "EXCLUDED FROM ALL MATH & POLICY CHECKS"),
     ]
-    for idx_r, (fname, cls_tag, g_note) in enumerate(market_fields, start=6):
-        _write_table_row(ws5, idx_r, [fname, _disp_or_tag(fname), cls_tag, _src(fname)[0], g_note])
+    ws5.column_dimensions["A"].width = 32
+    ws5.column_dimensions["B"].width = 75
+    ws5.column_dimensions["D"].width = 44
+    idx_r = 6
+    for fname, cls_tag, g_note in market_fields:
+        entries = sorted(by_name.get(fname, []), key=lambda item: item.period)
+        for entry in entries or [None]:
+            note = f"{g_note} ({entry.period})" if entry and entry.period != "IPO_OFFER" else g_note
+            source = entry.source_desc if entry else "[DATA UNAVAILABLE]"
+            _write_table_row(ws5, idx_r, [fname, _display_value(entry), cls_tag, source, note],
+                             is_override=bool(entry and entry.is_overridden), text_only=True)
+            idx_r += 1
 
     # ---------------- 06_Anchor_&_Exposure ----------------
     _style_title_block(ws6, deal, "06 · Anchor Book, Internal Exposure Snapshot & Active Bid Scenario", 5)
