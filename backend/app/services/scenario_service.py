@@ -50,6 +50,20 @@ def get_latest_scenario(db: Session, deal_id: str, scenario_id: str | None = Non
     )
 
 
+def reassess_after_input_change(db: Session, deal: Deal) -> None:
+    """Invalidate current approvals and refresh checks in the caller's transaction."""
+    active_sc = get_latest_scenario(db, deal.deal_id)
+    if deal.status == "APPROVED":
+        deal.status = "AWAITING_REASSESSMENT"
+        deal.approved_by = None
+    if active_sc and active_sc.status == "APPROVED":
+        active_sc.status = "AWAITING_ASSESSMENT"
+        active_sc.approved_by = None
+        active_sc.approved_at = None
+    compute_and_store_financial_metrics(db, deal, scenario=active_sc)
+    evaluate_policy_compliance(db, deal, scenario=active_sc)
+
+
 def _compute_bid_quantities(
     db: Session,
     deal_id: str,

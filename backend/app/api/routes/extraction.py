@@ -28,10 +28,8 @@ from app.schemas.extraction import (
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
 from app.services.extractor import build_coverage_summary, run_deal_extraction
-from app.services.financial_engine import compute_and_store_financial_metrics
 from app.services.ocr_review_service import re_ocr_field, vision_fallback_field
-from app.services.policy_engine import evaluate_policy_compliance
-from app.services.scenario_service import get_latest_scenario
+from app.services.scenario_service import reassess_after_input_change
 
 router = APIRouter(prefix="/api/cases/{deal_id}", tags=["extraction"])
 
@@ -144,9 +142,7 @@ def execute_extraction(
         confidence_threshold=req.confidence_threshold,
         actor_id=req.actor_id,
     )
-    scenario = get_latest_scenario(db, deal_id)
-    compute_and_store_financial_metrics(db, deal, scenario=scenario)
-    evaluate_policy_compliance(db, deal, scenario=scenario)
+    reassess_after_input_change(db, deal)
     # Recalculation can clear derived-field exceptions or add policy exceptions.
     exceptions = db.scalars(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)).all()
     out["coverage"]["open_exceptions_count"] = sum(e.resolution_status == "OPEN" for e in exceptions)

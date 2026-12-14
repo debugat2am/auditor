@@ -236,7 +236,7 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
 
     # Numeric kinds: amount, inr, shares, percent, ratio
     m = re.search(
-        rf"({ACCOUNTING_NUMBER}|-?\d[\d,]*(?:\.\d+)?)\s*(%|x|cr\.?|crores?|mn|millions?|lakhs?|shares?)?",
+        rf"({ACCOUNTING_NUMBER}|-?\d[\d,]*(?:\.\d+)?)\s*(?P<unit>%|x|crores?|cr\.?|mn|millions?|lakhs?|shares?)?",
         cleaned, re.IGNORECASE,
     )
     if not m:
@@ -245,7 +245,7 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
     if dec is None:
         return None
 
-    unit_token = (m.group(2) or "").lower()
+    unit_token = (m["inner_unit"] or m["unit"] or "").lower()
     lower_line = f"{cleaned} {page_text[:1200]}".lower()
 
     if kind == "amount":
@@ -918,7 +918,7 @@ def run_deal_extraction(
     confidence_threshold: float | None = None,
     actor_id: str = "analyst_default",
 ) -> dict[str, Any]:
-    """Execute end-to-end cited extraction, conflict detection, and coverage calculation."""
+    """Flush extraction results. The caller refreshes assessments and commits the transaction."""
     started = time.perf_counter()
     threshold = (
         confidence_threshold
