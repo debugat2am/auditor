@@ -1,12 +1,31 @@
 # AUditor project status
 
+**14 Dec 2026 · tested revision `e8a4f9e`** · [Evaluation](EVAL_SCORECARD.md) · [Policy configuration](../../backend/app/configs/policy_rules.yaml)
+
+The backend passed **118/118 tests** with `python -m pytest -q` on Linux using LibreOffice. The frontend passed `npm run build`. The nine-document offline run matched **30/30** Python and workbook checks, including the guard against annualizing a partial year. All ten note headings survived PDF conversion. Coverage and approval remain separate from formula parity.
+
+## Current behavior
+
+- The 89-field catalog includes optional fields. Extraction keeps fiscal periods, accounting bases and share denominators separate. Missing annual amounts remain blank. Offer totals show gross and employee-adjusted amounts.
+- Mainboard rules PC-01 through PC-08 and PC-10 have reviewed clause references. PC-01 requires an issuer rating. PC-04 needs eligible float after exclusions. PC-08 and PC-10 evaluate subscriptions against prior audited net worth. PC-07 remains a post-listing condition before acquisition.
+- The SME configuration uses two profitable years, a two-year track record, at least 20% eligible float, ownership below 5% and 1.5% single and aggregate subscription limits. Legal checks, default history, conflicts and approvals still need human evidence.
+- PC-09 stays in manual review until an annual envelope is documented. Missing exposure balances remain unknown. Approval remains blocked if a pre-committee check requires review.
+
+## Remaining work
+
+Separate missing evidence from parser misses. Verify mandatory values against independently reviewed annotations before publishing an accuracy figure. Keep source documents, raw outputs and comparison reports outside Git.
+
+## Historical synthetic baseline
+
+The following section records the earlier synthetic evaluation and its original action items.
+
 **13 Dec 2026 UTC** · branch `isourxbh/auditor-proposal-fixes` · base `eca53eba2fc8b9338201797a07be59edb5a4dd89` + `0de8d6d` (`PUBLIC_DEMO_MODE`) · [PR #2](https://github.com/debugat2am/auditor/pull/2)
 
 The branch includes the merged PR #1. These results describe this checkout, not the deployed site. All financial evidence is synthetic. The reference deal remains **BLOCKED_POLICY_FAIL**.
 
 [Architecture](ARCHITECTURE_ACTUAL.md) · [Evaluation](EVAL_SCORECARD.md) · [Defects and decisions](BUGS_AND_DECISIONS.md) · [Outputs](OUTPUT_SNAPSHOTS.md)
 
-## Gates
+### Gates
 
 Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timeline transcription](../context/timeline.svg) shows Phase 4 on 10–20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
 
@@ -16,7 +35,7 @@ Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timel
 | G2 · Freeze · 18 Dec | Open | Coverage and parity run. No verified freeze or clean Tonbo run. Synthetic deal still has 12 open critical exceptions. |
 | G3 · Verification · 19 Dec | Blocked | Tests include SME and six-step demo workflows. Real L1–L6, token costs and timed baseline are absent. |
 
-## Implementation
+### Implementation
 
 Done means exercised for the stated synthetic scope. Partial means a concrete gap remains. Mocked denotes a test double. Todo denotes no working implementation.
 
@@ -37,7 +56,7 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 | UI Vision success path | Mocked | Test adapter supplies transcription. Offline requests report unavailable configuration. |
 | Real Tonbo benchmark | Todo | Only an incomplete annotation scaffold and schema are present. |
 
-## Latest checks
+### Latest checks
 
 - Linux, Python 3.12.14, `backend/.venv`. From `backend/` run `.venv/bin/python -m pytest -q`. **59 passed** in 255.05 seconds, zero failed or skipped (pre-`0de8d6d` headless LibreOffice run; Word COM TOC/bookmark sync is not available on Linux).
 - Windows, Python 3.13.3 venv (`0de8d6d`): `.venv\Scripts\python.exe -m pytest tests/test_public_demo_mode.py -q` -> **50 passed** in `12.54s` (`109` tests collected across `11` files); pre-`0de8d6d` `eca53eb` full suite passed `59/59` in `231.14s` with Windows Office COM (`com` backend).
@@ -45,13 +64,13 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 - From `backend/` run `.venv/bin/python scripts/run_phase5_evaluation.py` and `.venv/bin/python scripts/measure_rhp_extraction.py --json`. Both completed (Linux LibreOffice: `50.14s`; Windows COM: `56.55s` in-memory `run_synthetic_scorecard()`). Results use different synthetic fixtures.
 - For snapshots retain the scorecard's temporary directory until excerpts are captured. Read `phase5_eval.db` and `storage/exports/<deal>/<run>/` from that same run. Never check in a real deal database or restricted source.
 
-## Next 24 hours
+### Next 24 hours
 
 1. Confirm authorized access to the RHP, ads, anchor files, bank templates and redacted inputs. Keep confidential files outside Git.
 2. Agree the mandatory-field denominator and compare cited values with verified golden annotations when available. Preserve missing vs zero.
 3. Test Vision with real public ad crops after authorization. Missing and full-page crops now trigger audited refusals.
 4. Rehearse the correction and blocked-approval flow in the browser. Record a comparable manual baseline for productivity.
 
-## Reference materials
+### Reference materials
 
 [UC2 problem statement](../context/ps_aureka.pdf) · [Phase 3 submission](../context/document_12_.pdf) · [Timeline, redrawn from the supplied image](../context/timeline.svg)

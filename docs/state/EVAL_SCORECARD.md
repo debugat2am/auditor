@@ -1,5 +1,9 @@
 # UC2 evaluation scorecard
 
+**14 Dec 2026 update** · [Current results and policy rules](PROGRESS.md) cover 118 passing tests and the segment-specific policy pack. The snapshot below preserves the earlier implementation and results.
+
+## Historical snapshot
+
 13 Dec 2026 · `eca53eb` · [UC2 page 4](../context/ps_aureka.pdf) · [Evidence](OUTPUT_SNAPSHOTS.md)
 
 Synthetic Benchmark Aero Ltd, extraction `run-34d6686c90`, export `exp-cd8bf66456`. The offline scorecard ran in 50.14 seconds on Linux Python 3.12.14 with headless LibreOffice (recalculation and PDF conversion only; Word COM TOC/bookmark sync requires Windows Office COM, separately verified on Windows `eca53eb` in `56.55s` with `"backend": "com"`, `16/16` parity, and `10/10` headings). Commit `0de8d6d` also added `50/50` passing `PUBLIC_DEMO_MODE` tests (`backend/tests/test_public_demo_mode.py`). There is no independently labeled Tonbo set. No weighted score can be justified.

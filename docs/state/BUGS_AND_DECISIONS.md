@@ -1,5 +1,9 @@
 # Bugs and decisions
 
+**14 Dec 2026 update** · [Current results and policy rules](PROGRESS.md) cover 118 passing tests and the segment-specific policy pack. The snapshot below preserves the earlier implementation and results.
+
+## Historical snapshot
+
 13 Dec 2026 · `eca53eb` / `0de8d6d` · [Results](EVAL_SCORECARD.md) · [Run excerpts](OUTPUT_SNAPSHOTS.md)
 
 ## Open defects and risks
