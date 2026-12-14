@@ -169,7 +169,7 @@ export function CaseDetailView({
   const handleUploadSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (uploadFiles.length === 0) {
-      setActionErr("Select one or more PDF, PNG/JPG, CSV, TXT, or XLSX documents to upload.");
+      setActionErr("Select one or more PDF, PNG/JPG, CSV, TXT, XLSX or exposure PPTX documents to upload.");
       return;
     }
     setActionErr(null);
@@ -201,7 +201,7 @@ export function CaseDetailView({
           version_dt: uploadDate,
           source_owner: uploadOwner,
           supersedes_doc_id: uploadFiles.length === 1 && supersedesId ? supersedesId : undefined,
-          is_synthetic_doc: detail.is_synthetic_demo,
+          is_synthetic_doc: false,
           allow_ocr: allowOcr,
         });
         okCount += 1;
@@ -464,7 +464,8 @@ export function CaseDetailView({
       {activeTab === "overview" && (
         <div>
           <DisclaimerStrip id="case-overview">
-            <strong>Synthetic data only:</strong> this workspace (<span className="mono">{detail.issuer_name}</span>) runs on hypothetical test documents. Never cite these figures as Tonbo Imaging or AU Bank data. Policy clauses stay <em>provisional</em> until the Day-1 sources are verified.
+            {detail.is_synthetic_demo && <strong>Synthetic demonstration. </strong>}
+            Check the source evidence and verify provisional policy clauses before approval.
           </DisclaimerStrip>
 
           <div className={`card hero-card ${heroBlocked ? "blocked" : ""}`}>
@@ -600,7 +601,7 @@ export function CaseDetailView({
         <div>
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title">Multi-Document Ingestion Vault (PyMuPDF + pdfplumber + RapidOCR)</h2>
+              <h2 className="card-title">Document vault</h2>
               {detail.is_synthetic_demo && (
                 <button
                   type="button"
@@ -609,23 +610,24 @@ export function CaseDetailView({
                   disabled={Boolean(busyMsg)}
                 >
                   <FileCheck2 size={14} />
-                  <span>Load Synthetic 5-Doc Test Packet</span>
+                  <span>Load demo documents</span>
                 </button>
               )}
             </div>
 
+            <p className="stat-detail">Exposure slides stay local. Editable text and tables appear in the preview. Review percentage limits separately from rupee balances.</p>
             <form onSubmit={handleUploadSubmit}>
               <div className="form-grid">
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-file">
-                    Select One or Multiple Documents (.pdf, .png, .jpg, .csv, .txt, .xlsx) *
+                    Documents · PDF, PNG, JPG, CSV, TXT, XLSX or exposure PPTX
                   </label>
                   <input
                     id="doc-file"
                     className="input"
                     type="file"
                     multiple
-                    accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xlsx"
+                    accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xlsx,.pptx"
                     onChange={(e) => setUploadFiles(Array.from(e.target.files ?? []))}
                   />
                   {uploadFiles.length > 0 && (
@@ -797,7 +799,7 @@ export function CaseDetailView({
 
             {docs.length === 0 ? (
               <div className="banner" style={{ marginBottom: 0 }}>
-                No documents uploaded yet. Select PDF/CSV/image files above{detail.is_synthetic_demo ? " or click Load Synthetic 5-Doc Test Packet" : ""}.
+                No documents uploaded yet. Select PDF/CSV/image files above{detail.is_synthetic_demo ? " or click Load demo documents" : ""}.
               </div>
             ) : (
               <div className="table-wrap">
@@ -891,7 +893,7 @@ export function CaseDetailView({
                       className={`btn ${activePageIdx === p.pdf_page_index ? "btn-primary" : ""}`}
                       onClick={() => setActivePageIdx(p.pdf_page_index)}
                     >
-                      PDF p.{p.pdf_page_index}
+                      Page {p.pdf_page_index}
                       {p.printed_page_label ? ` / Pr.${p.printed_page_label}` : ""}
                     </button>
                   ))}
@@ -903,7 +905,7 @@ export function CaseDetailView({
                   <div>
                     <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
                       <span className="pill">
-                        [{selectedDocDetail.doc_type}, PDF p.{currentPage.pdf_page_index} / Pr. p.{" "}
+                        [{selectedDocDetail.doc_type}, Page {currentPage.pdf_page_index} / Pr. p.{" "}
                         {currentPage.printed_page_label ?? "N/A"}]
                       </span>
                       <span className={`pill ${currentPage.ocr_used ? "pill-dark" : ""}`}>
@@ -947,6 +949,7 @@ export function CaseDetailView({
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
               <select
                 className="select"
+                aria-label="Filter by domain"
                 value={domainFilter}
                 onChange={(e) => setDomainFilter(e.target.value)}
               >
@@ -960,6 +963,7 @@ export function CaseDetailView({
 
               <select
                 className="select"
+                aria-label="Filter by field status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
@@ -1130,7 +1134,10 @@ export function CaseDetailView({
                                   }}
                                 >
                                   <td className="mono" style={{ fontSize: 12 }}>
-                                    <strong>{f.field_name}</strong>
+                                    <button type="button" className="field-link" aria-pressed={isSelected}
+                                      onClick={(event) => { event.stopPropagation(); handleSelectField(f); }}>
+                                      {f.field_name}
+                                    </button>
                                     {f.is_mandatory && (
                                       <div style={{ fontSize: 10, color: "#52525b" }}>{f.missing_severity}</div>
                                     )}

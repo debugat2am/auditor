@@ -695,6 +695,11 @@ def _ingest_local_exposure_snapshot(
             k, v = line.split(":", 1)
             kv.setdefault(k.strip().lower(), v.strip())
 
+    # A slide of regulatory percentages cannot establish rupee balances or a snapshot date.
+    if doc.file_name.lower().endswith(".pptx") and not any(
+        kv.get(key) for key in ("existing_shares", "existing_exposure_cr", "issuer_limit_cr", "annual_limit_cr", "overall_limit_cr")
+    ):
+        return
     as_of = kv.get("as_of_date") or doc.version_dt or deal.appraisal_as_of_date
     sector = kv.get("sector_group_tag") or kv.get("sector") or "UNSPECIFIED"
 

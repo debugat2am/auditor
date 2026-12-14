@@ -16,6 +16,14 @@
 4. Open **Policy Checks**. In the reference run the market-cap check fails and the case shows **BLOCKED_POLICY_FAIL**. Correcting the price does not clear the independent policy failure.
 5. In **Reports & Exports**, generate the bundle. Inspect the working XLSX, draft IC note in DOCX/PDF, exception report and audit files from the same run. A public read-only demo serves its pre-generated files.
 
+## Adjust the workspace
+
+Open **Context** in the top bar to switch between light and dark appearance, adjust density, enlarge text, increase contrast, reduce motion or hide the sidebar for focused review. Preferences stay in the current browser. Press **Escape** to close the panel or use **Reset** for the defaults.
+
+## Review local source documents
+
+Create a separate IPO case for source documents and keep the LLM provider offline for confidential materials. Upload files under **Documents**. The policy scan and capital-market exposure slides receive restricted classifications. PowerPoint intake supports editable slide text and tables and shows a text preview. Use a PDF for image-only slides. Check the exposure date and units before using the figures. Percentage limits require a verified base before they can be expressed in rupees.
+
 ## Run locally
 
 ### Docker Compose

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, FilePlus2, Play, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArrowRight, FilePlus2, Play, RefreshCw, FolderOpen, GitBranch, ClipboardList, Search, ShieldCheck } from "lucide-react";
 import { StatusPill } from "../components/StatusPill";
-import { DisclaimerStrip } from "../components/DisclaimerStrip";
+
 import type { CaseTab } from "../components/Layout";
 import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/auditor";
 
@@ -60,30 +60,25 @@ export function Dashboard({
         <div>
           <h1 className="page-title">Deal portfolio</h1>
           <p className="page-subtitle">
-            AUditor UC2 Decision-Support Workbench · Public filing citation extraction, deterministic Python Decimal math, configurable policy checks, versioned scenarios, and synchronized XLSX/DOCX/PDF/Audit deliverables.
+            Track IPO appraisals, evidence gaps and review decisions.
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button type="button" className="btn" onClick={onRefresh} disabled={loading}>
+          <button type="button" className="btn" title="Refresh portfolio" aria-label="Refresh portfolio" onClick={onRefresh} disabled={loading}>
             <RefreshCw size={14} />
-            <span>Refresh</span>
           </button>
           <button type="button" className="btn" onClick={onLaunchDemo} disabled={loading}>
             <Play size={14} />
-            <span>Open Synthetic Demo</span>
+            <span>Open synthetic demo</span>
           </button>
           {!readOnly && (
             <button type="button" className="btn btn-primary" onClick={onCreateNew} disabled={loading}>
               <FilePlus2 size={14} />
-              <span>New IPO Case</span>
+              <span>New IPO case</span>
             </button>
           )}
         </div>
       </div>
-
-      <DisclaimerStrip id="dashboard">
-        <strong>Synthetic data only.</strong> The real AU Bank policy, exposure summary and Tonbo RHP are not in this workspace; every result here runs on <strong>Synthetic Aero Optics Ltd (DEMO)</strong>. Policy clauses stay provisional until verified.
-      </DisclaimerStrip>
 
       {healthError && (
         <div className="banner banner-critical">
@@ -91,43 +86,34 @@ export function Dashboard({
         </div>
       )}
 
-      <div className="grid-3">
-        <div className="card hero-card" style={{ marginBottom: 0 }}>
-          <div className="card-title">Cases in portfolio</div>
-          <div className="stat-value tabular">{cases.length}</div>
-          <div className="stat-detail">{cases.filter((c) => c.is_synthetic_demo).length} synthetic demo</div>
-        </div>
-        <div className={`card hero-card ${totalConflicts > 0 ? "blocked" : ""}`} style={{ marginBottom: 0 }}>
-          <div className="card-title">Open conflicts needing a decision</div>
-          <div className="stat-value tabular">{totalConflicts}</div>
-          <div className="stat-detail">{totalOpen} open exceptions across all deals</div>
-        </div>
-        <div className="card hero-card" style={{ marginBottom: 0 }}>
-          <div className="card-title">Next action</div>
-          <div className="stat-detail" style={{ margin: "6px 0 10px" }}>
-            {cases.length === 0 ? "Open the synthetic demo or start a new IPO case." : "Open a deal below; its workspace shows the blocking items first."}
+      <div className="grid-3 metrics">
+        {[
+          { label: "Appraisal cases", count: cases.length, icon: FolderOpen },
+          { label: "Open conflicts", count: totalConflicts, icon: GitBranch },
+          { label: "Open exceptions", count: totalOpen, icon: ClipboardList },
+        ].map(({ label, count, icon: Icon }) => (
+          <div className="card metric" key={label}>
+            <span className="metric-icon"><Icon size={21} /></span>
+            <div><div className="stat-detail">{label}</div><div className="stat-value">{count}</div></div>
           </div>
-          <button type="button" className="btn btn-cta" onClick={cases.length === 0 || readOnly ? onLaunchDemo : onCreateNew}>
-            {cases.length === 0 || readOnly ? "Open synthetic demo" : "New IPO case"}
-          </button>
-        </div>
+        ))}
       </div>
 
       <div className="card">
         <div className="card-header" style={{ flexWrap: "wrap", gap: 10 }}>
           <h2 className="card-title">
-            Active IPO Appraisal Cases ({filteredCases.length} of {cases.length})
+            IPO cases <span className="pill pill-info">{filteredCases.length}</span>
           </h2>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <input
-              className="input mono"
+              className="input" aria-label="Search cases"
               style={{ width: 220, padding: "6px 10px" }}
-              placeholder="Search issuer, ID, status..."
+              placeholder="Search issuer, ID or status"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
             <select
-              className="select"
+              className="select" aria-label="Filter cases"
               style={{ padding: "6px 10px" }}
               value={scopeFilter}
               onChange={(e) => setScopeFilter(e.target.value as "ALL" | "SYNTHETIC" | "NON_SYNTHETIC")}
@@ -140,10 +126,14 @@ export function Dashboard({
         </div>
 
         {filteredCases.length === 0 ? (
-          <div className="banner" style={{ marginBottom: 0 }}>
-            {cases.length === 0
-              ? "No IPO appraisal cases created yet. Click 'Open Synthetic Demo' to launch Synthetic Aero Optics Ltd (DEMO), or click 'New IPO Case' to start from uploaded PDFs."
-              : "No cases match the current search/filter criteria."}
+          <div className="empty-cases">
+            {cases.length ? <Search size={26} /> : <FolderOpen size={28} />}
+            <h3>{loading ? "Loading cases…" : cases.length ? "No matching cases" : "No cases yet"}</h3>
+            {cases.length ? (
+              <button className="btn" onClick={() => { setSearch(""); setScopeFilter("ALL"); }}>Clear filters</button>
+            ) : (
+              <span>{readOnly ? "The demo case is awaiting setup." : "Start a new IPO case or explore the synthetic demo."}</span>
+            )}
           </div>
         ) : (
           <div className="table-wrap">
@@ -226,14 +216,11 @@ export function Dashboard({
         )}
       </div>
 
-      <div className="card">
+      <div className="card rules">
         <div className="card-header">
-          <h2 className="card-title">
-            Seeded UC2 Policy Rule Pack ({policyRules.length} Rules)
-          </h2>
-          <span className="pill pill-warn">
-            <ShieldAlert size={12} />
-            Pending AU Bank policy reconciliation
+          <h2 className="card-title"><ShieldCheck size={18} /> Policy rules</h2>
+          <span className="pill pill-info">
+            {policyRules.filter(rule => rule.verified).length} of {policyRules.length} verified
           </span>
         </div>
         <div className="table-wrap">
@@ -242,10 +229,10 @@ export function Dashboard({
               <tr>
                 <th>Rule ID</th>
                 <th>Lifecycle Stage</th>
-                <th>Clause Ref</th>
+                <th>Clause</th>
                 <th>Verification</th>
                 <th>Threshold / Limit</th>
-                <th>UC2 Specification Summary</th>
+                <th>Requirement</th>
               </tr>
             </thead>
             <tbody>
@@ -254,10 +241,10 @@ export function Dashboard({
                   <td className="mono">
                     <strong>{rule.rule_id}</strong>
                   </td>
-                  <td className="mono">{rule.lifecycle_stage}</td>
-                  <td className="mono" style={{ fontSize: 12 }}>{rule.clause_ref}</td>
+                  <td className="mono">{rule.lifecycle_stage === "PRE_IC" ? "Pre-IC" : "Post-listing"}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>{rule.verified ? rule.clause_ref : "Pending"}</td>
                   <td>
-                    <StatusPill code={rule.verified ? "PASS" : "PENDING_POLICY_VERIFICATION"} label={rule.verified ? "Verified" : "Clause not yet verified"} />
+                    <StatusPill code={rule.verified ? "PASS" : "PENDING_POLICY_VERIFICATION"} label={rule.verified ? "Verified" : "Provisional"} />
                   </td>
                   <td className="mono">{rule.threshold_expr || "Manual Review"}</td>
                   <td>{rule.uc2_verbatim_rule}</td>
