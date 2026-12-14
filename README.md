@@ -18,7 +18,7 @@
 
 ## Adjust the workspace
 
-Open **Context** in the top bar to switch between light and dark appearance, adjust density, enlarge text, increase contrast, reduce motion or hide the sidebar for focused review. Preferences stay in the current browser. Press **Escape** to close the panel or use **Reset** for the defaults.
+Open **Display** in the top bar to switch between light and dark appearance, adjust density, scale text from 80% to 150% or hide the sidebar for focused review. Preferences stay in the current browser. Press **Escape** to close the panel or use **Reset** for the defaults.
 
 ## Review local source documents
 
@@ -74,7 +74,7 @@ The browser holds the token in memory while the case view is open. API clients s
 | Stage | Implementation | Output |
 | --- | --- | --- |
 | Intake and evidence | FastAPI, SQLite WAL, SHA-256 deduplication, PyMuPDF, pdfplumber and local OCR | Versioned documents, page text, images and citation crops |
-| Extraction and reconciliation | A provisional 72-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
+| Extraction and reconciliation | A provisional 83-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
 | Financials and policy | Python Decimal calculations, ten YAML rules and versioned bid scenarios | Metrics, headroom, blockers and the evidence behind each decision |
 | Export and review | openpyxl, python-docx, LibreOffice or Office COM, and audit records | Workbook recalculation checks, IC note, exceptions and export manifest |
 

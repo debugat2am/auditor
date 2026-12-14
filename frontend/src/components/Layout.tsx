@@ -1,4 +1,4 @@
-import { ContextPanel } from "./ContextPanel";
+import { DisplayPanel } from "./DisplayPanel";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   Activity, FileCheck2, Menu, ChevronRight,
@@ -148,7 +148,7 @@ export function Layout({
               {item.icon}
               <span>{item.label}</span>
             </span>
-            <span className="mono" style={{ fontSize: 10, opacity: 0.75 }}>
+            <span className="mono" style={{ fontSize: "0.625rem", opacity: 0.75 }}>
               {item.stepNum}
             </span>
           </button>
@@ -169,7 +169,7 @@ export function Layout({
             <span role="status" className={apiConnected && !healthError ? "connection online" : "connection"}>
               {healthError ? "Offline" : apiConnected ? "Connected" : health ? "Degraded" : "Connecting"}
             </span>
-            <ContextPanel />
+            <DisplayPanel />
           </div>
         </header>
         <main className="content" id="workspace" tabIndex={-1}>

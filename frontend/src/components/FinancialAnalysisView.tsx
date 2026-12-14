@@ -63,7 +63,7 @@ export function FinancialAnalysisView({ dealId, summary, onReloadAll }: Financia
           <div className="card-header">
             <span className="card-title">Arithmetic Precision &amp; Parity</span>
           </div>
-          <div className="stat-value mono" style={{ fontSize: 16 }}>
+          <div className="stat-value mono" style={{ fontSize: "1rem" }}>
             Decimal(prec=28)
           </div>
           <div className="stat-detail">
@@ -124,20 +124,20 @@ export function FinancialAnalysisView({ dealId, summary, onReloadAll }: Financia
                       <tr>
                         <td className="mono">
                           <strong>{m.metric_code}</strong>
-                          <div style={{ fontSize: 11, color: "#52525b" }}>{m.formula_variant}</div>
+                          <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>{m.formula_variant}</div>
                         </td>
                         <td className="mono tabular">
                           <strong>{m.rounded_display_str ?? "N/A"}</strong>{" "}
                           <span style={{ color: "#52525b" }}>{m.unit}</span>
                         </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
+                        <td className="mono" style={{ fontSize: "0.6875rem" }}>
                           {m.unrounded_dec_str ?? "N/A (Blocked)"}
                         </td>
                         <td className="mono">{m.period}</td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           {m.excel_cell ?? "—"}
                         </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
+                        <td className="mono" style={{ fontSize: "0.6875rem" }}>
                           {m.formula}
                         </td>
                         <td>

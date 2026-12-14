@@ -20,6 +20,7 @@ class CatalogFieldSpec:
     unit: str
     target_chapter: str
     indicative_only: bool = False
+    mandatory: bool = True
 
 
 def _load_yaml(filename: str) -> dict[str, Any]:
@@ -50,6 +51,7 @@ def get_field_catalog() -> list[CatalogFieldSpec]:
                     severity=str(item.get("severity", "CRITICAL")),
                     unit=str(item.get("unit", "TEXT")),
                     target_chapter=chapter,
+                    mandatory=bool(item.get("mandatory", True)),
                     indicative_only=bool(item.get("indicative_only", False)),
                 )
             )

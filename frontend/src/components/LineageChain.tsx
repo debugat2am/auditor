@@ -13,7 +13,7 @@ export function LineageChain({ dealId, calcId }: { dealId: string; calcId: strin
   if (err) return <div className="inline-error">{err}</div>;
   if (!data) return <div className="stat-detail">Loading lineage…</div>;
   return (
-    <ol className="lineage" style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.6 }}>
+    <ol className="lineage" style={{ margin: 0, paddingLeft: 18, fontSize: "0.75rem", lineHeight: 1.6 }}>
       <li>
         <strong>Source &amp; extracted values</strong>
         {data.inputs.length === 0 && <div className="stat-detail">No cited inputs (guarded metric).</div>}

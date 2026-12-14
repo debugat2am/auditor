@@ -215,7 +215,7 @@ export function ReviewAuditView({
               <tbody>
                 {exceptions.map((e) => (
                   <tr key={e.exception_id}>
-                    <td className="mono" style={{ fontSize: 12 }}>
+                    <td className="mono" style={{ fontSize: "0.75rem" }}>
                       <strong title={e.category}>{humanLabel(e.category)}</strong>
                       <div style={{ color: "#52525b" }}>{e.exception_id}</div>
                     </td>
@@ -225,7 +225,7 @@ export function ReviewAuditView({
                     <td>
                       <StatusPill code={e.resolution_status === "OPEN" ? "PENDING" : "RESOLVED"} label={humanLabel(e.resolution_status)} />
                     </td>
-                    <td style={{ fontSize: 12 }}>{e.trigger_detail}</td>
+                    <td style={{ fontSize: "0.75rem" }}>{e.trigger_detail}</td>
                     <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                       {e.linked_entity_type === "FIELD" && e.resolution_status === "OPEN" && (
                         <button
@@ -284,10 +284,10 @@ export function ReviewAuditView({
                       <td className="mono">
                         <strong>{o.field_name}</strong>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ fontSize: "0.75rem" }}>
                         {o.original_value ?? "None"} -&gt; <strong>{o.revised_value}</strong> ({o.revised_unit})
                       </td>
-                      <td style={{ fontSize: 12 }}>
+                      <td style={{ fontSize: "0.75rem" }}>
                         <div className="mono">
                           {o.user_id} ({o.reviewer_role})
                         </div>
@@ -328,10 +328,10 @@ export function ReviewAuditView({
                 border: "1px solid #e4e4e7",
                 borderRadius: 6,
                 marginBottom: 6,
-                fontSize: 12,
+                fontSize: "0.75rem",
               }}
             >
-              <div className="mono" style={{ fontSize: 11, color: "#52525b" }}>
+              <div className="mono" style={{ fontSize: "0.6875rem", color: "#52525b" }}>
                 {c.user_id} · {new Date(c.created_at).toISOString()}
               </div>
               <div style={{ marginTop: 2 }}>{c.comment_text}</div>
@@ -393,21 +393,21 @@ export function ReviewAuditView({
                 return (
                   <Fragment key={ev.event_id}>
                     <tr>
-                      <td className="mono" style={{ fontSize: 11 }}>
+                      <td className="mono" style={{ fontSize: "0.6875rem" }}>
                         <div>{new Date(ev.ts).toISOString()}</div>
                         <div style={{ color: "#52525b" }}>{ev.event_id}</div>
                       </td>
                       <td>
                         <span className="pill pill-dark">{ev.action_type}</span>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ fontSize: "0.75rem" }}>
                         {ev.actor_id} ({ev.role})
                         <div style={{ color: "#52525b" }}>{ev.version_tag}</div>
                       </td>
-                      <td className="mono" style={{ fontSize: 11 }}>
+                      <td className="mono" style={{ fontSize: "0.6875rem" }}>
                         {ev.source_ref ?? "—"}
                       </td>
-                      <td style={{ fontSize: 12 }}>{ev.reason ?? "—"}</td>
+                      <td style={{ fontSize: "0.75rem" }}>{ev.reason ?? "—"}</td>
                       <td style={{ textAlign: "right" }}>
                         {(ev.before_json || ev.after_json) && (
                           <button

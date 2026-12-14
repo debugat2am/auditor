@@ -149,6 +149,7 @@ class DocumentParser:
                         if cleaned_rows:
                             cleaned_tables.append(cleaned_rows)
                     plumber_tables_by_page[idx] = cleaned_tables
+                    p_page.close()  # Release per-page layout caches on long prospectuses.
         except Exception as exc:
             fitz_doc.close()
             raise CorruptedDocumentError(f"pdfplumber validation failed: {exc}") from exc
@@ -161,9 +162,12 @@ class DocumentParser:
                 digital_text = (page.get_text("text") or "").strip()
                 tables = plumber_tables_by_page.get(page_num, [])
 
+                # Some scanned adverts carry a corrupt font layer made of control bytes.
+                digital_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", digital_text).strip()
                 is_scanned = len(digital_text) < self.min_digital_chars
                 render_dpi = self.ocr_dpi if is_scanned else self.digital_dpi
-                scale = render_dpi / 72.0
+                # Bound pixel memory for full broadsheet newspaper pages.
+                scale = min(render_dpi / 72.0, 4200 / max(page.rect.width, page.rect.height))
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
                 png_bytes = pix.tobytes("png")
 

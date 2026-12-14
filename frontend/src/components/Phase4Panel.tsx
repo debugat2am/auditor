@@ -65,7 +65,7 @@ export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelPr
 
       <div className="page-header" style={{ marginBottom: 14 }}>
         <div>
-          <h2 className="page-title" style={{ fontSize: 17 }}>
+          <h2 className="page-title" style={{ fontSize: "1.0625rem" }}>
             Synchronized Deliverable Bundle (XLSX, DOCX, PDF, Exception Report &amp; Audit Trail)
           </h2>
           <p className="page-subtitle">
@@ -204,14 +204,14 @@ export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelPr
                   <tbody>
                     {bundle.excel_parity.parity_checks.map((p, idx) => (
                       <tr key={idx}>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           <strong>{String(p.metric_code)}</strong>
                           <div>{String(p.excel_cell)}</div>
                         </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
+                        <td className="mono" style={{ fontSize: "0.6875rem" }}>
                           {String(p.python_unrounded ?? "N/A")}
                         </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
+                        <td className="mono" style={{ fontSize: "0.6875rem" }}>
                           {String(p.excel_evaluated ?? "None")}
                         </td>
                         <td>

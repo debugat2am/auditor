@@ -491,7 +491,7 @@ export function CaseDetailView({
           <div className="grid-3">
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-title">Appraisal Cut-Off &amp; Ownership</div>
-              <div className="stat-value mono" style={{ fontSize: 16 }}>
+              <div className="stat-value mono" style={{ fontSize: "1rem" }}>
                 {detail.prepared_by}
               </div>
               <div className="stat-detail">
@@ -514,7 +514,7 @@ export function CaseDetailView({
 
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-title">Policy Gate &amp; Deliverables</div>
-              <div className="stat-value" style={{ fontSize: 15 }}>
+              <div className="stat-value" style={{ fontSize: "0.9375rem" }}>
                 <StatusPill code={phase3Summary?.overall_clearance_status ?? detail.policy_gate_status} />
               </div>
               <div className="stat-detail">
@@ -586,8 +586,8 @@ export function CaseDetailView({
                       label={{ done: "Done", blocked: "Blocked", review: "Needs review", pending: "Not started" }[s.state as string]}
                     />
                   </div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: "#09090b" }}>{s.step}</div>
-                  <div className="mono" style={{ fontSize: 11, color: "#52525b", marginTop: 4 }}>
+                  <div style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#09090b" }}>{s.step}</div>
+                  <div className="mono" style={{ fontSize: "0.6875rem", color: "#52525b", marginTop: 4 }}>
                     {s.statusText}
                   </div>
                 </button>
@@ -631,7 +631,7 @@ export function CaseDetailView({
                     onChange={(e) => setUploadFiles(Array.from(e.target.files ?? []))}
                   />
                   {uploadFiles.length > 0 && (
-                    <div className="mono" style={{ fontSize: 11, color: "#52525b" }}>
+                    <div className="mono" style={{ fontSize: "0.6875rem", color: "#52525b" }}>
                       {uploadFiles.length} file(s) queued: {uploadFiles.map((f) => f.name).join(", ")}
                     </div>
                   )}
@@ -771,7 +771,7 @@ export function CaseDetailView({
                           </span>
                         </td>
                         <td className="mono">{item.sha256Prefix ?? "—"}</td>
-                        <td style={{ fontSize: 12 }}>{item.detail}</td>
+                        <td style={{ fontSize: "0.75rem" }}>{item.detail}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -820,7 +820,7 @@ export function CaseDetailView({
                     {docs.map((d) => (
                       <tr key={d.doc_id} style={{ opacity: d.is_active ? 1 : 0.6 }}>
                         <td>
-                          <div className="mono" style={{ fontSize: 11 }}>{d.doc_id}</div>
+                          <div className="mono" style={{ fontSize: "0.6875rem" }}>{d.doc_id}</div>
                           <strong>{d.file_name}</strong>
                           {d.is_synthetic_doc && (
                             <span className="pill pill-warn" style={{ marginLeft: 6 }}>
@@ -828,14 +828,14 @@ export function CaseDetailView({
                             </span>
                           )}
                           {d.supersedes_doc_id && (
-                            <div style={{ fontSize: 11, color: "#52525b" }} className="mono">
+                            <div style={{ fontSize: "0.6875rem", color: "#52525b" }} className="mono">
                               Supersedes: {d.supersedes_doc_id}
                             </div>
                           )}
                         </td>
                         <td>
                           <span className="pill">{d.doc_type}</span>
-                          <div style={{ fontSize: 11, marginTop: 4 }} className="mono">
+                          <div style={{ fontSize: "0.6875rem", marginTop: 4 }} className="mono">
                             Tier {d.source_tier}
                           </div>
                         </td>
@@ -844,12 +844,12 @@ export function CaseDetailView({
                             {d.confidentiality}
                           </span>
                           {d.local_only_isolated && (
-                            <div style={{ fontSize: 11, color: "#09090b", marginTop: 3 }}>
+                            <div style={{ fontSize: "0.6875rem", color: "#09090b", marginTop: 3 }}>
                               100% Local Only (No LLM)
                             </div>
                           )}
                         </td>
-                        <td className="mono" style={{ fontSize: 11 }} title={d.sha256}>
+                        <td className="mono" style={{ fontSize: "0.6875rem" }} title={d.sha256}>
                           {d.sha256.slice(0, 16)}…
                         </td>
                         <td className="mono tabular">
@@ -942,7 +942,7 @@ export function CaseDetailView({
       {activeTab === "extraction" && (
         <div>
           <DisclaimerStrip id="case-extraction">
-            <strong>Provisional catalog:</strong> {coverage?.catalog_reconciliation_notice ?? `Fields follow the provisional ${coverage?.total_catalog_fields ?? 72}-field catalog pending Day-1 reconciliation.`} Missing fields stay flagged [DATA UNAVAILABLE]; conflicts need an explicit reviewer choice; every override keeps the original evidence.
+            <strong>Field catalog:</strong> {coverage?.catalog_reconciliation_notice ?? "Source fields follow the detailed data dictionary."} Missing fields stay flagged [DATA UNAVAILABLE]; conflicts need an explicit reviewer choice; every override keeps the original evidence.
           </DisclaimerStrip>
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
@@ -1056,7 +1056,7 @@ export function CaseDetailView({
                           <td>
                             <div style={{ fontWeight: 600 }}>{e.trigger_detail}</div>
                             {e.conflict_candidates.length > 0 && (
-                              <ul style={{ margin: "6px 0 0 16px", padding: 0, fontSize: 12 }} className="mono">
+                              <ul style={{ margin: "6px 0 0 16px", padding: 0, fontSize: "0.75rem" }} className="mono">
                                 {e.conflict_candidates.map((cand, idx) => (
                                   <li key={idx}>
                                     [{String(cand.doc_type ?? "")} · {String(cand.doc_name ?? "")} · PDF p.
@@ -1106,8 +1106,8 @@ export function CaseDetailView({
                   return (
                     <div key={domName} className="card" style={{ padding: 0, overflow: "hidden" }}>
                       <div className="domain-header">
-                        <strong style={{ fontSize: 13 }}>{DOMAIN_LABELS[domName] ?? domName}</strong>
-                        <span className="mono" style={{ fontSize: 11, color: "#52525b" }}>
+                        <strong style={{ fontSize: "0.8125rem" }}>{DOMAIN_LABELS[domName] ?? domName}</strong>
+                        <span className="mono" style={{ fontSize: "0.6875rem", color: "#52525b" }}>
                           {popCnt}/{domFields.length} populated
                         </span>
                       </div>
@@ -1133,20 +1133,20 @@ export function CaseDetailView({
                                     background: isSelected ? "#f4f4f5" : undefined,
                                   }}
                                 >
-                                  <td className="mono" style={{ fontSize: 12 }}>
+                                  <td className="mono" style={{ fontSize: "0.75rem" }}>
                                     <button type="button" className="field-link" aria-pressed={isSelected}
                                       onClick={(event) => { event.stopPropagation(); handleSelectField(f); }}>
                                       {f.field_name}
                                     </button>
                                     {f.is_mandatory && (
-                                      <div style={{ fontSize: 10, color: "#52525b" }}>{f.missing_severity}</div>
+                                      <div style={{ fontSize: "0.625rem", color: "#52525b" }}>{f.missing_severity}</div>
                                     )}
                                   </td>
-                                  <td className="mono" style={{ fontSize: 12 }}>
+                                  <td className="mono" style={{ fontSize: "0.75rem" }}>
                                     {f.override_value ? (
                                       <span>
                                         <strong>{f.override_value}</strong> {f.override_unit}
-                                        <div style={{ fontSize: 11, color: "#52525b" }}>Orig: {f.raw_value ?? "None"}</div>
+                                        <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>Orig: {f.raw_value ?? "None"}</div>
                                       </span>
                                     ) : f.raw_value ? (
                                       <span>
@@ -1157,7 +1157,7 @@ export function CaseDetailView({
                                       <span style={{ color: "#3f3f46", fontWeight: 600 }}>[DATA UNAVAILABLE]</span>
                                     )}
                                   </td>
-                                  <td style={{ fontSize: 11 }} className="mono">
+                                  <td style={{ fontSize: "0.6875rem" }} className="mono">
                                     <div>
                                       {f.period} · {f.acct_basis}
                                     </div>
@@ -1192,12 +1192,12 @@ export function CaseDetailView({
                   Select any field row on the left to inspect its source document, PDF page number, verbatim supporting quote, PNG crop, and submit verified acceptance or manual override with rationale.
                 </div>
               ) : (
-                <div style={{ fontSize: 13 }}>
+                <div style={{ fontSize: "0.8125rem" }}>
                   <div style={{ marginBottom: 10 }}>
-                    <div className="mono" style={{ fontSize: 15, fontWeight: 700 }}>
+                    <div className="mono" style={{ fontSize: "0.9375rem", fontWeight: 700 }}>
                       {selectedField.field_name}
                     </div>
-                    <div style={{ color: "#52525b", fontSize: 12 }} className="mono">
+                    <div style={{ color: "#52525b", fontSize: "0.75rem" }} className="mono">
                       Doc: {selectedField.doc_name ?? "None"} ({selectedField.doc_id ?? "—"})
                       <br />
                       Page: PDF p.{selectedField.pdf_page_index ?? "—"} / Pr.{" "}

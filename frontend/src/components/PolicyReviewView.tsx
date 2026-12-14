@@ -95,7 +95,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
             <span className="card-title">Overall IC Policy Gate</span>
             <ShieldCheck size={15} />
           </div>
-          <div className="stat-value" style={{ fontSize: 15 }}>
+          <div className="stat-value" style={{ fontSize: "0.9375rem" }}>
             <span
               className={`pill ${
                 clearance.startsWith("READY")
@@ -118,7 +118,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
           <div className="card-header">
             <span className="card-title">Stage A / Stage B Separation</span>
           </div>
-          <div className="stat-value mono" style={{ fontSize: 16 }}>
+          <div className="stat-value mono" style={{ fontSize: "1rem" }}>
             {preIcTests.length} Pre-IC · {postListingTests.length} Post-Listing
           </div>
           <div className="stat-detail">
@@ -130,7 +130,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
           <div className="card-header">
             <span className="card-title">Policy Evaluation Mode</span>
           </div>
-          <label className="checkbox-row" style={{ marginBottom: 10, fontSize: 12 }}>
+          <label className="checkbox-row" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
             <input
               type="checkbox"
               checked={strictVerify}
@@ -159,7 +159,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
             <h2 className="card-title">Approval Blockers Requiring Resolution ({blockers.length})</h2>
             <span className="pill pill-err">AUTO-BLOCKED</span>
           </div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.8125rem", lineHeight: 1.6 }}>
             {blockers.map((b, i) => (
               <li key={i}>{b}</li>
             ))}
@@ -233,32 +233,32 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                       <tr>
                         <td>
                           <strong className="mono">{t.rule_id}</strong>
-                          <div style={{ fontSize: 11, color: "#52525b" }}>{t.lifecycle_stage}</div>
+                          <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>{t.lifecycle_stage}</div>
                         </td>
-                        <td style={{ fontSize: 12 }}>
+                        <td style={{ fontSize: "0.75rem" }}>
                           <span className={`pill ${t.is_provisional_rule ? "pill-warn" : "pill-dark"}`}>
                             {t.is_provisional_rule ? "PROVISIONAL ASSUMPTION" : "VERIFIED POLICY"}
                           </span>
-                          <div className="mono" style={{ marginTop: 4, fontSize: 11 }}>
+                          <div className="mono" style={{ marginTop: 4, fontSize: "0.6875rem" }}>
                             {t.policy_clause}
                           </div>
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           {t.threshold}
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           <strong>{t.actual_val ?? "—"}</strong>
                           {t.headroom && <div style={{ color: "#52525b" }}>HR: {t.headroom}</div>}
                         </td>
                         <td>
                           <StatusPill code={t.status_4state === "PASS" && t.auto_blocked_flag ? "MANUAL_REVIEW" : t.status_4state} />
                           {t.auto_blocked_flag && (
-                            <div className="mono" style={{ fontSize: 10, marginTop: 3, fontWeight: 700 }}>
+                            <div className="mono" style={{ fontSize: "0.625rem", marginTop: 3, fontWeight: 700 }}>
                               BLOCKED FOR APPROVAL
                             </div>
                           )}
                         </td>
-                        <td style={{ fontSize: 12 }}>{t.explanation}</td>
+                        <td style={{ fontSize: "0.75rem" }}>{t.explanation}</td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                             <button

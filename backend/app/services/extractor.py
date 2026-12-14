@@ -62,6 +62,17 @@ from app.services.section_index import SectionIndex, build_section_index
 # Deterministic alias & regex rules mapped cleanly to field_catalog.yaml keys.
 # Each entry: (field_name, [label_patterns], extraction_kind)
 LABEL_PATTERNS: list[tuple[str, list[str], str]] = [
+    ("listing_exchange", [r"listing (?:exchange|proposed)", r"stock exchanges?"], "text"),
+    ("fresh_issue_amount_cr", [r"fresh issue amount"], "amount"),
+    ("ofs_amount_cr", [r"(?:offer for sale|ofs) amount"], "amount"),
+    ("listing_date", [r"(?:tentative )?listing date"], "date"),
+    ("allotment_date", [r"(?:shares? )?allotment date"], "date"),
+    ("employee_discount_per_share", [r"employee discount per (?:equity )?share"], "inr"),
+    ("diluted_eps", [r"diluted eps", r"diluted earnings per share"], "inr"),
+    ("contingent_liabilities_cr", [r"total contingent liabilities"], "amount"),
+    ("contingent_liabilities_nature", [r"nature of contingent liabilities"], "text"),
+    ("subscription_timestamp", [r"subscription as (?:of|on)"], "text"),
+    ("anchor_scheme_count", [r"(?:number of )?mutual fund schemes"], "count"),
     ("issuer_legal_name", [r"issuer\s+(?:legal\s+)?name", r"name\s+of\s+(?:the\s+)?company", r"company\s+name"], "text"),
     ("cin_number", [r"\bcin\b", r"corporate\s+identity\s+number"], "cin"),
     ("sector_industry", [r"sector\s*/\s*industry", r"industry\s+classification", r"sector"], "text"),
@@ -249,6 +260,9 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
 
     if kind == "inr":
         return m.group(1).strip(), "INR", str(dec), "INR"
+
+    if kind == "count" and dec >= 0 and dec == dec.to_integral_value():
+        return m.group(1).strip(), "COUNT", str(int(dec)), "COUNT"
 
     if kind == "shares":
         raw_u = "SHARES"
@@ -1044,7 +1058,7 @@ def run_deal_extraction(
             field_name=sel.field_name,
             domain=sel.domain,
             sot_domain=sel.sot_domain,
-            is_mandatory=sel.is_mandatory,
+            is_mandatory=spec_map[sel.field_name].mandatory,
             missing_severity=sel.missing_severity,
             raw_value=sel.raw_value,
             raw_unit=sel.raw_unit,
@@ -1115,7 +1129,7 @@ def run_deal_extraction(
             field_name=spec.name,
             domain=spec.domain,
             sot_domain=get_domain_to_sot_route(spec.domain),
-            is_mandatory=True,
+            is_mandatory=spec.mandatory,
             missing_severity=spec.severity,
             raw_value=None,
             raw_unit=spec.unit,
@@ -1135,6 +1149,9 @@ def run_deal_extraction(
         )
         db.add(row)
         stored_fields.append(row)
+
+        if not spec.mandatory:
+            continue
 
         exc = ExceptionRecord(
             exception_id=f"exc-{uuid4().hex[:10]}",
@@ -1240,8 +1257,8 @@ def build_coverage_summary(
             catalog_raw.get("reconciled_with_detailed_data_doc", False)
         ),
         "catalog_reconciliation_notice": (
-            "Provisional 72-field initial target (60-80 range) pending Day-1 reconciliation with "
-            "Detailed Data Document, Sample templates, and AU Bank Investment Policy."
+            f"{total_catalog} source fields mapped against the detailed dictionary and templates. "
+            "Derived metrics and policy decisions are tracked separately. Mandatory scope awaits confirmation."
         ),
         "total_catalog_fields": total_catalog,
         "critical_catalog_fields": critical_catalog,

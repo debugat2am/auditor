@@ -179,7 +179,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
             <span className="card-title">IC Clearance Gate</span>
             <ShieldCheck size={15} />
           </div>
-          <div className="stat-value" style={{ fontSize: 16 }}>
+          <div className="stat-value" style={{ fontSize: "1rem" }}>
             <span
               className={`pill ${
                 summary?.overall_clearance_status.startsWith("READY")
@@ -203,7 +203,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
             <span className="card-title">Active Bid Scenario</span>
             <GitBranch size={15} />
           </div>
-          <div className="stat-value mono" style={{ fontSize: 16 }}>
+          <div className="stat-value mono" style={{ fontSize: "1rem" }}>
             {summary?.active_scenario
               ? `v${summary.active_scenario.scenario_ver} · ${summary.active_scenario.status}`
               : "No Bid Scenario"}
@@ -257,7 +257,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
               Active IC Clearance Blockers ({summary.clearance_blockers.length})
             </h2>
           </div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: "0.8125rem", lineHeight: 1.6 }}>
             {summary.clearance_blockers.map((b, i) => (
               <li key={i}>{b}</li>
             ))}
@@ -409,7 +409,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                     onChange={(e) => setApproveReason(e.target.value)}
                   />
                 </div>
-                <label className="checkbox-row" style={{ marginTop: 8, fontSize: 12 }}>
+                <label className="checkbox-row" style={{ marginTop: 8, fontSize: "0.75rem" }}>
                   <input
                     type="checkbox"
                     checked={ackProvisional}
@@ -435,13 +435,13 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                         <td className="mono">
                           <strong>v{s.scenario_ver}</strong>
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           ₹{s.proposed_allotment_cr} Cr
                           <div>
                             {s.proposed_shares_calc} sh @ ₹{s.assumed_price_inr}
                           </div>
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           {s.post_cutoff_mvmt}
                           {s.post_cutoff_mvmt_cr ? ` (${s.post_cutoff_mvmt_cr} Cr)` : ""}
                         </td>
@@ -458,7 +458,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                             {s.status}
                           </span>
                           {s.approved_by && (
-                            <div style={{ fontSize: 11, color: "#64748b" }}>by {s.approved_by}</div>
+                            <div style={{ fontSize: "0.6875rem", color: "#64748b" }}>by {s.approved_by}</div>
                           )}
                         </td>
                         <td style={{ textAlign: "right" }}>
@@ -551,9 +551,9 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                 <tr key={t.test_id}>
                   <td>
                     <strong className="mono">{t.rule_id}</strong>
-                    <div style={{ fontSize: 11, color: "#64748b" }}>{t.lifecycle_stage}</div>
+                    <div style={{ fontSize: "0.6875rem", color: "#64748b" }}>{t.lifecycle_stage}</div>
                   </td>
-                  <td style={{ fontSize: 12 }}>
+                  <td style={{ fontSize: "0.75rem" }}>
                     <span className={`pill ${t.is_provisional_rule ? "pill-warn" : "pill-dark"}`}>
                       {t.is_provisional_rule ? "PROVISIONAL" : "VERIFIED"}
                     </span>
@@ -561,17 +561,17 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                       {t.policy_clause}
                     </div>
                   </td>
-                  <td className="mono" style={{ fontSize: 12 }}>
+                  <td className="mono" style={{ fontSize: "0.75rem" }}>
                     {t.threshold}
                   </td>
-                  <td className="mono" style={{ fontSize: 12 }}>
+                  <td className="mono" style={{ fontSize: "0.75rem" }}>
                     <strong>{t.actual_val ?? "—"}</strong>
                     {t.headroom && <div style={{ color: "#475569" }}>HR: {t.headroom}</div>}
                   </td>
                   <td>
                     <StatusPill code={t.status_4state} />
                   </td>
-                  <td style={{ fontSize: 12 }}>{t.explanation}</td>
+                  <td style={{ fontSize: "0.75rem" }}>{t.explanation}</td>
                   <td>
                     {t.is_provisional_rule && (
                       <button
@@ -615,20 +615,20 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                 <tr key={m.calc_id}>
                   <td className="mono">
                     <strong>{m.metric_code}</strong>
-                    <div style={{ fontSize: 11, color: "#64748b" }}>{m.formula_variant}</div>
+                    <div style={{ fontSize: "0.6875rem", color: "#64748b" }}>{m.formula_variant}</div>
                   </td>
                   <td className="mono tabular">
                     <strong>{m.rounded_display_str ?? "—"}</strong>{" "}
                     <span style={{ color: "#64748b" }}>{m.unit}</span>
                   </td>
-                  <td className="mono" style={{ fontSize: 11 }}>
+                  <td className="mono" style={{ fontSize: "0.6875rem" }}>
                     {m.unrounded_dec_str ?? "—"}
                   </td>
                   <td className="mono">{m.period}</td>
-                  <td className="mono" style={{ fontSize: 12 }}>
+                  <td className="mono" style={{ fontSize: "0.75rem" }}>
                     {m.excel_cell ?? "—"}
                   </td>
-                  <td className="mono" style={{ fontSize: 11 }}>
+                  <td className="mono" style={{ fontSize: "0.6875rem" }}>
                     {m.formula}
                   </td>
                   <td>
@@ -672,15 +672,15 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                       <td className="mono">
                         <strong>{o.field_name}</strong>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ fontSize: "0.75rem" }}>
                         {o.original_value ?? "None"} → <strong>{o.revised_value}</strong> ({o.revised_unit})
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ fontSize: "0.75rem" }}>
                         {o.user_id} ({o.reviewer_role})
                       </td>
-                      <td style={{ fontSize: 12 }}>
+                      <td style={{ fontSize: "0.75rem" }}>
                         {o.reason}
-                        <div className="mono" style={{ fontSize: 11, color: "#64748b" }}>
+                        <div className="mono" style={{ fontSize: "0.6875rem", color: "#64748b" }}>
                           {o.selected_src}
                         </div>
                       </td>
@@ -711,7 +711,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
               </button>
             </div>
           </form>
-          <div style={{ fontSize: 12 }}>
+          <div style={{ fontSize: "0.75rem" }}>
             {(summary?.comments ?? []).map((c) => (
               <div
                 key={c.comment_id}
@@ -722,7 +722,7 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
                   marginBottom: 6,
                 }}
               >
-                <div className="mono" style={{ fontSize: 11, color: "#64748b" }}>
+                <div className="mono" style={{ fontSize: "0.6875rem", color: "#64748b" }}>
                   {c.user_id} · {new Date(c.created_at).toISOString()}
                 </div>
                 <div style={{ marginTop: 2 }}>{c.comment_text}</div>

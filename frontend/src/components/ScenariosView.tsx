@@ -218,7 +218,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
             <span className="pill">{activeScenario ? `v${activeScenario.scenario_ver} (${activeScenario.status})` : "NONE"}</span>
           </div>
           {activeScenario ? (
-            <div style={{ fontSize: 13 }}>
+            <div style={{ fontSize: "0.8125rem" }}>
               <div className="mono" style={{ marginBottom: 10 }}>
                 Proposed Shares: <strong>{activeScenario.proposed_shares_calc}</strong> @ INR{" "}
                 <strong>{activeScenario.assumed_price_inr}</strong>
@@ -239,7 +239,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                     onChange={(e) => setApproveReason(e.target.value)}
                   />
                 </div>
-                <label className="checkbox-row" style={{ marginTop: 8, fontSize: 12 }}>
+                <label className="checkbox-row" style={{ marginTop: 8, fontSize: "0.75rem" }}>
                   <input
                     type="checkbox"
                     checked={ackProvisional}
@@ -292,7 +292,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                       <td className="mono">
                         <strong>v{s.scenario_ver}</strong>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ fontSize: "0.75rem" }}>
                         {s.input_mode}: {s.lots_or_shares}
                       </td>
                       <td className="mono tabular">{s.proposed_shares_calc ?? "—"}</td>
@@ -302,7 +302,7 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                       </td>
                       <td className="mono tabular">{s.observed_price_inr == null ? "—" : `INR ${s.observed_price_inr}`}</td>
                       <td className="mono tabular">INR {stopLoss}</td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono" style={{ fontSize: "0.75rem" }}>
                         {s.post_cutoff_mvmt}
                         {s.post_cutoff_mvmt_cr ? ` (${s.post_cutoff_mvmt_cr} Cr)` : ""}
                       </td>
@@ -319,10 +319,10 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                           {s.status}
                         </span>
                         {s.approved_by && (
-                          <div style={{ fontSize: 11, color: "#52525b" }}>by {s.approved_by}</div>
+                          <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>by {s.approved_by}</div>
                         )}
                       </td>
-                      <td style={{ fontSize: 12 }}>
+                      <td style={{ fontSize: "0.75rem" }}>
                         <div className="mono">{s.author}</div>
                         <div style={{ color: "#52525b" }}>{s.notes ?? "—"}</div>
                       </td>

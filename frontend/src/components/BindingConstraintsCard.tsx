@@ -16,7 +16,7 @@ export function BindingConstraintsCard({ dealId, refreshKey }: { dealId: string;
         <StatusPill code="PENDING_POLICY_VERIFICATION" label="Provisional" />
       </div>
       {data.binding_rule_id ? (
-        <p style={{ margin: "0 0 10px", fontSize: 13 }}>
+        <p style={{ margin: "0 0 10px", fontSize: "0.8125rem" }}>
           The tightest rule is <strong className="mono">{data.binding_rule_id}</strong>: the largest allotment that keeps every
           check from failing is <strong className="mono">{data.max_ticket_display}</strong>.
         </p>

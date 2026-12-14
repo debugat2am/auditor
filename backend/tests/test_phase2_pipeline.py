@@ -316,9 +316,9 @@ def test_multidoc_ocr_table_citations_conflicts_and_confidentiality(
                 assert snap.sector_group_tag == "SYNTHETIC_DEFENCE_GROUP"
                 assert snap.existing_exposure_cr == "12.50"
 
-            # 7. Verify Coverage Integrity: 100% of populated fields carry valid page/quote citations & unreconciled flag is preserved
+            # 7. Verify Coverage Integrity: 100% of populated fields carry valid page/quote citations & dictionary mapping is available
             cov = data["coverage"]
-            assert cov["catalog_reconciled_with_detailed_data_doc"] is False
+            assert cov["catalog_reconciled_with_detailed_data_doc"] is True
             assert cov["cited_pct"] == 100.0
             assert cov["missing_critical_count"] > 0
             assert cov["conflicting_fields_count"] >= 1

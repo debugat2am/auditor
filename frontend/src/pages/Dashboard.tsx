@@ -155,7 +155,7 @@ export function Dashboard({
                   <tr key={c.deal_id}>
                     <td>
                       <strong>{c.issuer_name}</strong>
-                      <div className="mono" style={{ fontSize: 11, color: "#52525b" }}>
+                      <div className="mono" style={{ fontSize: "0.6875rem", color: "#52525b" }}>
                         {c.deal_id} · {c.segment} · {c.offer_type} · As-Of {c.appraisal_as_of_date}
                       </div>
                       {c.is_synthetic_demo && (
@@ -166,7 +166,7 @@ export function Dashboard({
                     </td>
                     <td>
                       <StatusPill code={c.status} />
-                      <div className="mono" style={{ fontSize: 11, marginTop: 3 }}>
+                      <div className="mono" style={{ fontSize: "0.6875rem", marginTop: 3 }}>
                         {c.active_ver}
                       </div>
                     </td>
@@ -175,7 +175,7 @@ export function Dashboard({
                     </td>
                     <td className="mono tabular">
                       <strong>{c.pending_fields_count}</strong> pending
-                      <div style={{ fontSize: 11, color: "#52525b" }}>
+                      <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>
                         of {c.extracted_fields_count} tracked
                       </div>
                     </td>
@@ -184,7 +184,7 @@ export function Dashboard({
                         {c.open_conflicts_count}
                       </span>
                       {c.open_exceptions_count > c.open_conflicts_count && (
-                        <div style={{ fontSize: 11, color: "#52525b", marginTop: 2 }}>
+                        <div style={{ fontSize: "0.6875rem", color: "#52525b", marginTop: 2 }}>
                           {c.open_exceptions_count} open exc
                         </div>
                       )}
@@ -192,7 +192,7 @@ export function Dashboard({
                     <td>
                       <StatusPill code={c.policy_gate_status} />
                     </td>
-                    <td className="mono" style={{ fontSize: 12 }}>
+                    <td className="mono" style={{ fontSize: "0.75rem" }}>
                       {c.prepared_by}
                       {c.approved_by && <div style={{ color: "#52525b" }}>Appr: {c.approved_by}</div>}
                     </td>
@@ -242,7 +242,7 @@ export function Dashboard({
                     <strong>{rule.rule_id}</strong>
                   </td>
                   <td className="mono">{rule.lifecycle_stage === "PRE_IC" ? "Pre-IC" : "Post-listing"}</td>
-                  <td className="mono" style={{ fontSize: 12 }}>{rule.verified ? rule.clause_ref : "Pending"}</td>
+                  <td className="mono" style={{ fontSize: "0.75rem" }}>{rule.verified ? rule.clause_ref : "Pending"}</td>
                   <td>
                     <StatusPill code={rule.verified ? "PASS" : "PENDING_POLICY_VERIFICATION"} label={rule.verified ? "Verified" : "Provisional"} />
                   </td>

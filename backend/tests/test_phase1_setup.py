@@ -166,7 +166,7 @@ def test_fastapi_health_config_and_cases_roundtrip(tmp_path: Path, monkeypatch: 
             assert h["database"]["table_count"] == 16
             assert h["database"]["journal_mode"] == "wal"
             assert h["configs"]["field_catalog_count"] >= 60
-            assert h["configs"]["field_catalog_reconciled"] is False
+            assert h["configs"]["field_catalog_reconciled"] is True
 
             rules_resp = client.get("/api/config/policy-rules")
             assert rules_resp.status_code == 200
