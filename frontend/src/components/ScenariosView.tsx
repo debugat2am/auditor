@@ -21,7 +21,6 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
   const [author, setAuthor] = useState("analyst_demo");
   const [notes, setNotes] = useState("Appraisal bid scenario evaluation");
 
-  const [approveReviewer, setApproveReviewer] = useState("reviewer_demo");
   const [approveReason, setApproveReason] = useState("Verified calculations, exposure headroom, and exceptions.");
   const [ackProvisional, setAckProvisional] = useState(false);
 
@@ -66,8 +65,6 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
     setErr(null);
     try {
       await apiClient.approveScenario(dealId, scenarioId, {
-        reviewer_id: approveReviewer,
-        role: "REVIEWER",
         reason: approveReason,
         acknowledge_provisional_rules: ackProvisional,
       });
@@ -235,12 +232,6 @@ export function ScenariosView({ dealId, summary, onReloadAll }: ScenariosViewPro
                   Human Approval Sign-Off Controls
                 </div>
                 <div className="form-grid" style={{ gap: 8 }}>
-                  <input
-                    className="input mono"
-                    placeholder="Reviewer ID"
-                    value={approveReviewer}
-                    onChange={(e) => setApproveReviewer(e.target.value)}
-                  />
                   <input
                     className="input"
                     placeholder="Approval Rationale *"

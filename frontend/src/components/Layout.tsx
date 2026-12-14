@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import {
   Activity,
   Calculator,
@@ -11,6 +11,7 @@ import {
   GitBranch,
   History,
 } from "lucide-react";
+import { setReviewerToken } from "../api/client";
 import type { HealthResponse } from "../types/auditor";
 
 export type ActiveView = "dashboard" | "create" | "detail";
@@ -33,6 +34,18 @@ interface LayoutProps {
   health: HealthResponse | null;
   healthError: string | null;
   children: ReactNode;
+}
+
+function ReviewerAccess() {
+  useEffect(() => () => setReviewerToken(""), []);
+  return (
+    <label className="sidebar-case">
+      Reviewer token
+      <input className="input" type="password" autoComplete="off"
+        placeholder="Required for review actions"
+        onChange={(event) => setReviewerToken(event.target.value)} />
+    </label>
+  );
 }
 
 export function Layout({
@@ -129,6 +142,8 @@ export function Layout({
             </span>
           </button>
         ))}
+
+        {activeView === "detail" && !publicDemo && <ReviewerAccess />}
 
         <div className="sidebar-note">
           Architecture Source: AUditor Phase 3 Final Proposal · AI reads, Python calculates, Humans decide.

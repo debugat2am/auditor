@@ -32,7 +32,6 @@ export function ReviewAuditView({
   onJumpToExtraction,
   onReloadAll,
 }: ReviewAuditViewProps) {
-  const [reviewerId, setReviewerId] = useState("reviewer_demo");
   const [resolveReason, setResolveReason] = useState("");
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [commentText, setCommentText] = useState("");
@@ -74,8 +73,6 @@ export function ReviewAuditView({
     try {
       await apiClient.resolveException(dealId, resolvingId, {
         resolution_status: statusVal,
-        reviewer_id: reviewerId.trim() || "reviewer_demo",
-        role: "REVIEWER",
         reason: resolveReason.trim(),
       });
       setMsg(`Exception ${resolvingId} marked ${statusVal} and recorded in immutable Audit Trail.`);
@@ -98,7 +95,6 @@ export function ReviewAuditView({
       await apiClient.addReviewComment(dealId, {
         target_type: "DEAL",
         target_id: dealId,
-        user_id: reviewerId.trim() || "reviewer_demo",
         comment_text: commentText.trim(),
       });
       setCommentText("");
@@ -172,13 +168,6 @@ export function ReviewAuditView({
               Resolve / Acknowledge Exception <span className="mono">{resolvingId}</span>
             </div>
             <div className="form-grid" style={{ gap: 8 }}>
-              <input
-                className="input mono"
-                value={reviewerId}
-                onChange={(e) => setReviewerId(e.target.value)}
-                placeholder="Reviewer ID"
-                required
-              />
               <input
                 className="input"
                 value={resolveReason}
@@ -318,13 +307,6 @@ export function ReviewAuditView({
           </div>
           <form onSubmit={handleAddComment} style={{ marginBottom: 12 }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <input
-                className="input mono"
-                style={{ width: 130 }}
-                value={reviewerId}
-                onChange={(e) => setReviewerId(e.target.value)}
-                placeholder="Reviewer ID"
-              />
               <input
                 className="input"
                 style={{ flex: 1 }}

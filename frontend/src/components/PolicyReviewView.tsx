@@ -15,7 +15,6 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
   const [verifyRuleId, setVerifyRuleId] = useState<string | null>(null);
   const [verifyClauseRef, setVerifyClauseRef] = useState("");
   const [verifyReason, setVerifyReason] = useState("");
-  const [reviewerId, setReviewerId] = useState("reviewer_default");
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -61,7 +60,6 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
         {
           verified: true,
           clause_ref: verifyClauseRef.trim(),
-          reviewer_id: reviewerId.trim() || "reviewer_default",
           reason: verifyReason.trim(),
         },
         dealId
@@ -181,13 +179,6 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                 value={verifyClauseRef}
                 onChange={(e) => setVerifyClauseRef(e.target.value)}
                 placeholder="Exact Clause Ref & Page (e.g., Eq Policy Sec 4.2 p.6)"
-                required
-              />
-              <input
-                className="input mono"
-                value={reviewerId}
-                onChange={(e) => setReviewerId(e.target.value)}
-                placeholder="Reviewer ID"
                 required
               />
               <input

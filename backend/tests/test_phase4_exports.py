@@ -56,7 +56,7 @@ def test_number_lock_enforces_tokens_and_rejects_unbound_literals(
 
 
 def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     from app.services.config_loader import get_policy_rules_yaml
 
@@ -64,7 +64,7 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
     monkeypatch.setitem(stop_loss, "stop_loss_pct", "6.5")
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             with session_factory() as db:
                 deal, f_map = _seed_deal_and_fields(
                     db,

@@ -321,8 +321,6 @@ export interface FieldOverrideCreate {
   revised_unit?: string;
   selected_src?: string;
   reason: string;
-  reviewer_id: string;
-  reviewer_role: "REVIEWER" | "ANALYST" | "AUDITOR";
 }
 
 export interface FieldOverrideView {

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.reviewer import require_reviewer
 from app.db.database import get_db
 from app.db.models import (
     AuditEvent,
@@ -240,11 +241,12 @@ def approve_case_scenario(
     deal_id: str,
     scenario_id: str,
     payload: ScenarioApproveRequest,
+    reviewer: str = Depends(require_reviewer),
     db: Session = Depends(get_db),
 ) -> Phase3EvaluationSummary:
     """Approve an active/awaiting-assessment scenario if no hard blockers remain."""
     deal = _get_deal_or_404(deal_id, db)
-    approve_scenario(db, deal, scenario_id, payload)
+    approve_scenario(db, deal, scenario_id, payload.model_copy(update={"reviewer_id": reviewer, "role": "REVIEWER"}))
     return _build_summary(db, deal_id)
 
 
@@ -256,11 +258,12 @@ def approve_case_scenario(
 def submit_field_override(
     deal_id: str,
     payload: FieldOverrideCreate,
+    reviewer: str = Depends(require_reviewer),
     db: Session = Depends(get_db),
 ) -> Phase3EvaluationSummary:
     """Override a field value or resolve a conflict while preserving original extractions."""
     deal = _get_deal_or_404(deal_id, db)
-    apply_field_override(db, deal, payload)
+    apply_field_override(db, deal, payload.model_copy(update={"reviewer_id": reviewer, "reviewer_role": "REVIEWER"}))
     return _build_summary(db, deal_id)
 
 
@@ -269,11 +272,12 @@ def resolve_exception_endpoint(
     deal_id: str,
     exception_id: str,
     payload: ExceptionResolveRequest,
+    reviewer: str = Depends(require_reviewer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Acknowledge or resolve a non-field exception and refresh policy evaluation."""
     deal = _get_deal_or_404(deal_id, db)
-    exc = resolve_exception_record(db, deal, exception_id, payload)
+    exc = resolve_exception_record(db, deal, exception_id, payload.model_copy(update={"reviewer_id": reviewer, "role": "REVIEWER"}))
     active_sc = get_latest_scenario(db, deal_id)
     evaluate_policy_compliance(db, deal, scenario=active_sc)
     db.commit()
@@ -292,10 +296,11 @@ def resolve_exception_endpoint(
 def post_review_comment(
     deal_id: str,
     payload: ReviewCommentCreate,
+    reviewer: str = Depends(require_reviewer),
     db: Session = Depends(get_db),
 ) -> ReviewCommentView:
     deal = _get_deal_or_404(deal_id, db)
-    cmt = add_review_comment(db, deal, payload)
+    cmt = add_review_comment(db, deal, payload.model_copy(update={"user_id": reviewer}))
     return ReviewCommentView.model_validate(cmt)
 
 
@@ -304,10 +309,11 @@ def verify_policy_rule_endpoint(
     rule_id: str,
     payload: PolicyRuleVerifyRequest,
     deal_id: str | None = Query(default=None),
+    reviewer: str = Depends(require_reviewer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Allow human reviewer Day-1 verification of a PolicyRule clause ref."""
-    rule = verify_policy_rule_clause(db, rule_id, payload, deal_id_for_audit=deal_id)
+    rule = verify_policy_rule_clause(db, rule_id, payload.model_copy(update={"reviewer_id": reviewer}), deal_id_for_audit=deal_id)
     return {
         "rule_id": rule.rule_id,
         "verified": rule.verified,

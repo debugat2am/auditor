@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -59,6 +60,17 @@ class ScenarioCreate(BaseModel):
     post_cutoff_mvmt_cr: str | None = None
     author: str = Field(default="analyst_default", min_length=2, max_length=128)
     notes: str | None = None
+
+    @field_validator("lots_or_shares", "assumed_price_inr")
+    @classmethod
+    def validate_bid_number(cls, value: str) -> str:
+        raw = value.strip()
+        if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})?(?:\.[0-9]+)?", raw) or not raw:
+            raise ValueError("Enter a decimal number.")
+        number = Decimal(raw.replace(",", ""))
+        if number.adjusted() >= 15 or number.as_tuple().exponent < -8:
+            raise ValueError("Use up to 15 integer digits and eight decimal places.")
+        return format(number, "f")
 
     @field_validator("observed_price_inr", "current_price_inr", mode="before")
     @classmethod

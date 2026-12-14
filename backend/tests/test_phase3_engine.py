@@ -260,11 +260,11 @@ def test_decimal_precision_div0_negative_eps_and_cross_basis_guards(
 
 
 def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             with session_factory() as db:
                 # Seed the submitted Phase 3 proposal Worked Example: MCap = 25 Cr * 100 = 2,500 Cr (>= 2,000 PASS);
                 # Group Cap: existing 42 Cr + bid 10 Cr = 52 Cr (> 50 FAIL);
@@ -355,11 +355,11 @@ def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
 
 
 def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             with session_factory() as db:
                 deal, f_map = _seed_deal_and_fields(
                     db,
@@ -419,8 +419,8 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
                     "revised_unit": "INR",
                     "selected_src": "EXCHANGE_NSE_BSE:cap_notice.pdf (p.1)",
                     "reason": "Confirmed cap price Rs. 102 after inspecting NSE notice crop.",
-                    "reviewer_id": "reviewer_test",
-                    "reviewer_role": "REVIEWER",
+                    "reviewer_id": "untrusted_name",
+                    "reviewer_role": "AUDITOR",
                 },
             )
             assert ov_resp.status_code == 201
@@ -430,6 +430,7 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
             assert ov["original_value"] == "100"
             assert ov["revised_value"] == "102"
             assert ov["user_id"] == "reviewer_test"
+            assert ov["reviewer_role"] == "REVIEWER"
 
             # Verify original `ExtractedField` citation and raw_value remain preserved untouched!
             with session_factory() as db:
@@ -667,5 +668,40 @@ def test_pc07_stop_loss_breach_fails_and_creates_linked_exception(
                 assert db.query(ExceptionRecord).filter(
                     ExceptionRecord.deal_id == deal_id, ExceptionRecord.linked_entity_id == "PC-07"
                 ).count() == 1
+    finally:
+        eng.dispose()
+
+
+def test_bid_quantities_and_review_authority(tmp_path, monkeypatch, reviewer_headers):
+    app, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with sessions() as db:
+            deal, _ = _seed_deal_and_fields(db)
+            base = f"/api/cases/{deal.deal_id}"
+        with TestClient(app) as client:
+            for method, path in [
+                ("POST", base + "/comments"), ("POST", base + "/overrides"),
+                ("POST", base + "/exceptions/missing/resolve"), ("POST", base + "/scenarios/missing/approve"),
+                ("PATCH", "/api/config/policy-rules/PC-01/verify"),
+            ]:
+                assert client.request(method, path, json={}).status_code == 401
+            body = {"target_id": "case", "comment_text": "Confirmed quote", "user_id": "someone_else"}
+            assert client.post(base + "/comments", json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
+            result = client.post(base + "/comments", json=body, headers=reviewer_headers)
+            assert result.status_code == 201 and result.json()["user_id"] == "reviewer_test"
+            for mode, value in [("SHARES", "1.5"), ("LOTS", "0.5"), ("ALLOTMENT_CR", "0.000019")]:
+                response = client.post(base + "/scenarios", json={
+                    "input_mode": mode, "lots_or_shares": value, "assumed_price_inr": "200",
+                })
+                assert response.status_code == 400
+            result = client.post(base + "/scenarios", json={
+                "input_mode": "ALLOTMENT_CR", "lots_or_shares": "0.00002", "assumed_price_inr": "200",
+            })
+            assert result.status_code == 201
+            active = result.json()["active_scenario"]
+            assert active["scenario_ver"] == 1 and active["proposed_shares_calc"] == "1"
+            assert active["proposed_allotment_cr"] == "0.00002"
+            monkeypatch.setattr(settings, "REVIEWER_TOKEN_HASHES", {})
+            assert client.post(base + "/comments", json=body, headers=reviewer_headers).status_code == 503
     finally:
         eng.dispose()

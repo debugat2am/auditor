@@ -29,7 +29,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
   const [author, setAuthor] = useState("analyst_default");
   const [notes, setNotes] = useState("Initial bid scenario");
 
-  const [approveReviewer, setApproveReviewer] = useState("reviewer_default");
   const [approveReason, setApproveReason] = useState("Reviewed math, exceptions, and headroom limits.");
   const [ackProvisional, setAckProvisional] = useState(false);
 
@@ -38,7 +37,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
   const [verifyReason, setVerifyReason] = useState("Verified wording against Day-1 policy document.");
 
   const [commentText, setCommentText] = useState("");
-  const [commentAuthor, setCommentAuthor] = useState("reviewer_default");
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -95,8 +93,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
     setMsg(null);
     try {
       await apiClient.approveScenario(dealId, scenarioId, {
-        reviewer_id: approveReviewer,
-        role: "REVIEWER",
         reason: approveReason,
         acknowledge_provisional_rules: ackProvisional,
       });
@@ -121,7 +117,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
         {
           verified: true,
           clause_ref: verifyClauseRef,
-          reviewer_id: approveReviewer,
           reason: verifyReason,
         },
         dealId
@@ -146,7 +141,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
       await apiClient.addReviewComment(dealId, {
         target_type: "DEAL",
         target_id: dealId,
-        user_id: commentAuthor,
         comment_text: commentText.trim(),
       });
       setCommentText("");
@@ -408,12 +402,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
             <div>
               <div style={{ marginBottom: 12, padding: 10, border: "1px solid #e2e8f0", borderRadius: 6 }}>
                 <div className="form-grid" style={{ gap: 8 }}>
-                  <input
-                    className="input mono"
-                    placeholder="Reviewer ID"
-                    value={approveReviewer}
-                    onChange={(e) => setApproveReviewer(e.target.value)}
-                  />
                   <input
                     className="input"
                     placeholder="Approval Reason"
@@ -710,13 +698,6 @@ export function Phase3Panel({ dealId, summary, onReloadAll }: Phase3PanelProps) 
           </div>
           <form onSubmit={handleAddComment} style={{ marginBottom: 12 }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <input
-                className="input mono"
-                style={{ width: 140 }}
-                value={commentAuthor}
-                onChange={(e) => setCommentAuthor(e.target.value)}
-                placeholder="Reviewer ID"
-              />
               <input
                 className="input"
                 style={{ flex: 1 }}

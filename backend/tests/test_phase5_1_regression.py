@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 import openpyxl
@@ -134,12 +135,12 @@ def test_pc01_policy_engine_headroom_and_eligibility_for_bbb_plus_and_bbb_minus(
 
 
 def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     """Verify P1-P3 fixes end-to-end: finalized exception order, latest override, cell refs, and text integrity."""
     app, eng, session_factory = _isolated_client(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             created = client.post(
                 "/api/cases",
                 json={
@@ -295,12 +296,14 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
             assert "13 open CRITICAL exception(s)" not in ic_txt
             assert "Bid Open Date" in ic_txt and "2026-10-12" in ic_txt
             assert "Bid Close Date" in ic_txt and "2026-10-14" in ic_txt
-            assert "01_Offer_Summary!C14" in ic_txt
-            assert "02_Valuation_&_Peers!C11" in ic_txt
-            assert "02_Valuation_&_Peers!C13" in ic_txt
-            assert "03_Restated_Financials!E16" in ic_txt
+            # LibreOffice can wrap a cell address immediately after the sheet separator.
+            ic_refs = re.sub(r"!\s+(?=[A-Z]+[0-9]+\b)", "!", ic_txt)
+            assert "01_Offer_Summary!C14" in ic_refs
+            assert "02_Valuation_&_Peers!C11" in ic_refs
+            assert "02_Valuation_&_Peers!C13" in ic_refs
+            assert "03_Restated_Financials!E16" in ic_refs
             for stale_ref in ("01_Offer_Summary!D10", "02_Valuation!D12", "02_Valuation!D15", "03_Restated_Fin!G10", "08_Lineage_&_Sources!E6"):
-                assert stale_ref not in ic_txt
+                assert stale_ref not in ic_refs
             assert "30 open exception(s) (12 CRITICAL:" in ic_txt
             assert "1 open / 3 total non-missing" in ic_txt
             assert "1 unique overridden field(s) across 2 historical override event(s)" in ic_txt

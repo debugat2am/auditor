@@ -73,9 +73,10 @@ def _compute_bid_quantities(
     with localcontext() as ctx:
         ctx.prec = settings.DECIMAL_PRECISION
         mode = input_mode.upper().strip()
+        if mode in {"SHARES", "LOTS"} and qty != qty.to_integral_value():
+            raise HTTPException(400, "Shares and lots must be whole numbers.")
         if mode == "SHARES":
             shares = qty
-            allot_cr = (shares * price) / ONE_CRORE
         elif mode == "LOTS":
             _by_k, by_name = build_effective_field_map(db, deal_id)
             lot_ev = next(
@@ -88,17 +89,22 @@ def _compute_bid_quantities(
                     detail="Cannot convert LOTS to shares: lot_size_shares is missing or unresolved.",
                 )
             shares = qty * lot_ev.dec_val
-            allot_cr = (shares * price) / ONE_CRORE
         elif mode == "ALLOTMENT_CR":
             raw_shares = (qty * ONE_CRORE) / price
-            shares = raw_shares.quantize(Decimal("1"))
-            allot_cr = (shares * price) / ONE_CRORE
+            if raw_shares < 1:
+                raise HTTPException(400, "The allotment must cover at least one share.")
+            shares = raw_shares.to_integral_value()
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unsupported input_mode '{input_mode}'.",
             )
-    return shares, allot_cr
+        if shares != shares.to_integral_value():
+            raise HTTPException(400, "The lot size must yield whole shares.")
+        amount = (shares * price) / ONE_CRORE
+        if amount.adjusted() >= settings.DECIMAL_PRECISION - 4:
+            raise HTTPException(400, "The bid exceeds the supported amount precision.")
+        return shares, amount
 
 
 def create_or_fork_scenario(
@@ -149,7 +155,7 @@ def create_or_fork_scenario(
         deal.status = "AWAITING_REASSESSMENT"
 
     q4 = prop_cr.quantize(Decimal("0.0001"))
-    prop_cr_str = str(q4) if prop_cr == q4 else str(prop_cr.normalize())
+    prop_cr_str = str(q4) if prop_cr == q4 else format(prop_cr.normalize(), "f")
 
     new_sc = InvestmentScenario(
         scenario_id=f"sc-{uuid4().hex[:10]}",
@@ -157,7 +163,7 @@ def create_or_fork_scenario(
         input_mode=payload.input_mode,
         lots_or_shares=payload.lots_or_shares.strip(),
         assumed_price_inr=payload.assumed_price_inr.strip(),
-        proposed_shares_calc=str(prop_shares.quantize(Decimal("1"))),
+        proposed_shares_calc=format(prop_shares.to_integral_value(), "f"),
         proposed_allotment_cr=prop_cr_str,
         observed_price_inr=format(payload.observed_price_inr, "f") if payload.observed_price_inr is not None else None,
         post_cutoff_mvmt=payload.post_cutoff_mvmt,
@@ -225,6 +231,12 @@ def approve_scenario(
     clearance, blockers = compute_clearance_summary(db, deal.deal_id, tests)
 
     remaining_blockers = list(blockers)
+    # Earlier builds could persist a rounded share count beside an unrounded ticket amount.
+    shares = parse_decimal_safe(sc.proposed_shares_calc)
+    price = parse_decimal_safe(sc.assumed_price_inr)
+    amount = parse_decimal_safe(sc.proposed_allotment_cr)
+    if shares is None or price is None or shares <= 0 or shares * price / ONE_CRORE != amount:
+        remaining_blockers.append("Stored shares and allotment do not reconcile. Create a corrected scenario.")
     if req.acknowledge_provisional_rules:
         remaining_blockers = [
             b for b in remaining_blockers if "Provisional unverified policy clauses" not in b

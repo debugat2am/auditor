@@ -8,7 +8,7 @@ The branch includes the merged PR #1. These results describe this checkout, not 
 
 ## Gates
 
-Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timeline transcription](../context/timeline.svg) shows Phase 4 on 11–20 Dec, while the proposal starts planning on 10 Dec. Both end on 20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
+Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timeline transcription](../context/timeline.svg) shows Phase 4 on 10–20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
 
 | Gate | Status | Evidence and remaining requirement |
 |---|---|---|
@@ -31,7 +31,7 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 | M7 policy and scenarios | Partial | Ten provisional checks, scenario forks and binding limits. Clause verification outstanding. |
 | M8 exceptions | Partial | Six report categories. This run exercised three. Mandatory labeling needs review. |
 | M9 exports | Partial | XLSX, DOCX/PDF, exceptions and audit exports generated. Bank templates unavailable. |
-| M10 review | Partial | Overrides, comments, audit and approval checks. Role enforcement and viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
+| M10 review | Partial | Overrides, comments, audit and approval checks. Per-reviewer credentials enforced, viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
 | Public demo mode (`0de8d6d`) | Done | Server-side `403` write guard (`PublicDemoWriteGuard`), synthetic-only case scoping (`404`), redacted `/api/health`, disabled OpenAPI docs, `scripts/seed_public_demo.py`, and read-only UI mode. |
 | UI workbench | Partial | React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
 | UI Vision success path | Mocked | Test adapter supplies transcription. Offline requests report unavailable configuration. |
@@ -49,7 +49,7 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 
 1. Confirm authorized access to the RHP, ads, anchor files, bank templates and redacted inputs. Keep confidential files outside Git.
 2. Agree the mandatory-field denominator and compare cited values with verified golden annotations when available. Preserve missing vs zero.
-3. Restrict Vision to actual crops and test the missing-crop path. Review access controls before introducing sensitive inputs.
+3. Test Vision with real public ad crops after authorization. Missing and full-page crops now trigger audited refusals.
 4. Rehearse the correction and blocked-approval flow in the browser. Record a comparable manual baseline for productivity.
 
 ## Reference materials

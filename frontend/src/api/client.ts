@@ -67,6 +67,22 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+let reviewerToken = "";
+
+export function setReviewerToken(value: string) {
+  reviewerToken = value.trim();
+}
+
+function reviewRequest<T>(url: string, init: RequestInit): Promise<T> {
+  return requestJson<T>(url, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(reviewerToken ? { Authorization: `Bearer ${reviewerToken}` } : {}),
+    },
+  });
+}
+
 export const apiClient = {
   getHealth: () => requestJson<HealthResponse>("/api/health"),
   getPolicyRules: () => requestJson<PolicyRuleSummary[]>("/api/config/policy-rules"),
@@ -169,9 +185,9 @@ export const apiClient = {
   approveScenario: (
     dealId: string,
     scenarioId: string,
-    payload: { reviewer_id: string; role: "REVIEWER" | "ANALYST"; reason: string; acknowledge_provisional_rules: boolean }
+    payload: { reason: string; acknowledge_provisional_rules: boolean }
   ) =>
-    requestJson<Phase3EvaluationSummary>(
+    reviewRequest<Phase3EvaluationSummary>(
       `/api/cases/${encodeURIComponent(dealId)}/scenarios/${encodeURIComponent(scenarioId)}/approve`,
       {
         method: "POST",
@@ -180,7 +196,7 @@ export const apiClient = {
     ),
 
   submitFieldOverride: (dealId: string, payload: FieldOverrideCreate) =>
-    requestJson<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/overrides`, {
+    reviewRequest<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/overrides`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -188,9 +204,9 @@ export const apiClient = {
   resolveException: (
     dealId: string,
     exceptionId: string,
-    payload: { resolution_status: "RESOLVED" | "ACKNOWLEDGED"; reviewer_id: string; role: "REVIEWER" | "ANALYST"; reason: string }
+    payload: { resolution_status: "RESOLVED" | "ACKNOWLEDGED"; reason: string }
   ) =>
-    requestJson<Record<string, unknown>>(
+    reviewRequest<Record<string, unknown>>(
       `/api/cases/${encodeURIComponent(dealId)}/exceptions/${encodeURIComponent(exceptionId)}/resolve`,
       {
         method: "POST",
@@ -200,19 +216,19 @@ export const apiClient = {
 
   addReviewComment: (
     dealId: string,
-    payload: { target_type: string; target_id: string; user_id: string; comment_text: string }
+    payload: { target_type: string; target_id: string; comment_text: string }
   ) =>
-    requestJson<ReviewCommentView>(`/api/cases/${encodeURIComponent(dealId)}/comments`, {
+    reviewRequest<ReviewCommentView>(`/api/cases/${encodeURIComponent(dealId)}/comments`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
   verifyPolicyRule: (
     ruleId: string,
-    payload: { verified: boolean; clause_ref: string; reviewer_id: string; reason: string },
+    payload: { verified: boolean; clause_ref: string; reason: string },
     dealId?: string
   ) =>
-    requestJson<Record<string, unknown>>(
+    reviewRequest<Record<string, unknown>>(
       `/api/config/policy-rules/${encodeURIComponent(ruleId)}/verify${dealId ? `?deal_id=${encodeURIComponent(dealId)}` : ""}`,
       {
         method: "PATCH",

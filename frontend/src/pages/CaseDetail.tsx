@@ -120,7 +120,6 @@ export function CaseDetailView({
   const [ovValue, setOvValue] = useState("");
   const [ovUnit, setOvUnit] = useState("");
   const [ovSrc, setOvSrc] = useState("REVIEWER_MANUAL_OVERRIDE");
-  const [ovReviewer, setOvReviewer] = useState("reviewer_demo");
   const [ovReason, setOvReason] = useState("");
   const [acceptReason, setAcceptReason] = useState("Verified extracted value and quote against cropped source evidence.");
 
@@ -327,8 +326,6 @@ export function CaseDetailView({
         revised_unit: ovUnit.trim() || undefined,
         selected_src: ovSrc,
         reason: ovReason.trim(),
-        reviewer_id: ovReviewer.trim() || "reviewer_demo",
-        reviewer_role: "REVIEWER",
       });
       setActionMsg(
         `Override logged on ${selectedField.field_name}: original value & page citation preserved; metrics & policy checks recalculated.`
@@ -354,8 +351,6 @@ export function CaseDetailView({
     try {
       await apiClient.resolveException(detail.deal_id, openExc.exception_id, {
         resolution_status: "RESOLVED",
-        reviewer_id: ovReviewer.trim() || "reviewer_demo",
-        role: "REVIEWER",
         reason: acceptReason.trim() || "Verified source quote and PNG crop evidence.",
       });
       setActionMsg(`Inspected evidence verified & exception ${openExc.exception_id} resolved cleanly.`);
@@ -1330,13 +1325,6 @@ export function CaseDetailView({
                         placeholder="Unit (INR, INR_MILLION, SHARES)"
                         value={ovUnit}
                         onChange={(e) => setOvUnit(e.target.value)}
-                      />
-                      <input
-                        className="input mono"
-                        placeholder="Reviewer ID"
-                        value={ovReviewer}
-                        onChange={(e) => setOvReviewer(e.target.value)}
-                        required
                       />
                       <input
                         className="input mono"

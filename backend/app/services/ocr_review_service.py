@@ -63,23 +63,47 @@ def _audit(
     return ev
 
 
-def _load_crop_bytes(field: ExtractedField, page: DocumentPage | None, doc: DocumentRecord | None = None) -> bytes:
-    """Prefer the stored citation crop (strictly confined); fall back to the rendered page PNG."""
+def _read_vision_crop(path: Path, render: Path) -> bytes | None:
+    """Reject corrupt crops and full renders saved under legacy crop names."""
+    try:
+        data = path.read_bytes()
+        with Image.open(io.BytesIO(data)) as crop, Image.open(render) as source:
+            if crop.format != "PNG" or (crop.width >= source.width and crop.height >= source.height):
+                return None
+            crop.verify()
+        return data
+    except (OSError, SyntaxError, ValueError):
+        return None
+
+
+def _load_crop_bytes(
+    field: ExtractedField, page: DocumentPage | None, doc: DocumentRecord | None, *, crop_only: bool = False
+) -> bytes:
+    """Only local OCR may fall back to a rendered page."""
     crops_root = (settings.STORAGE_ROOT / "crops" / field.deal_id).resolve()
     pages_root = (settings.STORAGE_ROOT / "pages" / field.deal_id).resolve()
-    if field.crop_uri:
-        p = (settings.STORAGE_ROOT / field.crop_uri).resolve()
-        name_ok = doc is None or p.name.startswith(f"{doc.doc_id}_p")
-        if p.parent == crops_root and name_ok and p.suffix.lower() == ".png" and p.is_file():
-            return p.read_bytes()
-    if page and page.png_uri:
-        p = (settings.STORAGE_ROOT / page.png_uri).resolve()
-        if pages_root in (p.parent, *p.parents) and p.suffix.lower() == ".png" and p.is_file():
-            return p.read_bytes()
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail="No page crop or page render is stored for this field; nothing to re-read.",
-    )
+    render = None
+    if page and page.png_uri and doc and page.doc_id == doc.doc_id:
+        candidate = (settings.STORAGE_ROOT / page.png_uri).resolve()
+        if pages_root in candidate.parents and candidate.suffix.lower() == ".png" and candidate.is_file():
+            render = candidate
+
+    if field.crop_uri and doc:
+        crop = (settings.STORAGE_ROOT / field.crop_uri).resolve()
+        prefix = f"{doc.doc_id}_p{page.pdf_page_index}_" if page else f"{doc.doc_id}_p"
+        if crop.parent == crops_root and crop.name.startswith(prefix) and crop.suffix.lower() == ".png" and crop.is_file():
+            if not crop_only:
+                return crop.read_bytes()
+            if render:
+                data = _read_vision_crop(crop, render)
+                if data:
+                    return data
+
+    if crop_only:
+        raise HTTPException(404, "A stored partial-page citation crop is required for Vision.")
+    if render:
+        return render.read_bytes()
+    raise HTTPException(404, "No page crop or page render is stored for this field; nothing to re-read.")
 
 
 def _guess_numeric(text: str) -> str | None:
@@ -196,7 +220,13 @@ def vision_fallback_field(db: Session, deal: Deal, field_id: str, actor_id: str 
             "numeric_guess": None,
         }
 
-    crop_bytes = _load_crop_bytes(field, page, doc)
+    try:
+        crop_bytes = _load_crop_bytes(field, page, doc, crop_only=True)
+    except HTTPException as exc:
+        _audit(db, deal, actor_id, "ANALYST", "VISION_FALLBACK_REFUSED", field,
+               {"outcome": "CROP_UNAVAILABLE"}, str(exc.detail))
+        db.commit()
+        raise
     try:
         text = adapter.generate_vision(
             prompt=(

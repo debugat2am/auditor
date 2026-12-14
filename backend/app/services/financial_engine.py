@@ -83,6 +83,8 @@ def parse_decimal_safe(raw: str | None) -> Decimal | None:
     if raw is None:
         return None
     cleaned = str(raw).replace(",", "").strip()
+    if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?", cleaned):
+        return Decimal(cleaned)
     m = re.search(r"-?\d+(?:\.\d+)?", cleaned)
     if not m:
         return None

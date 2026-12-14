@@ -97,6 +97,26 @@ def test_vision_fallback_isolation_offline_and_audit(tmp_path: Path, monkeypatch
             assert r.status_code == 403  # still refused even when a cloud provider is configured
             actions = _audit_actions(session_factory, deal_id)
             assert "VISION_FALLBACK_USED" in actions
+            # Older exports sometimes kept a full-page PNG under a crop filename.
+            from app.config import settings
+            from app.db.models import DocumentPage
+
+            with session_factory() as db:
+                stored = db.get(ExtractedField, ad_field["field_id"])
+                page = db.get(DocumentPage, stored.page_id)
+                (settings.STORAGE_ROOT / stored.crop_uri).write_bytes((settings.STORAGE_ROOT / page.png_uri).read_bytes())
+            r = client.post(f"/api/cases/{deal_id}/fields/{ad_field['field_id']}/vision-fallback", json={})
+            assert r.status_code == 404
+            # A page render is still available locally when the field crop disappears.
+            with session_factory() as db:
+                stored = db.get(ExtractedField, ad_field["field_id"])
+                stored.crop_uri = None
+                db.commit()
+            r = client.post(f"/api/cases/{deal_id}/fields/{ad_field['field_id']}/vision-fallback", json={})
+            assert r.status_code == 404
+            actions_after = _audit_actions(session_factory, deal_id)
+            assert actions_after.count("VISION_FALLBACK_USED") == actions.count("VISION_FALLBACK_USED")
+            assert actions_after.count("VISION_FALLBACK_REFUSED") == actions.count("VISION_FALLBACK_REFUSED") + 2
             # Non-ad public docs (e.g. RHP) are also outside the permitted scope
             rhp_field = _first(fields, lambda f: f.get("doc_type") == "RHP")
             assert client.post(f"/api/cases/{deal_id}/fields/{rhp_field['field_id']}/vision-fallback", json={}).status_code == 403

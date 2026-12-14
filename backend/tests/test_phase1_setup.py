@@ -207,3 +207,15 @@ def test_fastapi_health_config_and_cases_roundtrip(tmp_path: Path, monkeypatch: 
             assert len(list_after.json()) == 1
     finally:
         eng.dispose()
+
+
+def test_storage_root_selects_database_and_preserves_legacy(tmp_path, monkeypatch):
+    from app.config import Settings
+
+    for key in ("DATABASE_URL", "DB_FILENAME", "RAILWAY_VOLUME_MOUNT_PATH"):
+        monkeypatch.delenv(key, raising=False)
+    kwargs = {"STORAGE_ROOT": tmp_path, "_env_file": None}
+    assert Settings(**kwargs).DATABASE_URL == f"sqlite:///{tmp_path}/auditor.db"
+    (tmp_path / "tracenote.db").touch()
+    assert Settings(**kwargs).DATABASE_URL == f"sqlite:///{tmp_path}/tracenote.db"
+    assert Settings(**kwargs, DATABASE_URL="sqlite://").DATABASE_URL == "sqlite://"

@@ -94,11 +94,11 @@ def test_dashboard_summary_counts_and_demo_ensure_idempotent(
 
 
 def test_end_to_end_phase6_workflow_evidence_scenarios_exports_and_parity_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     app, eng, session_factory = _isolated_client(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             # 1. Create deal explicitly labeled synthetic
             created = client.post(
                 "/api/cases",
