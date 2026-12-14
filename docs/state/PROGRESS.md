@@ -1,8 +1,10 @@
 # AUditor project status
 
-**14 Dec 2026 · tested revision `e8a4f9e`** · [Evaluation](EVAL_SCORECARD.md) · [Policy configuration](../../backend/app/configs/policy_rules.yaml)
+**14 Dec 2026 · tested revision `2b2a28f`** · [Evaluation](EVAL_SCORECARD.md) · [Policy configuration](../../backend/app/configs/policy_rules.yaml)
 
-The backend passed **118/118 tests** with `python -m pytest -q` on Linux using LibreOffice. The frontend passed `npm run build`. The nine-document offline run matched **30/30** Python and workbook checks, including the guard against annualizing a partial year. All ten note headings survived PDF conversion. Coverage and approval remain separate from formula parity.
+The backend passed **126/126 tests** with `pytest -q` on Linux with LibreOffice. The offline run covered nine documents and 604 pages. Python and Excel agreed on **31/31 checks**. The local review matched **59/59 eligible mandatory fields**. Raw mandatory coverage was **59/72**. The [scorecard](EVAL_SCORECARD.md) explains the exclusions.
+
+The note and workbook preserve page citations for individual risks and litigation entries. Four subscription multiples and peer EV/EBITDA remain `[DATA UNAVAILABLE]`. Gross debt-to-equity is calculated from borrowings and net worth. The policy gate remains blocked pending review.
 
 ## Current behavior
 
@@ -13,7 +15,7 @@ The backend passed **118/118 tests** with `python -m pytest -q` on Linux using L
 
 ## Remaining work
 
-Separate missing evidence from parser misses. Verify mandatory values against independently reviewed annotations before publishing an accuracy figure. Keep source documents, raw outputs and comparison reports outside Git.
+Confirm the mandatory catalog and validate the local results against independent annotations before reporting benchmark accuracy. Keep source documents, raw outputs and comparison reports outside Git.
 
 ## Historical synthetic baseline
 
@@ -27,7 +29,7 @@ The branch includes the merged PR #1. These results describe this checkout, not 
 
 ### Gates
 
-Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timeline transcription](../context/timeline.svg) shows Phase 4 on 10–20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
+Gate definitions follow proposal §10. The [timeline transcription](../context/timeline.svg) shows Phase 4 on 10–20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
 
 | Gate | Status | Evidence and remaining requirement |
 |---|---|---|
@@ -73,4 +75,4 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 
 ### Reference materials
 
-[UC2 problem statement](../context/ps_aureka.pdf) · [Phase 3 submission](../context/document_12_.pdf) · [Timeline, redrawn from the supplied image](../context/timeline.svg)
+UC2 problem statement · Phase 3 submission · [Timeline, redrawn from the supplied image](../context/timeline.svg)

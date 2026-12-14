@@ -1,6 +1,8 @@
 # Architecture in use
 
-**14 Dec 2026 update** · [Current results and policy rules](PROGRESS.md) cover 118 passing tests and the segment-specific policy pack. The snapshot below preserves the earlier implementation and results.
+**14 Dec 2026 · `2b2a28f`** · [Current results and policy rules](PROGRESS.md) · [Evaluation](EVAL_SCORECARD.md)
+
+The disclosure parser tracks numbered entries within each filing. Excel and Word retain separate entries and page citations. The offline mandatory scorer requires a review for every mandatory field and reports unsupported predictions separately.
 
 ## Historical snapshot
 

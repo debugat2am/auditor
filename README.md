@@ -2,7 +2,7 @@
 
 **IPO appraisal workbench for the AUreka 2026 UC2 challenge.** AUditor helps a debt capital markets analyst turn offer documents into a cited investment working and a draft Investment Committee note. A reviewer can trace a price back to its source, record a correction, see which limits change, and export the workbook and note together.
 
-[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Synthetic results](#what-has-been-verified) · [UC2 brief](docs/context/ps_aureka.pdf) · [Submitted design](docs/context/document_12_.pdf)
+[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Synthetic results](#what-has-been-verified) · [Project status](docs/state/PROGRESS.md)
 
 | Deal workspace | Policy review |
 | --- | --- |

@@ -1,10 +1,23 @@
 # UC2 evaluation scorecard
 
-**14 Dec 2026 update** · [Current results and policy rules](PROGRESS.md) cover 118 passing tests and the segment-specific policy pack. The snapshot below preserves the earlier implementation and results.
+**14 Dec 2026 · `2b2a28f`** · [Current results and policy rules](PROGRESS.md)
+
+| Measure | Previous run | Current run |
+|---|---:|---:|
+| Backend tests passed | 118/118 | **126/126** |
+| Python–Excel parity | 30/30 | **31/31** |
+| Populated source fields | 64/89 | 74/89 |
+| Populated critical fields | 41/53 | 47/53 |
+| Populated mandatory fields | 49/72 | 59/72 |
+| Eligible mandatory fields matching local review | 49/59 (83.05%) | **59/59 (100%)** |
+
+The same local review covered both runs. Each field counted once, including multi-period series. The review checked expected values or text excerpts, periods and page citations. Of 72 provisional mandatory fields, nine were absent, three did not apply and one was calculated only. No unsupported predictions appeared for those 13 fields.
+
+This is a provisional result for one nine-document bundle. Independent labels are still needed for benchmark accuracy. Formula parity does not clear the policy gate.
 
 ## Historical snapshot
 
-13 Dec 2026 · `eca53eb` · [UC2 page 4](../context/ps_aureka.pdf) · [Evidence](OUTPUT_SNAPSHOTS.md)
+13 Dec 2026 · `eca53eb` · UC2 page 4 · [Evidence](OUTPUT_SNAPSHOTS.md)
 
 Synthetic Benchmark Aero Ltd, extraction `run-34d6686c90`, export `exp-cd8bf66456`. The offline scorecard ran in 50.14 seconds on Linux Python 3.12.14 with headless LibreOffice (recalculation and PDF conversion only; Word COM TOC/bookmark sync requires Windows Office COM, separately verified on Windows `eca53eb` in `56.55s` with `"backend": "com"`, `16/16` parity, and `10/10` headings). Commit `0de8d6d` also added `50/50` passing `PUBLIC_DEMO_MODE` tests (`backend/tests/test_public_demo_mode.py`). There is no independently labeled Tonbo set. No weighted score can be justified.
 
@@ -46,7 +59,7 @@ Synthetic Benchmark Aero Ltd, extraction `run-34d6686c90`, export `exp-cd8bf6645
 
 ## Open questions
 
-IDs follow [proposal Table 11.2](../context/document_12_.pdf). A provisional implementation does not resolve a bank policy question.
+IDs follow proposal Table 11.2. A provisional implementation does not resolve a bank policy question.
 
 | ID | State | Evidence or decision needed |
 |---|---|---|
