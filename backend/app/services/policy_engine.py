@@ -85,6 +85,15 @@ def _pick_usable(by_name: dict[str, list[Any]], fname: str):
     return cands[0] if cands else None
 
 
+def policy_clause_summary(tests: list[ComplianceTest]) -> str:
+    """Summarize the evaluated clause pack, independently of deal verdicts."""
+    if not tests:
+        return "Policy clause verification unavailable"
+    pending = sum(t.is_provisional_rule for t in tests)
+    return (f"{len(tests) - pending}/{len(tests)} policy clauses verified"
+            f" · {pending} pending manual review")
+
+
 def _clause_label(rule: PolicyRule) -> str:
     if rule.verified:
         return f"{rule.clause_ref} [VERIFIED]"

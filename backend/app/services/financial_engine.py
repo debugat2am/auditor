@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
+from app.services.config_loader import get_field_catalog, get_policy_rules_yaml, stop_loss_factor
 from app.db.models import (
     CalculatedMetric,
     Deal,
@@ -511,6 +511,43 @@ def reconcile_basis_for_offer_price(by_name: dict[str, list[EffectiveValue]]) ->
             _emit("self_reconcile_pe_cap", "price_band_cap / printed basic EPS (latest FY)", "BASIS_FOR_OFFER_PRICE", fy_eps[-1], "RATIO", comp, pe_printed,
                   {"price_band_cap": cap_px.lineage_dict(), "eps": eps_latest.lineage_dict()})
     return out
+
+
+def _sync_derived_requirements(
+    db: Session, deal_id: str, by_name: dict[str, list[EffectiveValue]], metrics: list[CalculatedMetric],
+) -> None:
+    """Recheck opt-in alternatives on every calculation, preserving raw lineage and reviewer decisions."""
+    successful = {
+        (m.metric_code, m.unit) for m in metrics
+        if m.exc_status == "OK" and not m.stub_flag and m.unrounded_dec_str is not None
+        and Decimal(m.unrounded_dec_str).is_finite()
+    }
+    for spec in get_field_catalog():
+        if not (spec.mandatory and spec.derived_metric):
+            continue
+        for field in by_name.get(spec.name, []):
+            if field.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+                continue
+            issues = db.scalars(select(ExceptionRecord).where(
+                ExceptionRecord.deal_id == deal_id,
+                ExceptionRecord.category == "MISSING_MANDATORY_FIELD",
+                ExceptionRecord.linked_entity_type == "FIELD",
+                ExceptionRecord.linked_entity_id == field.field_id,
+            )).all()
+            if (spec.derived_metric, spec.unit) in successful:
+                for issue in issues:
+                    if issue.resolution_status == "OPEN":
+                        db.delete(issue)
+            elif not issues:
+                # An override can invalidate a previously successful calculation.
+                db.add(ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}", deal_id=deal_id,
+                    category="MISSING_MANDATORY_FIELD",
+                    severity="CRITICAL" if spec.severity == "CRITICAL" else "LOW",
+                    linked_entity_type="FIELD", linked_entity_id=field.field_id,
+                    trigger_detail=f"{spec.name} missing and {spec.derived_metric} unavailable.",
+                    resolution_status="OPEN",
+                ))
 
 
 def compute_and_store_financial_metrics(
@@ -1022,5 +1059,6 @@ def compute_and_store_financial_metrics(
         )
         db.add(row)
         stored.append(row)
+    _sync_derived_requirements(db, deal.deal_id, by_name, stored)
     db.flush()
     return stored

@@ -134,7 +134,8 @@ domains:
       - { name: "eps_basic_or_diluted", severity: "CRITICAL", unit: "INR" }
       - { name: "roe_ronw_pct", severity: "CRITICAL", unit: "PERCENT" }
       - { name: "roce_pct", severity: "CRITICAL", unit: "PERCENT" }
-      - { name: "debt_to_equity", severity: "CRITICAL", unit: "RATIO" }
+      # A verified calculation can satisfy the requirement without inventing a source observation.
+      - { name: "debt_to_equity", severity: "CRITICAL", unit: "RATIO", derived_metric: "reconciled_debt_to_equity" }
       - { name: "pre_post_issue_share_count", severity: "CRITICAL", unit: "SHARES" }
       - { name: "working_capital_days", severity: "NON-CRITICAL", unit: "DAYS" }
       - { name: "asset_turnover", severity: "NON-CRITICAL", unit: "RATIO" }

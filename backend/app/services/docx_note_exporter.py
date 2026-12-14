@@ -49,6 +49,7 @@ from app.services.number_lock import (
     resolve_number_lock_template,
 )
 from app.services.office_bridge import get_office_bridge
+from app.services.policy_engine import policy_clause_summary
 
 _INK_BLACK = RGBColor(15, 23, 42)
 _INK_MUTED = RGBColor(71, 85, 105)
@@ -198,6 +199,7 @@ def export_ic_note_docx_and_pdf(
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     preview_dir.mkdir(parents=True, exist_ok=True)
 
+    clause_summary = policy_clause_summary(compliance_tests)
     registry = build_number_lock_registry(
         db=db,
         deal=deal,
@@ -296,7 +298,7 @@ def export_ic_note_docx_and_pdf(
 
     ftr_p = sec.footer.paragraphs[0]
     ftr_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    r_f1 = ftr_p.add_run(f"PROPOSED TEMPLATE — SUBJECT TO DAY-1 RECONCILIATION · Run {export_run_id} · Page ")
+    r_f1 = ftr_p.add_run(f"{clause_summary} · Run {export_run_id} · Page ")
     r_f1.font.name = "Calibri"
     r_f1.font.size = Pt(8)
     r_f1.font.color.rgb = _INK_MUTED
@@ -322,8 +324,8 @@ def export_ic_note_docx_and_pdf(
 
     _add_notice_box(
         doc,
-        "TEMPLATE & GOVERNANCE NOTICE",
-        "PROPOSED 10-SECTION IC NOTE STRUCTURE — SUBJECT TO DAY-1 RECONCILIATION WITH AU SMALL FINANCE BANK'S SAMPLE IC NOTE TEMPLATE. Policy clauses marked [PROVISIONAL] remain unverified pending Day-1 review of the 13-page Investment Policy.",
+        "POLICY CLAUSE VERIFICATION",
+        clause_summary,
     )
     if deal.is_synthetic_demo:
         _add_notice_box(
@@ -572,7 +574,7 @@ def export_ic_note_docx_and_pdf(
         [
             t.rule_id,
             t.lifecycle_stage,
-            "PROVISIONAL" if t.is_provisional_rule else t.policy_clause,
+            "Pending manual review" if t.is_provisional_rule else t.policy_clause,
             t.threshold,
             t.actual_val or "—",
             t.headroom or "—",

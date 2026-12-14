@@ -164,6 +164,16 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
 
             wb_form = openpyxl.load_workbook(tmp_xlsx, data_only=False)
             assert len(wb_form.sheetnames) == 10
+            summary = "9/10 policy clauses verified · 1 pending manual review"
+            assert all(sheet["A2"].value.startswith(summary) for sheet in wb_form)
+            assert wb_form["00_Control"]["B10"].value == summary
+            assert wb_form["00_Control"]["D10"].value == "PC-09"
+            for sheet, cell in (("01_Offer_Summary", "C14"), ("02_Valuation_&_Peers", "C13"),
+                                ("03_Restated_Financials", "E17"), ("07_Policy_Compliance", "E10")):
+                formula = wb_form[sheet][cell]
+                assert formula.data_type == "f" and formula.number_format == "0.00"
+                assert "ROUND(" not in formula.value
+            assert wb_form["01_Offer_Summary"]["C24"].number_format == "#,##0"
             formula_str = str(wb_form["01_Offer_Summary"]["C14"].value)
             assert formula_str.startswith("=IF(")
             assert "IFERROR" not in formula_str
@@ -184,7 +194,7 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             assert headroom == {"PC-08": -5, "PC-09": "N/A - Annual limit unverified", "PC-10": 0}
             wb_val.close()
 
-            # Inspect DOCX & PDF synchronization & provisional disclaimers
+            # Inspect DOCX & PDF synchronization and policy notices
             docx_bytes = client.get(by_key["ic_note_docx"]["download_url"]).content
             pdf_bytes = client.get(by_key["ic_note_pdf"]["download_url"]).content
             tmp_docx = tmp_path / "dl_note.docx"
@@ -200,7 +210,9 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             pdf_text = "\n".join(pdf_obj.load_page(i).get_text("text") for i in range(pdf_obj.page_count))
             assert "{scenario.version}" not in pdf_text
             assert "v1 (ACTIVE)" in pdf_text
-            assert "PROPOSED 10-SECTION IC NOTE STRUCTURE" in pdf_text
+            assert "9/10 policy clauses verified" in " ".join(pdf_text.split())
+            assert "SUBJECT TO DAY-1" not in pdf_text
+            assert summary in doc_obj.sections[0].footer.paragraphs[0].text
             assert "SYNTHETIC TEST CASE DISCLOSURE" in pdf_text
             assert "10. Bank Exposure Headroom, Scenarios & IC Sign-Off" in pdf_text
             assert "[  ] APPROVE" in pdf_text or "APPROVE" in pdf_text
@@ -296,5 +308,54 @@ def test_excel_parity_mismatch_is_flagged_never_silently_accepted(
                 .first()
             )
             assert evt is not None
+    finally:
+        eng.dispose()
+
+
+def test_clause_summary_counts_verification_independently_of_deal_verdict():
+    from app.db.models import ComplianceTest
+    from app.services.policy_engine import policy_clause_summary
+
+    tests = [ComplianceTest(is_provisional_rule=False, status_4state="MANUAL_REVIEW"),
+             ComplianceTest(is_provisional_rule=False, status_4state="FAIL")]
+    assert policy_clause_summary(tests) == "2/2 policy clauses verified · 0 pending manual review"
+    tests[1].is_provisional_rule = True
+    assert policy_clause_summary(tests) == "1/2 policy clauses verified · 1 pending manual review"
+    assert "unavailable" in policy_clause_summary([])
+
+
+def test_missing_ratio_exception_tracks_current_calculation(tmp_path, monkeypatch):
+    from app.services.financial_engine import compute_and_store_financial_metrics
+
+    _, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with sessions() as db:
+            deal, fields = _seed_deal_and_fields(db)
+            source = fields["net_worth:FY26"]
+            common = dict(deal_id=deal.deal_id, domain=source.domain, sot_domain=source.sot_domain)
+            missing = ExtractedField(**common, field_id="missing-ratio", field_name="debt_to_equity",
+                                     is_mandatory=True, val_status="MISSING_CRITICAL", norm_unit="RATIO")
+            db.add(missing)
+            db.add(ExceptionRecord(exception_id="missing-exc", deal_id=deal.deal_id,
+                                   category="MISSING_MANDATORY_FIELD", severity="CRITICAL",
+                                   linked_entity_type="FIELD", linked_entity_id=missing.field_id))
+            db.flush()
+            def recalculate():
+                compute_and_store_financial_metrics(db, deal)
+                return db.query(ExceptionRecord).filter_by(
+                    linked_entity_id=missing.field_id, category="MISSING_MANDATORY_FIELD",
+                    severity="CRITICAL", resolution_status="OPEN").count()
+
+            assert recalculate() == 1
+            db.add(ExtractedField(**common, field_id="debt", field_name="total_debt",
+                                  period=source.period, acct_basis=source.acct_basis, norm_unit="INR_CRORE",
+                                  raw_value="0", norm_dec="0", val_status="EXTRACTED"))
+            db.flush()
+            assert recalculate() == 0
+            assert missing.raw_value is None and missing.val_status == "MISSING_CRITICAL"
+            source.norm_dec = "0"
+            db.flush()
+            assert recalculate() == 1
+            assert recalculate() == 1
     finally:
         eng.dispose()
