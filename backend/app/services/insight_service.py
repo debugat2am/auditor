@@ -27,6 +27,7 @@ from app.db.models import (
 )
 from app.services.financial_engine import (
     build_effective_field_map,
+    exposure_amount, concentration_base, exposure_movement,
     format_decimal_display,
     get_policy_rules_yaml,
     parse_decimal_safe,
@@ -35,8 +36,8 @@ from app.services.scenario_service import get_latest_scenario
 
 CRORE = Decimal("10000000")
 PROVISIONAL_NOTE = (
-    "PROVISIONAL: derived from unverified policy clauses and synthetic exposure data; "
-    "a human must verify the clause before relying on any limit."
+    "Provisional allotment analysis excludes subscription checks and the annual review. "
+    "Verify both existing balances and any changes after the snapshot."
 )
 
 
@@ -65,12 +66,8 @@ def find_binding_constraints(db: Session, deal: Deal, scenario_id: str | None = 
         out["notice"] += " No exposure snapshot or scenario: nothing can be computed."
         return out
 
-    existing = parse_decimal_safe(snap.existing_exposure_cr) or Decimal("0")
-    mvmt = (
-        parse_decimal_safe(scenario.post_cutoff_mvmt_cr) or Decimal("0")
-        if scenario.post_cutoff_mvmt == "QUANTIFIED"
-        else Decimal("0")
-    )
+    existing = concentration_base(snap)
+    mvmt = exposure_movement(scenario)
     price = parse_decimal_safe(scenario.assumed_price_inr)
     rows: list[dict[str, Any]] = []
 
@@ -89,24 +86,18 @@ def find_binding_constraints(db: Session, deal: Deal, scenario_id: str | None = 
 
     # PC-06 group cap
     pc06 = rules.get("PC-06", {})
-    if pc06.get("threshold_inr_crore") is not None:
+    if deal.segment != "SME" and existing is not None and mvmt is not None and pc06.get("threshold_inr_crore") is not None:
         cap = Decimal(str(pc06["threshold_inr_crore"]))
         add("PC-06", "Industry / group cap", cap - existing - mvmt, f"cap {cap} − existing {existing} − movement {mvmt}")
-    # PC-08..10 limits
+    # Subscription limits and the annual envelope cannot establish an allotment ticket.
     for rid in ("PC-08", "PC-09", "PC-10"):
-        r = rules.get(rid, {})
-        lim = parse_decimal_safe(getattr(snap, str(r.get("limit_field", "")), None))
-        label = f"{r.get('limit_label', rid)} exposure limit"
-        if lim is None:
-            add(rid, label, None, "limit missing in exposure snapshot")
-        else:
-            add(rid, label, lim - existing - mvmt, f"limit {lim} − existing {existing} − movement {mvmt}")
+        add(rid, rules[rid]["name"], None, "Requires independent subscription or annual review")
     # PC-05 holding (strictly < max_pct)
-    pc05 = rules.get("PC-05", {})
+    pc05 = get_policy_rules_yaml()["sme"]["rules"]["PC-05"] if deal.segment == "SME" else rules["PC-05"]
     _, by_name = build_effective_field_map(db, deal.deal_id)
     post_rows = by_name.get("post_issue_total_shares") or []
     post_sh = next((e.dec_val for e in post_rows if getattr(e, "is_usable_numeric", False) and e.dec_val), None)
-    ex_sh = parse_decimal_safe(snap.existing_shares)
+    ex_sh = exposure_amount(snap.existing_shares)
     if post_sh and ex_sh is not None and price and price > 0:
         pct = Decimal(str(pc05.get("threshold_pct", "1.00")))
         with localcontext() as ctx:

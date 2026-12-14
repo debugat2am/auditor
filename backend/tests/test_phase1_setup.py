@@ -86,7 +86,7 @@ def test_sqlite_wal_and_16_tables_seeded(tmp_path: Path) -> None:
         assert fk == 1
         assert tables == EXPECTED_TABLES
         assert len(rules) == 10
-        assert all(not r.verified for r in rules)
+        assert {r.rule_id for r in rules if not r.verified} == {"PC-09"}
         assert {r.role for r in roles} == {"ANALYST", "REVIEWER", "MASKED_VIEWER"}
     finally:
         eng.dispose()

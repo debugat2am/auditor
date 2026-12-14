@@ -182,7 +182,7 @@ def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
         overall_clearance_status=clearance,
         clearance_blockers=blockers,
         provisional_policy_notice=(
-            "Policy gates PC-01 to PC-10 use configurable provisional rules until clauses are verified against AU Bank's 13-page Investment Policy on Day 1. All calculations run deterministically in Python Decimal (0 LLM calls)."
+            "Segment-specific checks require supporting evidence. PC-09 remains in manual review pending an approved annual envelope. All calculations run deterministically in Python Decimal (0 LLM calls)."
         ),
         llm_calls_made=0,
     )

@@ -128,7 +128,8 @@ def build_number_lock_registry(
             ev_list,
             key=lambda e: (
                 0 if e.is_overridden else (1 if e.val_status == "EXTRACTED" else 2),
-                e.period,
+                {"CONSOLIDATED": 0, "STANDALONE": 1}.get(e.acct_basis, 2),
+                -int(e.period[2:]) if re.fullmatch(r"FY\d+", e.period) else 0,
             ),
         )
         for idx, ev in enumerate(ordered):
@@ -171,7 +172,7 @@ def build_number_lock_registry(
                 source_doc_id=doc.doc_id if doc else None,
                 pdf_page_index=orig.pdf_page_index if orig else None,
             )
-            registry[entry.token] = entry
+            registry.setdefault(entry.token, entry)
             if idx == 0:
                 # Default alias `field.<field_name>` points to latest/primary entry
                 registry[f"field.{fname}"] = NumberLockEntry(

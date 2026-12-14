@@ -105,11 +105,11 @@ def test_sme_segment_dry_run_end_to_end_without_code_edits(
             assert sc["active_scenario"]["proposed_allotment_cr"] == "0.0192"
 
             by_rule = {t["rule_id"]: t for t in sc["compliance_tests"]}
-            # Post-issue MCap = 8M * 120 / 10^7 = 96.00 Cr (< 2,000 Cr -> MUST FAIL PC-02!)
-            assert by_rule["PC-02"]["status_4state"] == "FAIL"
-            assert by_rule["PC-03"]["status_4state"] == "PASS"
-            assert by_rule["PC-04"]["status_4state"] == "PASS"  # 2.2M / 8M = 27.5% >= 10%
-            assert by_rule["PC-06"]["status_4state"] == "PASS"  # 2.0192 Cr <= 50 Cr
+            # SME has separate thresholds and requires track-record and eligible float evidence.
+            for rid in ("PC-02", "PC-03", "PC-04", "PC-06"):
+                assert by_rule[rid]["status_4state"] == "MANUAL_REVIEW"
+            assert "20.00%" in by_rule["PC-04"]["threshold"]
+            assert "5.00%" in by_rule["PC-05"]["threshold"]
 
             exp_bundle = client.post(f"/api/cases/{deal_id}/exports/generate", json={}).json()
             assert exp_bundle["excel_parity"]["all_parity_passed"] is True
@@ -251,10 +251,10 @@ def test_live_6_step_planted_error_mvp_demo_walkthrough(
                 f"/api/cases/{deal_id}/scenarios/{v1_id}/approve",
                 json={"reviewer_id": "reviewer_demo", "role": "REVIEWER", "reason": "Approved v1 cleanly."},
             )
-            assert app1.status_code == 200
-            assert app1.json()["active_scenario"]["status"] == "APPROVED"
+            assert app1.status_code == 409
+            assert "PC-09" in str(app1.json()["detail"]["blockers"])
 
-            # Fork v2 -> Rs. 20 Cr (total 32.5 > 25 issuer limit -> breaches PC-08; v1 stays APPROVED intact!)
+            # Forking an unapproved scenario supersedes it.
             sc2 = client.post(
                 f"/api/cases/{deal_id}/scenarios",
                 json={
@@ -266,8 +266,8 @@ def test_live_6_step_planted_error_mvp_demo_walkthrough(
                 },
             ).json()
             assert sc2["active_scenario"]["scenario_ver"] == 2
-            assert sc2["active_scenario"]["status"] == "AWAITING_ASSESSMENT"
-            assert next(s for s in sc2["scenarios"] if s["scenario_id"] == v1_id)["status"] == "APPROVED"
+            assert sc2["active_scenario"]["status"] == "ACTIVE"
+            assert next(s for s in sc2["scenarios"] if s["scenario_id"] == v1_id)["status"] == "SUPERSEDED"
 
             # Export complete synchronized bundle & verify all checks
             exp_bundle = client.post(f"/api/cases/{deal_id}/exports/generate", json={}).json()
@@ -278,8 +278,8 @@ def test_live_6_step_planted_error_mvp_demo_walkthrough(
             csv_url = next(a["download_url"] for a in exp_bundle["artifacts"] if a["key"] == "audit_trail_csv")
             rows = list(csv.DictReader(client.get(csv_url).text.splitlines()))
             actions = [r["action_type"] for r in rows]
-            assert "SCENARIO_APPROVED" in actions
-            assert "SCENARIO_FORKED_FROM_APPROVED" in actions
+            assert "SCENARIO_APPROVED" not in actions
+            assert actions.count("SCENARIO_CREATED") == 2
             assert actions.count("FIELD_OVERRIDDEN") >= 4
     finally:
         eng.dispose()

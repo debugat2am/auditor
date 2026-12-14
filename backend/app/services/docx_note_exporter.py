@@ -42,7 +42,7 @@ from app.db.models import (
 )
 from app.schemas.export import DocxPdfSyncResult, NumberLockResult
 from decimal import Decimal
-from app.services.financial_engine import build_effective_field_map, format_decimal_display
+from app.services.financial_engine import build_effective_field_map, format_decimal_display, fiscal_window
 from app.services.number_lock import (
     NumberLockEntry,
     build_number_lock_registry,
@@ -413,11 +413,13 @@ def export_ic_note_docx_and_pdf(
         _reg_row("Total Offer Shares", "field.total_offer_shares"),
         _reg_row("Fresh Issue Shares", "field.fresh_issue_shares"),
         _reg_row("Offer for Sale (OFS) Shares", "field.ofs_shares"),
-        _reg_row("Calculated Issue Size (Cap)", "calc.issue_size_cap_cr"),
+        _reg_row("Gross Issue Size (Cap)", "calc.issue_size_cap_cr"),
         _reg_row("Offer Shares Sum Check Delta", "calc.self_reconcile_offer_shares_delta"),
         _reg_row("Bid Open Date", "field.bid_open_date"),
         _reg_row("Bid Close Date", "field.bid_close_date"),
     ]
+    if "calc.net_issue_size_cap_cr" in registry:
+        s3_rows.append(_reg_row("Net cap after full employee concession", "calc.net_issue_size_cap_cr"))
     _add_styled_table(doc, ["Offer Parameter", "Value", "Tag", "Source / Lineage Citation"], s3_rows, [1.8, 1.8, 1.0, 2.2])
     _record_section(3, SECTION_TITLES[2], "Offer pricing and timeline parameters.", s3_rows)
 
@@ -430,19 +432,14 @@ def export_ic_note_docx_and_pdf(
     )
     doc.add_paragraph(s4_text)
     fin_rows: list[list[str]] = []
-    for tok_lbl, tok_key in (
-        ("Revenue (FY24)", "field.revenue_from_operations.FY24"),
-        ("Revenue (FY25)", "field.revenue_from_operations.FY25"),
-        ("Revenue (FY26)", "field.revenue_from_operations.FY26"),
-        ("EBITDA (FY26)", "field.ebitda.FY26"),
-        ("PAT (FY24)", "field.pat.FY24"),
-        ("PAT (FY25)", "field.pat.FY25"),
-        ("PAT (FY26)", "field.pat.FY26"),
-        ("Net Worth (FY26)", "field.net_worth.FY26"),
-        ("Latest Revenue YoY Growth", "calc.revenue_yoy_growth_fy26_pct"),
-    ):
-        if tok_key in registry or tok_key.startswith("field.pat") or tok_key.startswith("field.revenue"):
-            fin_rows.append(_reg_row(tok_lbl, tok_key))
+    years = fiscal_window(by_name)
+    for label, field in (("Revenue", "revenue_from_operations"), ("EBITDA", "ebitda"),
+                         ("PAT", "pat"), ("Net Worth", "net_worth")):
+        for year in years if field in {"revenue_from_operations", "pat"} else years[-1:]:
+            fin_rows.append(_reg_row(f"{label} ({year})", f"field.{field}.{year}"))
+    growth = f"calc.revenue_yoy_growth_{years[-1].lower()}_pct"
+    if growth in registry:
+        fin_rows.append(_reg_row("Latest Revenue YoY Growth", growth))
     _add_styled_table(doc, ["Financial Metric", "Normalized Value", "Tag", "Source / Formula Citation"], fin_rows, [1.8, 1.6, 1.0, 2.4])
     _record_section(4, SECTION_TITLES[3], s4_text, fin_rows)
 
@@ -480,7 +477,7 @@ def export_ic_note_docx_and_pdf(
     doc.add_heading(SECTION_TITLES[6], level=1)
     s7_text = _bind(
         "Stated Objects of the Offer cover {{field.object_line_items}} totaling {{field.object_amounts_inr}}. "
-        "At the cap price, calculated implied P/E is {{calc.implied_pe_cap}} compared against extracted peer P/E {{field.peer_pe_ratio}}."
+        "At the cap price, calculated implied P/E is {{calc.implied_pe_cap}} compared against the first reported peer P/E {{field.peer_pe_ratio}}."
     )
     doc.add_paragraph(s7_text)
     s7_rows = [
@@ -488,8 +485,17 @@ def export_ic_note_docx_and_pdf(
         _reg_row("Post-Issue MCap (Floor)", "calc.post_issue_mcap_floor_cr"),
         _reg_row("Post-Issue MCap (Cap)", "calc.post_issue_mcap_cap_cr"),
         _reg_row("Implied P/E (Cap)", "calc.implied_pe_cap"),
-        _reg_row("Peer P/E Benchmark", "field.peer_pe_ratio"),
+        _reg_row("First reported peer P/E", "field.peer_pe_ratio"),
     ]
+    if "calc.pre_offer_eps" in registry:
+        s7_rows.append(_reg_row("EPS on pre-offer shares", "calc.pre_offer_eps"))
+        for end in ("floor", "cap"):
+            if f"calc.pre_offer_pe_{end}" in registry:
+                s7_rows.append(_reg_row(f"Pre-offer P/E at {end}", f"calc.pre_offer_pe_{end}"))
+    for peer in by_name.get("peer_company_names", []):
+        key = f"field.peer_pe_ratio.{peer.period}"
+        if peer.period.startswith("PEER_") and key in registry:
+            s7_rows.append(_reg_row(f"{peer.value_text} P/E", key))
     _add_styled_table(doc, ["Valuation / Objects Item", "Value", "Tag", "Lineage Citation"], s7_rows, [1.8, 1.8, 1.0, 2.2])
     _record_section(7, SECTION_TITLES[6], s7_text, s7_rows)
 
@@ -604,7 +610,7 @@ def export_ic_note_docx_and_pdf(
     if exp_snap:
         doc.add_paragraph(
             f"Internal Exposure Snapshot As-Of {exp_snap.as_of_date} (Group Tag: {exp_snap.sector_group_tag}): "
-            f"Existing Exposure = INR {exp_snap.existing_exposure_cr or '0'} Cr | "
+            f"Existing Exposure = INR {exp_snap.existing_exposure_cr or 'N/A'} Cr | "
             f"Issuer Limit = INR {exp_snap.issuer_limit_cr or 'N/A'} Cr | "
             f"Annual Limit = INR {exp_snap.annual_limit_cr or 'N/A'} Cr | "
             f"Overall Limit = INR {exp_snap.overall_limit_cr or 'N/A'} Cr."

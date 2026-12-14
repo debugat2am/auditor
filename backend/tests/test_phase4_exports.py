@@ -12,7 +12,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db.models import AuditEvent, CalculatedMetric, ExceptionRecord
+from app.db.models import AuditEvent, CalculatedMetric, ExceptionRecord, ExtractedField
 from app.services.number_lock import (
     NumberLockViolationError,
     build_number_lock_registry,
@@ -76,6 +76,14 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
                 )
                 deal_id = deal.deal_id
                 cap_fid = f_map["price_band_cap:IPO_OFFER"].field_id
+
+                db.add(ExtractedField(
+                    field_id="synthetic-anchor-value", deal_id=deal_id, doc_id=f_map["price_band_cap:IPO_OFFER"].doc_id,
+                    field_name="anchor_amount_inr", domain="anchor_book", sot_domain="anchor_book",
+                    raw_value="1,20,00,000", raw_unit="INR", norm_dec="1.2", norm_unit="INR_CRORE",
+                    pdf_page_index=1, verbatim_quote="Total allocated INR 1,20,00,000", val_status="EXTRACTED",
+                ))
+                db.commit()
 
             # Create bid scenario + reviewer override so lineage, overrides & scenarios populate exports
             sc_resp = client.post(
@@ -166,9 +174,14 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             assert wb_val["02_Valuation_&_Peers"]["C11"].value == pytest.approx(2500.0)  # 250M * 100 / 10^7
             assert "PASS" in str(wb_val["00_Control"]["B14"].value)
             assert wb_val["06_Anchor_&_Exposure"]["C15"].value == pytest.approx(93.5)
+            assert wb_val["06_Anchor_&_Exposure"]["B18"].value == "INR_CRORE"
+            assert wb_val["06_Anchor_&_Exposure"]["C18"].value == pytest.approx(1.2)
+            # The fixture has only one net worth observation. Other years must stay blank.
+            financials = wb_val["03_Restated_Financials"]
+            assert [financials[cell].value for cell in ("C10", "D10", "E10")] == [None, None, 150]
             policy = wb_val["07_Policy_Compliance"]
             headroom = {row[0]: row[4] for row in policy.values if row[0] in {"PC-08", "PC-09", "PC-10"}}
-            assert headroom == {"PC-08": -28, "PC-09": 52, "PC-10": 452}
+            assert headroom == {"PC-08": -5, "PC-09": "N/A - Annual limit unverified", "PC-10": 0}
             wb_val.close()
 
             # Inspect DOCX & PDF synchronization & provisional disclaimers

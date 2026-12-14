@@ -269,7 +269,7 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
                               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                               <span>Inputs</span>
                             </button>
-                            {t.is_provisional_rule && (
+                            {t.is_provisional_rule && t.rule_id !== "PC-09" && !t.policy_clause.startsWith("vii,") && (
                               <button
                                 type="button"
                                 className="btn"

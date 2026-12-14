@@ -43,7 +43,7 @@ from app.db.models import (
     InvestmentScenario,
 )
 from app.schemas.export import ExcelParityCheckResult
-from app.services.financial_engine import build_effective_field_map, parse_decimal_safe
+from app.services.financial_engine import exposure_amount, concentration_base, exposure_movement, build_effective_field_map, parse_decimal_safe, _pick_latest_fy_series, _pick_single, fiscal_window
 from app.services.office_bridge import get_office_bridge
 from app.services.policy_engine import compute_clearance_summary
 
@@ -157,18 +157,9 @@ def export_ipo_working_xlsx(
     metrics_by_code = {m.metric_code: m for m in metrics}
 
     def _ev(fname: str, period: str | None = None):
-        cands = by_name.get(fname, [])
         if period:
-            for c in cands:
-                if c.period == period:
-                    return c
-        for c in cands:
-            if c.is_overridden:
-                return c
-        for c in cands:
-            if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
-                return c
-        return cands[0] if cands else None
+            return next((v for v in _pick_latest_fy_series(by_name, fname) if v.period == period), None)
+        return _pick_single(by_name, fname)
 
     def _usable_num(fname: str, period: str | None = None) -> float | None:
         ev = _ev(fname, period)
@@ -176,12 +167,14 @@ def export_ipo_working_xlsx(
             return _to_excel_number(ev.dec_val)
         return None
 
-    def _disp_or_tag(fname: str) -> str:
+    def _disp_or_tag(fname: str) -> str | float:
         ev = _ev(fname)
         if not ev or ev.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
             return "[DATA UNAVAILABLE]"
         if ev.val_status == "CONFLICTING":
             return "[CONFLICT — REQUIRES OVERRIDE]"
+        if ev.is_usable_numeric and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO", "COUNT"}:
+            return float(ev.dec_val)
         return str(ev.value_text or "[DATA UNAVAILABLE]")
 
     wb = openpyxl.Workbook()
@@ -271,7 +264,7 @@ def export_ipo_working_xlsx(
     parity_cells["issue_size_floor_cr"] = ("01_Offer_Summary", "C13")
 
     _write_table_row(ws1, 14, [
-        "Calculated: Issue Size at Cap", "INR_CRORE",
+        "Calculated: Gross Issue Size at Cap", "INR_CRORE",
         '=IF(OR(NOT(ISNUMBER(C7)),NOT(ISNUMBER(C11)),C7<=0,C11<=0),"N/A - Missing Share/Cap",(C7*C11)/10000000)',
         "Formula: Total Offer Shares * Cap Price / 10^7", "CALCULATED", "Live Excel formula"
     ])
@@ -293,6 +286,26 @@ def export_ipo_working_xlsx(
     _write_table_row(ws1, 18, ["Bid Open Date", "DATE", _disp_or_tag("bid_open_date"), _src("bid_open_date")[0], _src("bid_open_date")[1], ""])
     _write_table_row(ws1, 19, ["Bid Close Date", "DATE", _disp_or_tag("bid_close_date"), _src("bid_close_date")[0], _src("bid_close_date")[1], ""])
 
+    for row, key in enumerate(("employee_reserved_shares", "employee_discount_per_share"), 20):
+        _write_table_row(ws1, row, [key, "SHARES" if row == 20 else "INR", _usable_num(key), _src(key)[0], _src(key)[1]], numeric_cols={3})
+    _write_table_row(ws1, 22, ["Net size at cap", "INR_CRORE",
+        '=IF(COUNT(C14,C20,C21)=3,C14-C20*C21/10000000,"N/A - Missing concession inputs")',
+        "Assumes full employee reservation", "CALCULATED"])
+    parity_cells["net_issue_size_cap_cr"] = (ws1.title, "C22")
+    _write_table_row(ws1, 23, ["Pre-issue shares", "SHARES", _usable_num("pre_post_issue_share_count")], numeric_cols={3})
+    _write_table_row(ws1, 24, ["Post-issue shares check", "SHARES",
+        """=IF(COUNT(C23,C8,'02_Valuation_&_Peers'!C6)=3,C23+C8-'02_Valuation_&_Peers'!C6,"N/A - Missing shares")"""])
+    parity_cells["self_reconcile_post_shares_delta"] = (ws1.title, "C24")
+
+    proxy = metrics_by_code.get("post_issue_free_float_pct")
+    if proxy:
+        _write_table_row(ws1, 25, ["Offer / post-issue shares", "PERCENT", proxy.formula,
+                                   "Proxy only. PC-04 requires eligible float."])
+        parity_cells["post_issue_free_float_pct"] = (ws1.title, "C25")
+    for idx, key in enumerate(("allotment_date", "listing_date"), 26):
+        _write_table_row(ws1, idx, [key, "DATE", _disp_or_tag(key), _src(key)[0], _src(key)[1],
+                                    "Indicative schedule"], text_only=True)
+
     # ---------------- 02_Valuation_&_Peers ----------------
     _style_title_block(ws2, deal, "02 · Post-Issue Capitalization & Implied Valuation Multiples", 6)
     ws2.column_dimensions["A"].width = 36
@@ -304,8 +317,8 @@ def export_ipo_working_xlsx(
 
     _write_table_row(ws2, 6, ["Post-Issue Total Shares", "SHARES", _usable_num("post_issue_total_shares"), _src("post_issue_total_shares")[0], _src("post_issue_total_shares")[1], "Denominator for MCap & Holding %"], numeric_cols={3}, is_override=_src("post_issue_total_shares")[3])
     _write_table_row(ws2, 7, ["Basic / Diluted EPS", "INR", _usable_num("eps_basic_or_diluted"), _src("eps_basic_or_diluted")[0], _src("eps_basic_or_diluted")[1], "Guarded for <= 0 in P/E formulas"], numeric_cols={3}, is_override=_src("eps_basic_or_diluted")[3])
-    _write_table_row(ws2, 8, ["Price Band Floor (Linked)", "INR", "='01_Offer_Summary'!C10", "Linked to 01_Offer_Summary!C10", "LINKED", ""])
-    _write_table_row(ws2, 9, ["Price Band Cap (Linked)", "INR", "='01_Offer_Summary'!C11", "Linked to 01_Offer_Summary!C11", "LINKED", ""])
+    _write_table_row(ws2, 8, ["Price Band Floor (Linked)", "INR", "=IF(ISNUMBER('01_Offer_Summary'!C10),'01_Offer_Summary'!C10,\"N/A - Missing price\")", "Linked to 01_Offer_Summary!C10", "LINKED", ""])
+    _write_table_row(ws2, 9, ["Price Band Cap (Linked)", "INR", "=IF(ISNUMBER('01_Offer_Summary'!C11),'01_Offer_Summary'!C11,\"N/A - Missing price\")", "Linked to 01_Offer_Summary!C11", "LINKED", ""])
 
     _write_table_row(ws2, 10, [
         "Calculated: Post-Issue Market Cap (Floor)", "INR_CRORE",
@@ -343,7 +356,24 @@ def export_ipo_working_xlsx(
     ws2.cell(13, 3).number_format = "#,##0.00"
     parity_cells["implied_pe_cap"] = ("02_Valuation_&_Peers", "C13")
 
-    _write_table_row(ws2, 14, ["Peer Benchmark P/E (Extracted)", "RATIO", _usable_num("peer_pe_ratio"), _src("peer_pe_ratio")[0], _src("peer_pe_ratio")[1], ""], numeric_cols={3})
+    _write_table_row(ws2, 14, ["Peer P/E (first reported)", "RATIO", _usable_num("peer_pe_ratio"),
+                               _src("peer_pe_ratio")[0], _src("peer_pe_ratio")[1], "See peer rows below"], numeric_cols={3})
+    _write_table_row(ws2, 15, ["EPS on pre-offer shares", "INR",
+        """=IF(AND(ISNUMBER('03_Restated_Financials'!E9),'01_Offer_Summary'!C23>0),'03_Restated_Financials'!E9*10000000/'01_Offer_Summary'!C23,"N/A - Missing annual PAT or shares")""",
+        "Full FY, current capital"])
+    parity_cells["pre_offer_eps"] = (ws2.title, "C15")
+    for row, label, price_cell in ((16, "floor", "C8"), (17, "cap", "C9")):
+        _write_table_row(ws2, row, [f"Pre-offer P/E at {label}", "RATIO",
+            f'=IF(AND(ISNUMBER({price_cell}),ISNUMBER(C15),C15>0,{price_cell}>0),{price_cell}/C15,"N/A - Missing price or EPS")'])
+        parity_cells[f"pre_offer_pe_{label}"] = (ws2.title, f"C{row}")
+    _write_table_row(ws2, 19, ["Comparable", "Period key", "P/E", "RoNW (%)", "Source"])
+    _style_header_row(ws2, 19, 5)
+    for idx, peer in enumerate((v for v in by_name.get("peer_company_names", []) if v.period.startswith("PEER_")), 20):
+        def peer_number(name):
+            return next((_to_excel_number(v.dec_val) for v in by_name.get(name, [])
+                         if v.period == peer.period and v.is_usable_numeric), None)
+        _write_table_row(ws2, idx, [peer.value_text, peer.period, peer_number("peer_pe_ratio"),
+                                    peer_number("peer_ronw_pct"), peer.source_desc], numeric_cols={3, 4}, text_only=True)
 
     # ---------------- 03_Restated_Financials ----------------
     _style_title_block(ws3, deal, "03 · Normalized Historical Financials (INR Crore, Cross-Basis Guarded)", 6)
@@ -355,14 +385,7 @@ def export_ipo_working_xlsx(
     ws3.column_dimensions["F"].width = 28
 
     # Determine up to 3 latest FY period labels present
-    fy_set: set[str] = set()
-    for metric_k in ("revenue_from_operations", "ebitda", "pat", "net_worth"):
-        for c in by_name.get(metric_k, []):
-            if c.period.startswith("FY") and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
-                fy_set.add(c.period)
-    periods_sorted = sorted(fy_set)[-3:]
-    while len(periods_sorted) < 3:
-        periods_sorted.insert(0, f"FY_MISSING_{3 - len(periods_sorted)}")
+    periods_sorted = fiscal_window(by_name)
 
     _write_table_row(ws3, 5, ["Financial Metric", "Unit", periods_sorted[0], periods_sorted[1], periods_sorted[2], "Formula / Basis Guard"])
     _style_header_row(ws3, 5, 6)
@@ -382,6 +405,8 @@ def export_ipo_working_xlsx(
         (9, "Profit After Tax (PAT)", "pat"),
         (10, "Net Worth", "net_worth"),
         (11, "Total Debt", "total_debt"),
+        (12, "Average shareholders’ funds", "average_equity"),
+        (18, "Total income", "total_income"),
     ]
     for r_num, lbl, m_key in fin_row_specs:
         v0 = _usable_num(m_key, periods_sorted[0])
@@ -398,12 +423,19 @@ def export_ipo_working_xlsx(
     ws3.cell(13, 5).number_format = "0.00"
     parity_cells["ebitda_margin_latest_pct"] = ("03_Restated_Financials", "E13")
 
-    _write_table_row(ws3, 14, ["Latest PAT Margin (%)", "PERCENT", "", "", '=IF(OR(NOT(ISNUMBER(E7)),NOT(ISNUMBER(E9)),E7<=0),"N/A - Zero/Missing Rev",(E9/E7)*100)', "Formula: (PAT / Revenue) * 100"])
+    margin = metrics_by_code.get("pat_margin_latest_pct")
+    base = "E18" if margin and margin.formula_variant == "TOTAL_INCOME" else "E7"
+    _write_table_row(ws3, 14, ["Latest PAT Margin (%)", "PERCENT", "", "",
+        f'=IF(OR(NOT(ISNUMBER({base})),NOT(ISNUMBER(E9)),{base}<=0),"N/A - Zero/Missing base",(E9/{base})*100)',
+        "PAT / total income" if base == "E18" else "PAT / operating revenue"])
     ws3.cell(14, 5).font = _FONT_FORMULA
     ws3.cell(14, 5).number_format = "0.00"
     parity_cells["pat_margin_latest_pct"] = ("03_Restated_Financials", "E14")
 
-    _write_table_row(ws3, 15, ["Reconciled RoNW (%)", "PERCENT", "", "", '=IF(OR(NOT(ISNUMBER(E10)),NOT(ISNUMBER(E9)),E10<=0),"N/A - Non-positive Net Worth",(E9/E10)*100)', "Self-reconciliation vs extracted RoNW"])
+    denom = "E12" if _ev("average_equity", periods_sorted[-1]) else "E10"
+    _write_table_row(ws3, 15, ["Reconciled return (%)", "PERCENT", "", "",
+        f'=IF(OR(NOT(ISNUMBER({denom})),NOT(ISNUMBER(E9)),{denom}<=0),"N/A - Non-positive equity",(E9/{denom})*100)',
+        "Average equity" if denom == "E12" else "Closing net worth"])
     ws3.cell(15, 5).font = _FONT_FORMULA
     ws3.cell(15, 5).number_format = "0.00"
     parity_cells["reconciled_ronw_pct"] = ("03_Restated_Financials", "E15")
@@ -414,11 +446,46 @@ def export_ipo_working_xlsx(
     if f"revenue_yoy_growth_{periods_sorted[2].lower()}_pct" in metrics_by_code:
         parity_cells[f"revenue_yoy_growth_{periods_sorted[2].lower()}_pct"] = ("03_Restated_Financials", "E16")
 
+    _write_table_row(ws3, 17, ["Debt to equity", "RATIO", "", "",
+        '=IF(AND(ISNUMBER(E11),ISNUMBER(E10),E10>0),E11/E10,"N/A - Missing debt or equity")'])
+    parity_cells["reconciled_debt_to_equity"] = (ws3.title, "E17")
+    _write_table_row(ws3, 19, ["Reconciliation", "Period", "Numerator", "Denominator", "Result", "Basis"])
+    _style_header_row(ws3, 19, 6)
+    row = 20
+    # Replay independent formulas from each metric's cited operands, including older years.
+    for code, metric in metrics_by_code.items():
+        if code.startswith("stub_annualised_revenue_guard_"):
+            _write_table_row(ws3, row, ["Stub period", metric.period, "", "", "N/A - No annualisation"])
+        elif code.startswith(("self_reconcile_ronw_", "self_reconcile_eps_", "self_reconcile_nav_", "self_reconcile_pe_")):
+            lineage = json.loads(metric.input_lineage_json)
+            num, den, scale = {
+                "ronw": ("pat", "equity", 100),
+                "nav": ("numerator", "shares", 10000000),
+                "eps": ("numerator", "shares", 10000000),
+                "pe": ("price_band_cap", "eps", 1),
+            }[code.split("_")[2]]
+            _write_table_row(ws3, row, [code, metric.period, float(lineage[num]["value"]),
+                float(lineage[den]["value"]), f'=IF(D{row}>0,C{row}*{scale}/D{row},"N/A - Denominator")',
+                metric.formula], numeric_cols={3, 4})
+        else:
+            continue
+        parity_cells[code] = (ws3.title, f"E{row}")
+        row += 1
+    # A ratio needs comparable numerator and denominator bases even when both cells have numbers.
+    for row, left, right in ((13, "ebitda", "revenue_from_operations"),
+                             (14, "pat", "total_income" if base == "E18" else "revenue_from_operations"),
+                             (15, "pat", "average_equity" if denom == "E12" else "net_worth"),
+                             (17, "total_debt", "net_worth")):
+        bases = {v.acct_basis for key in (left, right) if (v := _ev(key, periods_sorted[-1]))
+                 and v.acct_basis != "NOT_APPLICABLE"}
+        if len(bases) > 1:
+            ws3.cell(row, 5).value = "N/A - Mixed accounting bases"
+
     # ---------------- 04_Objects_&_Rating ----------------
     _style_title_block(ws4, deal, "04 · Objects of the Offer & Credit Rating Assessment", 5)
     _write_table_row(ws4, 5, ["Field", "Value", "Unit", "Source Citation", "Status"])
     _style_header_row(ws4, 5, 5)
-    for idx_r, fname in enumerate(("pure_ofs_na_flag", "object_line_items", "object_amounts_inr", "deployment_schedule", "credit_rating_grade", "credit_rating_agency_outlook"), start=6):
+    for idx_r, fname in enumerate(("pure_ofs_na_flag", "object_line_items", "object_amounts_inr", "deployment_schedule", "credit_rating_grade", "credit_rating_agency_outlook", "rating_scope"), start=6):
         s, st, _nt, ov = _src(fname)
         _write_table_row(ws4, idx_r, [fname, _disp_or_tag(fname), _ev(fname).unit if _ev(fname) else "TEXT", s, st], is_override=ov)
 
@@ -447,19 +514,15 @@ def export_ipo_working_xlsx(
     _write_table_row(ws6, 5, ["Parameter", "Unit", "Value / Formula", "Source / Local Guard", "Status"])
     _style_header_row(ws6, 5, 5)
 
-    ex_sh = float(parse_decimal_safe(exp_snap.existing_shares) or 0) if (exp_snap and exp_snap.existing_shares) else None
-    ex_cr = float(parse_decimal_safe(exp_snap.existing_exposure_cr) or 0) if (exp_snap and exp_snap.existing_exposure_cr) else None
-    iss_lim = float(parse_decimal_safe(exp_snap.issuer_limit_cr) or 0) if (exp_snap and exp_snap.issuer_limit_cr) else None
-    ann_lim = float(parse_decimal_safe(exp_snap.annual_limit_cr) or 0) if (exp_snap and exp_snap.annual_limit_cr) else None
-    ov_lim = float(parse_decimal_safe(exp_snap.overall_limit_cr) or 0) if (exp_snap and exp_snap.overall_limit_cr) else None
+    ex_sh = _to_excel_number(exposure_amount(exp_snap.existing_shares)) if exp_snap else None
+    ex_cr = _to_excel_number(concentration_base(exp_snap)) if exp_snap else None
+    iss_lim = _to_excel_number(exposure_amount(exp_snap.issuer_limit_cr)) if exp_snap else None
+    ann_lim = _to_excel_number(exposure_amount(exp_snap.annual_limit_cr)) if exp_snap else None
+    ov_lim = _to_excel_number(exposure_amount(exp_snap.overall_limit_cr)) if exp_snap else None
 
     sc_sh = float(parse_decimal_safe(active_scenario.proposed_shares_calc) or 0) if (active_scenario and active_scenario.proposed_shares_calc) else None
     sc_px = float(parse_decimal_safe(active_scenario.assumed_price_inr) or 0) if (active_scenario and active_scenario.assumed_price_inr) else None
-    sc_mvmt = (
-        float(parse_decimal_safe(active_scenario.post_cutoff_mvmt_cr) or 0)
-        if (active_scenario and active_scenario.post_cutoff_mvmt == "QUANTIFIED")
-        else (0.0 if (active_scenario and active_scenario.post_cutoff_mvmt == "CONFIRMED_ZERO") else None)
-    )
+    sc_mvmt = _to_excel_number(exposure_movement(active_scenario))
 
     _write_table_row(ws6, 6, ["Existing Bank Shares", "SHARES", ex_sh, f"Exposure Snapshot ({exp_snap.as_of_date if exp_snap else 'N/A'})", "RESTRICTED_LOCAL"], numeric_cols={3})
     _write_table_row(ws6, 7, ["Existing Industry / Group Exposure", "INR_CRORE", ex_cr, "Parsed 100% locally (0 LLM)", "RESTRICTED_LOCAL"], numeric_cols={3})
@@ -494,6 +557,21 @@ def export_ipo_working_xlsx(
     for idx_r, anchor_f in enumerate(("anchor_total_shares", "anchor_amount_inr", "anchor_issue_price", "anchor_investor_names"), start=17):
         _write_table_row(ws6, idx_r, [anchor_f, _ev(anchor_f).unit if _ev(anchor_f) else "TEXT", _disp_or_tag(anchor_f), _src(anchor_f)[0], _src(anchor_f)[1]])
 
+    if any(v.period.startswith("ALLOCATION_") for v in by_name.get("anchor_investor_names", [])):
+        ws6["A20"] = "First allocation (full list below)"
+    scoped = json.loads(exp_snap.policy_inputs_json or "{}") if exp_snap else {}
+    for idx, key in enumerate(("previous_audited_net_worth_cr", "application_cr", "outstanding_subscriptions_cr"), 22):
+        _write_table_row(ws6, idx, [key, "INR_CRORE", _to_excel_number(exposure_amount(scoped.get(key))),
+                                    "RESTRICTED_LOCAL"], numeric_cols={3})
+    _write_table_row(ws6, 26, ["Allocation", "Investor", "Shares", "Citation"])
+    _style_header_row(ws6, 26, 4)
+    quantities = {v.period: _to_excel_number(v.dec_val) for v in by_name.get("anchor_per_investor_shares", [])
+                  if v.is_usable_numeric}
+    for idx, investor in enumerate((v for v in by_name.get("anchor_investor_names", [])
+                                    if v.period.startswith("ALLOCATION_")), 27):
+        _write_table_row(ws6, idx, [investor.period, investor.value_text, quantities.get(investor.period),
+                                    investor.source_desc], numeric_cols={3}, text_only=True)
+
     # ---------------- 07_Policy_Compliance ----------------
     _style_title_block(ws7, deal, "07 · Investment Policy Compliance Matrix (PC-01..PC-10)", 8)
     ws7.column_dimensions["A"].width = 14
@@ -509,16 +587,24 @@ def export_ipo_working_xlsx(
 
     live_policy_formulas = {
         "PC-02": "='02_Valuation_&_Peers'!C11",
-        "PC-04": '=IF(OR(NOT(ISNUMBER(\'01_Offer_Summary\'!C7)),NOT(ISNUMBER(\'02_Valuation_&_Peers\'!C6)),\'02_Valuation_&_Peers\'!C6<=0),"N/A - Missing Shares",(\'01_Offer_Summary\'!C7/\'02_Valuation_&_Peers\'!C6)*100)',
         "PC-05": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C6)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C11)),NOT(ISNUMBER(\'02_Valuation_&_Peers\'!C6)),\'02_Valuation_&_Peers\'!C6<=0),"N/A - Missing Inputs",((\'06_Anchor_&_Exposure\'!C6+\'06_Anchor_&_Exposure\'!C11)/\'02_Valuation_&_Peers\'!C6)*100)',
-        "PC-06": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Exposure/Bid",\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0))',
+        "PC-06": """=IF(COUNT('06_Anchor_&_Exposure'!C7,'06_Anchor_&_Exposure'!C13:C14)=3,SUM('06_Anchor_&_Exposure'!C7,'06_Anchor_&_Exposure'!C13:C14),"N/A - Exposure or movement missing")""",
         "PC-07": "='06_Anchor_&_Exposure'!C15",
-        "PC-08": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C8)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",\'06_Anchor_&_Exposure\'!C8-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
-        "PC-09": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C9)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",\'06_Anchor_&_Exposure\'!C9-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
-        "PC-10": '=IF(OR(NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C10)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C7)),NOT(ISNUMBER(\'06_Anchor_&_Exposure\'!C14))),"N/A - Missing Limit/Bid",\'06_Anchor_&_Exposure\'!C10-(\'06_Anchor_&_Exposure\'!C7+\'06_Anchor_&_Exposure\'!C14+IF(ISNUMBER(\'06_Anchor_&_Exposure\'!C13),\'06_Anchor_&_Exposure\'!C13,0)))',
     }
 
     for idx_t, t in enumerate(compliance_tests, start=6):
+        if t.rule_id in {"PC-08", "PC-10"} and t.headroom is not None:
+            pack = get_policy_rules_yaml()
+            config = (pack["sme"]["rules"][t.rule_id] if deal.segment == "SME" else
+                      next(row for row in pack["rules"] if row["rule_id"] == t.rule_id))
+            pct = Decimal(config["threshold_pct"])
+            ref = "'06_Anchor_&_Exposure'!C"
+            end = 24 if t.rule_id == "PC-10" else 23
+            live_policy_formulas[t.rule_id] = (
+                f'=IF(COUNT({ref}22:C{end})={end - 21},{ref}22*{pct}/100-SUM({ref}23:C{end}),"N/A - Missing subscription")'
+            )
+        if t.rule_id == "PC-09":
+            live_policy_formulas[t.rule_id] = "N/A - Annual limit unverified"
         formula_or_val = live_policy_formulas.get(t.rule_id, t.actual_val or "[N/A]")
         _write_table_row(ws7, idx_t, [
             t.rule_id,
@@ -530,9 +616,7 @@ def export_ipo_working_xlsx(
             t.status_4state,
             t.explanation,
         ])
-        if t.rule_id == "PC-04":
-            parity_cells["post_issue_free_float_pct"] = ("07_Policy_Compliance", f"E{idx_t}")
-        elif t.rule_id == "PC-05":
+        if t.rule_id == "PC-05":
             parity_cells["scenario_bank_holding_pct"] = ("07_Policy_Compliance", f"E{idx_t}")
         elif t.rule_id == "PC-06":
             parity_cells["scenario_post_deal_group_exposure_cr"] = ("07_Policy_Compliance", f"E{idx_t}")

@@ -22,6 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.filing_terms import peer_terms, terms
 from app.db.models import (
     AuditEvent,
     Deal,
@@ -681,6 +682,66 @@ def _extract_from_financial_statements(
     return observations
 
 
+def _filing_terms(doc, page, text, specs, section, tables):
+    observations = [(name, raw, quote, norm, "IPO_OFFER") for name, raw, quote, norm in terms(doc.doc_type, text)]
+    if doc.doc_type == "RHP":
+        observations.extend(peer_terms(text))
+    if doc.doc_type == "ANCHOR_LETTER":
+        for table in tables:
+            header = " ".join(" ".join(row) for row in table[:10]).lower()
+            if "name of the anchor investor" not in header or "scheme" in header:
+                continue
+            for row in table:
+                if len(row) < 4 or not re.fullmatch(r"\d+\.?", row[0]) or not re.fullmatch(r"[\d,]+", row[2]):
+                    continue
+                key = "ALLOCATION_" + row[0].rstrip(".").zfill(4)
+                quote = " | ".join(row)
+                observations.extend([
+                    ("anchor_investor_names", row[1], quote, None, key),
+                    ("anchor_per_investor_shares", row[2], quote, row[2].replace(",", ""), key),
+                ])
+    for name, raw, quote, norm, period in observations:
+        spec = specs.get(name)
+        if not spec or not verify_quote_and_value_on_page(text, raw, quote).passed:
+            continue
+        primary = is_sot_primary_for_field(name, spec.domain, doc.doc_type)
+        confidence, basis = compute_composite_confidence(
+            quote_matched=True, format_valid=True, ocr_used=page.ocr_used,
+            ocr_conf=page.ocr_conf, is_sot_primary=primary,
+        )
+        crop, bbox = create_citation_crop(doc.deal_id, doc, page, raw[:48], f"{name}_{period}")
+        raw_unit = "INR" if name == "anchor_amount_inr" else spec.unit
+        if name == "contingent_liabilities_cr" and "million" in quote.lower():
+            raw_unit = "INR_MILLION"
+        yield CandidateObservation(
+            field_name=name, domain=spec.domain, sot_domain=get_domain_to_sot_route(spec.domain),
+            is_mandatory=spec.mandatory, missing_severity=spec.severity, doc_id=doc.doc_id,
+            doc_name=doc.file_name, doc_type=doc.doc_type, source_tier=doc.source_tier,
+            confidentiality=doc.confidentiality, page_id=page.page_id, pdf_page_index=page.pdf_page_index,
+            printed_page_label=page.printed_page_label, section_ref=section, raw_value=raw,
+            raw_unit=raw_unit,
+            norm_dec=norm, norm_unit=spec.unit, period=period, acct_basis="NOT_APPLICABLE",
+            verbatim_quote=quote, extraction_method="FILING_TERMS", confidence=confidence,
+            confidence_basis=basis, crop_uri=crop, bbox_json=json.dumps(bbox) if bbox else None,
+        )
+
+
+def _valid_label_value(c):
+    invalid = {
+        "issuer_legal_name": r"competition\s*\d|peer\s*\d|industry average",
+        "brlm_names": r"telephone|e-mail|contact person|name and logo|registrar to|bid/offer",
+        "anchor_investor_names": r"allocation price|per equity|shares allocated|% of|bid/offer|opens on|closes on|bidding date",
+    }
+    if c.field_name == "anchor_investor_names" and c.doc_type not in {"ANCHOR_LETTER", "EXCHANGE_NSE_BSE"}:
+        return False
+    if c.field_name in invalid and re.search(invalid[c.field_name], c.raw_value or "", re.I):
+        return False
+    if c.field_name == "net_worth" and re.search(r"debt\s*/|times|\bratio\b", c.verbatim_quote, re.I):
+        return False
+    return not (c.domain == "financials_kpis" and c.period == "IPO_OFFER"
+                and c.doc_type == "RATING_RATIONALE")
+
+
 def _ingest_local_exposure_snapshot(
     db: Session,
     deal: Deal,
@@ -709,8 +770,14 @@ def _ingest_local_exposure_snapshot(
             k, v = line.split(":", 1)
             kv.setdefault(k.strip().lower(), v.strip())
 
+    kv = {key: value for key, value in kv.items() if value and value.strip()}
+    scoped = {key: kv[key] for key in (
+        "previous_audited_net_worth_cr", "application_cr", "outstanding_subscriptions_cr",
+        "eligible_float_shares", "tech_led", "track_record_years", "subscription_segment",
+        "industry_allotment_cr", "group_allotment_cr",
+    ) if key in kv}
     # A slide of regulatory percentages cannot establish rupee balances or a snapshot date.
-    if doc.file_name.lower().endswith(".pptx") and not any(
+    if doc.file_name.lower().endswith(".pptx") and not scoped and not any(
         kv.get(key) for key in ("existing_shares", "existing_exposure_cr", "issuer_limit_cr", "annual_limit_cr", "overall_limit_cr")
     ):
         return
@@ -723,6 +790,7 @@ def _ingest_local_exposure_snapshot(
             deal_id=deal.deal_id,
             as_of_date=as_of[:64],
             sector_group_tag=sector[:128],
+            policy_inputs_json=json.dumps(scoped),
             existing_shares=kv.get("existing_shares"),
             existing_exposure_cr=kv.get("existing_exposure_cr"),
             issuer_limit_cr=kv.get("issuer_limit_cr"),
@@ -1000,7 +1068,7 @@ def run_deal_extraction(
                         sec_ref,
                     )
 
-                page_cands: list[CandidateObservation] = []
+                page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables))
                 tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
                 page_cands.extend(tbl_cands)
 
@@ -1019,7 +1087,13 @@ def run_deal_extraction(
 
                 # Domain-to-chapter scoping (no-op for short docs / unreliable indexes)
                 all_candidates.extend(
-                    c for c in page_cands if section_idx.allows(c.domain, page.pdf_page_index)
+                    c for c in page_cands if _valid_label_value(c) and (section_idx.allows(c.domain, page.pdf_page_index)
+                    or c.extraction_method == "FILING_TERMS" and c.field_name in {
+                        "pre_post_issue_share_count", "post_issue_total_shares", "pure_ofs_na_flag",
+                        "object_line_items", "object_amounts_inr", "statutory_auditor", "subsidiaries",
+                        "listing_exchange", "listing_date", "allotment_date", "sector_industry",
+                        "contingent_liabilities_cr", "contingent_liabilities_nature",
+                    })
                 )
         finally:
             if pdf_handle is not None:

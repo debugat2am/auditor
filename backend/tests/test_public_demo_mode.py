@@ -184,7 +184,7 @@ def test_blocked_writes_leave_state_and_safeguards_untouched(demo_env) -> None:
         )
         assert after == before
         # Human-verification safeguard stays intact.
-        assert not any(r.verified for r in s.execute(select(PolicyRule)).scalars())
+        assert {r.rule_id for r in s.execute(select(PolicyRule)).scalars() if not r.verified} == {"PC-09"}
 
 
 def test_cors_headers_present_on_read_only_rejection(demo_env) -> None:

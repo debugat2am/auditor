@@ -153,7 +153,7 @@ def generate_synthetic_demo_bundle(issuer_name: str = "Synthetic Aero Optics Ltd
                 "Objects Total Amount: 176.00 INR Crore",
                 "Top Risk Factors: Revenue concentration in top 3 institutional customers (68% in FY26)",
                 "Material Litigations: 2 minor tax matters totaling INR 1.40 Crore",
-                "Credit Rating: SYNTHETIC BBB+ (Stable)",
+                "Credit Rating: Issuer SYNTHETIC BBB+ (Stable)",
                 "Rating Agency / Outlook: SynthRating Agency / Stable",
                 "Page 42",
             ],

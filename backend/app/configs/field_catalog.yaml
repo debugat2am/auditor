@@ -97,6 +97,7 @@ domains:
       - { name: "ofs_amount_cr", severity: "NON-CRITICAL", unit: "INR_CRORE", mandatory: false }
       - { name: "listing_date", severity: "NON-CRITICAL", unit: "DATE", mandatory: false }
       - { name: "allotment_date", severity: "NON-CRITICAL", unit: "DATE", mandatory: false }
+      - { name: "employee_reserved_shares", severity: "NON-CRITICAL", unit: "SHARES", mandatory: false }
       - { name: "employee_discount_per_share", severity: "NON-CRITICAL", unit: "INR", mandatory: false }
       - { name: "ipo_segment", severity: "CRITICAL", unit: "ENUM" }          # MAINBOARD | SME
       - { name: "issue_mode", severity: "CRITICAL", unit: "ENUM" }           # FRESH | OFS | MIXED
@@ -115,6 +116,10 @@ domains:
   financials_kpis:
     target_chapter: "Restated Financial Information / MD&A / Basis for Offer Price"
     fields:
+      - { name: "basic_eps_shares", severity: "NON-CRITICAL", unit: "SHARES", mandatory: false }
+      - { name: "period_end_shares", severity: "NON-CRITICAL", unit: "SHARES", mandatory: false }
+      - { name: "total_income", severity: "NON-CRITICAL", unit: "INR_CRORE", mandatory: false }
+      - { name: "average_equity", severity: "NON-CRITICAL", unit: "INR_CRORE", mandatory: false }
       - { name: "diluted_eps", severity: "NON-CRITICAL", unit: "INR", mandatory: false }
       - { name: "contingent_liabilities_cr", severity: "NON-CRITICAL", unit: "INR_CRORE", mandatory: false }
       - { name: "contingent_liabilities_nature", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
@@ -166,6 +171,7 @@ domains:
       - { name: "top_quantified_risks", severity: "CRITICAL", unit: "TEXT" }
       - { name: "material_litigations", severity: "CRITICAL", unit: "TEXT" }
       - { name: "statutory_regulatory_flags", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "rating_scope", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
       - { name: "credit_rating_grade", severity: "CRITICAL", unit: "TEXT" }
       - { name: "credit_rating_agency_outlook", severity: "CRITICAL", unit: "TEXT" }
       - { name: "promoter_selling_rationale", severity: "NON-CRITICAL", unit: "TEXT" }

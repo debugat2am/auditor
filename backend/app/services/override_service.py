@@ -207,6 +207,8 @@ def verify_policy_rule_clause(
     if rule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"PolicyRule '{rule_id}' not found.")
 
+    if rule_id == "PC-09" and req.verified:
+        raise HTTPException(status_code=409, detail="Annual envelope requires a policy pack update.")
     before = {"verified": rule.verified, "clause_ref": rule.clause_ref}
     rule.verified = req.verified
     rule.clause_ref = req.clause_ref.strip()

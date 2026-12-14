@@ -74,7 +74,7 @@ The browser holds the token in memory while the case view is open. API clients s
 | Stage | Implementation | Output |
 | --- | --- | --- |
 | Intake and evidence | FastAPI, SQLite WAL, SHA-256 deduplication, PyMuPDF, pdfplumber and local OCR | Versioned documents, page text, images and citation crops |
-| Extraction and reconciliation | A provisional 83-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
+| Extraction and reconciliation | A provisional 89-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
 | Financials and policy | Python Decimal calculations, ten YAML rules and versioned bid scenarios | Metrics, headroom, blockers and the evidence behind each decision |
 | Export and review | openpyxl, python-docx, LibreOffice or Office COM, and audit records | Workbook recalculation checks, IC note, exceptions and export manifest |
 
@@ -89,7 +89,11 @@ The default LLM provider is `offline`. Optional Gemini Vision requires a server-
 | Export structure | 10 of 10 proposed IC-note headings found in the PDF |
 | Policy outcome | 8 pass, 1 fail and 1 manual review under provisional rules |
 
-Real Tonbo extraction accuracy, bank-template parity, policy-clause verification and reviewer time savings still need the organizer's source packet and a measured baseline. Linux LibreOffice checks workbook recalculation and PDF conversion. Word bookmark and TOC synchronization require Windows Office COM. [Evaluation scorecard](docs/state/EVAL_SCORECARD.md) · [Source checklist](SOURCE_DATA_REQUEST_CHECKLIST.md) · [Incomplete benchmark](benchmarks/tonbo_golden_benchmark_INCOMPLETE.json)
+The table above records a historical synthetic run. The current pack uses separate mainboard and SME rules. PC-09 stays in manual review until the annual envelope is documented. A facility rating cannot establish issuer eligibility. A blank slide cell stays unknown.
+
+Restricted snapshots may provide `previous_audited_net_worth_cr`, `application_cr`, `outstanding_subscriptions_cr` and `subscription_segment` for the appraisal date. Supply `eligible_float_shares`, `industry_allotment_cr`, `group_allotment_cr`, `track_record_years` and `tech_led` only with supporting evidence. Subscription amounts and estimated allotments have separate meanings. A workbook parity check compares the engine with recalculated formulas. It does not establish source completeness or policy clearance.
+
+Linux LibreOffice checks workbook recalculation and PDF conversion. Word bookmark and TOC synchronization require Windows Office COM. [Evaluation scorecard](docs/state/EVAL_SCORECARD.md) · [Source checklist](SOURCE_DATA_REQUEST_CHECKLIST.md) · [Incomplete benchmark](benchmarks/tonbo_golden_benchmark_INCOMPLETE.json)
 
 To reproduce the checks from a native setup:
 

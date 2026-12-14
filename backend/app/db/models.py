@@ -90,6 +90,7 @@ class ExposureSnapshot(Base):
     deal_id: Mapped[str] = mapped_column(ForeignKey("deals.deal_id", ondelete="CASCADE"), index=True)
     as_of_date: Mapped[str] = mapped_column(String(64), nullable=False)
     sector_group_tag: Mapped[str] = mapped_column(String(128), nullable=False)
+    policy_inputs_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     existing_shares: Mapped[str | None] = mapped_column(String(64), nullable=True)
     existing_exposure_cr: Mapped[str | None] = mapped_column(String(64), nullable=True)
     issuer_limit_cr: Mapped[str | None] = mapped_column(String(64), nullable=True)

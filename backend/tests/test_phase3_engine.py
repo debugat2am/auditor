@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -170,6 +171,7 @@ def _seed_deal_and_fields(
         )
     add_f("lot_size_shares", "offer_structure", "50", "SHARES")
     add_f("eps_basic_or_diluted", "financials_kpis", eps, "INR")
+    add_f("rating_scope", "risks_governance", "Issuer long term", "TEXT")
     add_f("credit_rating_grade", "risks_governance", rating, "TEXT")
     add_f("roe_ronw_pct", "financials_kpis", "20.00", "PERCENT")
 
@@ -195,6 +197,12 @@ def _seed_deal_and_fields(
             deal_id=deal.deal_id,
             as_of_date=exp_date,
             sector_group_tag="SYNTHETIC_GROUP",
+            policy_inputs_json=json.dumps({
+                "eligible_float_shares": offer_shares, "industry_allotment_cr": existing_exp_cr,
+                "group_allotment_cr": existing_exp_cr, "subscription_segment": "MAINBOARD",
+                "previous_audited_net_worth_cr": "100", "application_cr": "15",
+                "outstanding_subscriptions_cr": "0",
+            }),
             existing_shares=existing_shares,
             existing_exposure_cr=existing_exp_cr,
             issuer_limit_cr="20.00",
@@ -304,23 +312,23 @@ def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
             assert by_rule["PC-03"]["status_4state"] == "FAIL"          # Loss in FY25
             assert by_rule["PC-04"]["status_4state"] == "PASS"          # 16% >= 10%
             assert by_rule["PC-05"]["status_4state"] == "PASS"          # 0.40% < 1%
-            assert "PROPOSED LOGIC" in by_rule["PC-05"]["explanation"]
+            assert "strictly <" in by_rule["PC-05"]["explanation"]
             assert by_rule["PC-06"]["status_4state"] == "FAIL"          # 42 + 10 = 52 > 50 (HR -2.00 Cr)
             assert "-2.00" in (by_rule["PC-06"]["headroom"] or "")
-            assert by_rule["PC-07"]["status_4state"] == "MANUAL_REVIEW"  # Unverified PC-07
-            assert by_rule["PC-08"]["status_4state"] == "FAIL"       # Issuer cap 20 < 42 + 10 = 52
+            assert by_rule["PC-07"]["status_4state"] == "CONDITIONAL"  # Verified post-listing rule
+            assert by_rule["PC-08"]["status_4state"] == "FAIL"       # Subscription 15 > 10% of 100
 
-            # Verify strict_clause_verification=True holds provisional PASS (PC-04, PC-05) in MANUAL_REVIEW!
+            # Verified rules remain effective under strict verification.
             strict_resp = client.post(
                 f"/api/cases/{deal_id}/evaluate",
                 json={"strict_clause_verification": True},
             )
             assert strict_resp.status_code == 200
             s_rules = {t["rule_id"]: t for t in strict_resp.json()["compliance_tests"]}
-            assert s_rules["PC-04"]["status_4state"] == "MANUAL_REVIEW"
-            assert s_rules["PC-05"]["status_4state"] == "MANUAL_REVIEW"
+            assert s_rules["PC-04"]["status_4state"] == "PASS"
+            assert s_rules["PC-05"]["status_4state"] == "PASS"
 
-            # Verify PC-07 clause -> transitions from MANUAL_REVIEW strictly to CONDITIONAL!
+            # Updating the PC-07 reference keeps the post-listing condition.
             vr = client.patch(
                 f"/api/config/policy-rules/PC-07/verify?deal_id={deal_id}",
                 json={
@@ -455,8 +463,15 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
                     "acknowledge_provisional_rules": False,
                 },
             )
-            assert app_resp.status_code == 200
-            assert app_resp.json()["active_scenario"]["status"] == "APPROVED"
+            assert app_resp.status_code == 409
+            assert "PC-09" in str(app_resp.json()["detail"]["blockers"])
+            # Model an approval from an older pack to exercise the immutable fork path.
+            from app.db.models import InvestmentScenario
+            with session_factory() as db:
+                prior = db.get(InvestmentScenario, v1_id)
+                prior.status = "APPROVED"
+                prior.approved_by = "reviewer_test"
+                db.commit()
 
             # Step 4: Fork Scenario v2 AFTER v1 approval (`₹12 Cr` bid -> breaches ₹50 Cr group cap: 42 + 12 = 54)
             fork_resp = client.post(
@@ -489,7 +504,7 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
             # Step 5: Verify full immutable audit trail entries exist
             audit_rows = client.get(f"/api/cases/{deal_id}/audit-events").json()
             action_types = {a["action_type"] for a in audit_rows}
-            assert {"FIELD_OVERRIDDEN", "SCENARIO_CREATED", "SCENARIO_APPROVED", "SCENARIO_FORKED_FROM_APPROVED"}.issubset(action_types)
+            assert {"FIELD_OVERRIDDEN", "SCENARIO_CREATED", "SCENARIO_FORKED_FROM_APPROVED"}.issubset(action_types)
     finally:
         eng.dispose()
 
@@ -525,7 +540,8 @@ def test_proposal_ticket_revision_and_verified_stop_loss(tmp_path, monkeypatch):
             assert "-2.00" in first["PC-06"]["headroom"]
             assert first["PC-07"]["status_4state"] == "CONDITIONAL"
             assert first["PC-08"]["status_4state"] == "FAIL"
-            assert first["PC-09"]["status_4state"] == first["PC-10"]["status_4state"] == "PASS"
+            assert first["PC-09"]["status_4state"] == "MANUAL_REVIEW"
+            assert first["PC-10"]["status_4state"] == "PASS"
             second = bid("6", "92")
             assert second["PC-06"]["status_4state"] == "PASS"
             assert second["PC-07"]["status_4state"] == "FAIL"
@@ -617,13 +633,13 @@ def test_exposure_limits_split_into_pc08_pc09_pc10(tmp_path: Path, monkeypatch: 
                     assert db.get(PolicyRule, rid) is not None
                 deal, _ = _seed_deal_and_fields(db, existing_exp_cr="10.00")  # limits: issuer 20, annual 100, overall 500
                 deal_id = deal.deal_id
-            # 10 existing + 15 proposed = 25 -> breaches issuer (20) only
+            # Subscription 15 exceeds single limit 10 and equals aggregate limit 15
             out = _post_scenario(client, deal_id, "15.00")
             rules = {t["rule_id"]: t for t in out["compliance_tests"]}
             assert "PC-08_10" not in rules
             assert rules["PC-08"]["status_4state"] == "FAIL"
             assert "-5.00" in rules["PC-08"]["headroom"]
-            assert rules["PC-09"]["status_4state"] == "PASS"
+            assert rules["PC-09"]["status_4state"] == "MANUAL_REVIEW"
             assert rules["PC-10"]["status_4state"] == "PASS"
     finally:
         eng.dispose()
