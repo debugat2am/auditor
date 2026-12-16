@@ -24,8 +24,11 @@ from app.db.models import (
     Deal,
     ExceptionRecord,
     ExposureSnapshot,
+    ExtractedField,
+    FieldOverride,
     PolicyRule,
 )
+from app.services.display_labels import label as code_label
 from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.services.financial_engine import (
     ONE_CRORE,
@@ -546,6 +549,27 @@ def _fy_amount_label(ev) -> str:
     return f"{ev.period}: {format_decimal_display(ev.dec_val, ev.unit)} {ev.unit}"
 
 
+def missing_critical_mandatory_fields(db: Session, deal_id: str) -> list[ExtractedField]:
+    """Critical mandatory fields with no extracted value and no reviewer-supplied value (DERIVED excluded)."""
+    rows = db.execute(
+        select(ExtractedField).where(
+            ExtractedField.deal_id == deal_id,
+            ExtractedField.is_mandatory.is_(True),
+            ExtractedField.val_status == "MISSING_CRITICAL",
+        )
+    ).scalars().all()
+    if not rows:
+        return []
+    overridden = set(
+        db.execute(
+            select(FieldOverride.field_id).where(
+                FieldOverride.deal_id == deal_id, FieldOverride.field_id.in_([r.field_id for r in rows])
+            )
+        ).scalars()
+    )
+    return [r for r in rows if r.field_id not in overridden]
+
+
 def compute_clearance_summary(
     db: Session,
     deal_id: str,
@@ -573,6 +597,28 @@ def compute_clearance_summary(
             f"{len(open_crit)} open CRITICAL exception(s) (missing mandatory fields or unresolved source conflicts)."
         )
 
+    # Missing mandatory data stays a blocker even after a reviewer acknowledges the exception:
+    # an acknowledgement discloses the gap, it does not supply the fact.
+    missing = missing_critical_mandatory_fields(db, deal_id)
+    if missing:
+        accepted = {
+            e.linked_entity_id
+            for e in db.execute(
+                select(ExceptionRecord).where(
+                    ExceptionRecord.deal_id == deal_id,
+                    ExceptionRecord.category == "MISSING_MANDATORY_FIELD",
+                    ExceptionRecord.resolution_status != "OPEN",
+                )
+            ).scalars()
+        }
+        names = sorted({f.field_name for f in missing})
+        shown = ", ".join(code_label(n) for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+        n_accepted = len({f.field_id for f in missing} & accepted)
+        blockers.append(
+            f"Mandatory data missing for {len(names)} critical field(s): {shown}"
+            + (f" ({n_accepted} accepted by a reviewer as disclosed gaps)." if n_accepted else ".")
+        )
+
     fails = [t.rule_id for t in compliance_tests if t.status_4state == "FAIL"]
     if fails:
         blockers.append(f"Policy breach (FAIL) on: {', '.join(fails)}.")
@@ -593,7 +639,7 @@ def compute_clearance_summary(
 
     if fails:
         return "BLOCKED_POLICY_FAIL", blockers
-    if open_crit or manual_pre:
+    if open_crit or missing or manual_pre:
         return "BLOCKED_EXCEPTIONS_OR_MANUAL_REVIEW", blockers
     if unverified:
         return "BLOCKED_PROVISIONAL_CLAUSES", blockers

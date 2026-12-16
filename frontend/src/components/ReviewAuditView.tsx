@@ -119,6 +119,11 @@ export function ReviewAuditView({
   const csvArt = exportBundle?.artifacts.find((a) => a.key === "audit_trail_csv");
   const jsonArt = exportBundle?.artifacts.find((a) => a.key === "audit_trail_json");
 
+  // A missing mandatory field can only be resolved once it has a value; until then it can be acknowledged.
+  const resolving = exceptions.find((e) => e.exception_id === resolvingId);
+  const resolvingField = resolving?.linked_entity_type === "FIELD" ? fields.find((f) => f.field_id === resolving.linked_entity_id) : undefined;
+  const stillMissing = resolving?.category === "MISSING_MANDATORY_FIELD" && !!resolvingField
+    && resolvingField.val_status.startsWith("MISSING_") && resolvingField.override_value == null;
   const resolveForm = (
     <div className="subpanel" role="group" aria-label="Resolve exception">
       <label className="form-field">
@@ -132,7 +137,8 @@ export function ReviewAuditView({
         />
       </label>
       <div className="form-actions" style={{ justifyContent: "flex-start" }}>
-        <button type="button" className="btn btn-primary btn-sm" disabled={resolveStatus.kind === "busy"} title={reviewBlock ?? "Mark the issue fixed"}
+        <button type="button" className="btn btn-primary btn-sm" disabled={resolveStatus.kind === "busy" || stillMissing}
+          title={stillMissing ? "The field still has no value. Add a reviewer override with its source, or acknowledge the gap." : reviewBlock ?? "Mark the issue fixed"}
           onClick={() => void handleResolveException("RESOLVED")}>
           <CheckCircle2 size={13} />
           <span>Mark resolved</span>
@@ -145,6 +151,7 @@ export function ReviewAuditView({
           Cancel
         </button>
       </div>
+      {stillMissing && <div className="reviewer-hint">This mandatory field has no value yet. Acknowledging discloses the gap; it stays an approval blocker until a value is recorded.</div>}
       {reviewBlock && resolveStatus.kind === "idle" && <div className="reviewer-hint">{reviewBlock}</div>}
       <InlineStatus state={resolveStatus} />
     </div>

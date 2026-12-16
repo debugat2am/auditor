@@ -123,6 +123,15 @@ def apply_field_override(
     return override
 
 
+def _field_has_value(db: Session, field_id: str) -> bool:
+    field = db.get(ExtractedField, field_id)
+    if field is None:
+        return False
+    if field.val_status == "DERIVED" or field.raw_value or field.norm_dec is not None:
+        return True
+    return db.execute(select(FieldOverride.override_id).where(FieldOverride.field_id == field_id).limit(1)).first() is not None
+
+
 def resolve_exception_record(
     db: Session,
     deal: Deal,
@@ -133,6 +142,20 @@ def resolve_exception_record(
     exc = db.get(ExceptionRecord, exception_id)
     if exc is None or exc.deal_id != deal.deal_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exception not found.")
+
+    if (
+        req.resolution_status == "RESOLVED"
+        and exc.category == "MISSING_MANDATORY_FIELD"
+        and exc.linked_entity_type == "FIELD"
+        and not _field_has_value(db, exc.linked_entity_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "This mandatory field still has no value, so it cannot be marked resolved. "
+                "Record a reviewer override with its source, or acknowledge the gap to disclose it."
+            ),
+        )
 
     before = {"resolution_status": exc.resolution_status}
     exc.resolution_status = req.resolution_status
