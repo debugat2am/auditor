@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CaseTab } from "../components/Layout";
+import { caseHash } from "./route";
 
 const names: Record<CaseTab, string> = {
   overview: "Deal Workspace", audit: "Audit Trail", financials: "Financial Analysis",
@@ -17,7 +18,7 @@ type Visit = {
 
 // Keep the originating panel alive during a drill-down. Only a navigation
 // key enters history. Evidence, form drafts and document names stay in memory.
-export function useReviewTrail(tab: CaseTab, navigate: (tab: CaseTab) => void) {
+export function useReviewTrail(dealId: string, tab: CaseTab, navigate: (tab: CaseTab) => void) {
   const visits = useRef(new Map<string, Visit>());
   const [visit, setVisit] = useState<Visit>();
   const previous = useRef<Visit>();
@@ -28,8 +29,9 @@ export function useReviewTrail(tab: CaseTab, navigate: (tab: CaseTab) => void) {
       trigger: trigger instanceof HTMLElement ? trigger : null };
     const key = String(performance.now());
     visits.current.set(key, next);
-    // The app's hash router owns ordinary tab changes and browser Back/Forward.
-    history.pushState({ review: key }, "", location.hash.replace(/[^/]+$/, to));
+    // The app's hash router owns ordinary tab changes and browser Back/Forward. Build the exact hash
+    // it expects, so it never pushes a second entry without the review key (e.g. from "#/case/<id>").
+    history.pushState({ review: key }, "", caseHash(dealId, to));
     setVisit(next);
     navigate(to);
   }

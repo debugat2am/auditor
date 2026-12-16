@@ -148,3 +148,35 @@ test("evidence impact follows exact field IDs across years, never labels, quotes
   assert.deepEqual(fieldImpact(summary, "fld-2"), { metrics: [], rules: [] });
   assert.deepEqual(fieldImpact(null, "fld-1"), { metrics: [], rules: [] });
 });
+
+test("review drill-down pushes the router's exact case hash, even from a bare or encoded case URL", async () => {
+  const { useReviewTrail } = await vite.ssrLoadModule("/src/lib/useReviewTrail.ts");
+  const { parseHash } = await vite.ssrLoadModule("/src/lib/route.ts");
+  const saved = Object.fromEntries(["history", "location", "document", "window", "HTMLElement"].map((k) => [k, globalThis[k]]));
+  try {
+    for (const [dealId, start] of [["deal-1", "#/case/deal-1"], ["deal-1", "#/case/deal-1/"], ["a/b c", "#/case/a%2Fb%20c/overview"]]) {
+      const pushed = [];
+      const navigated = [];
+      Object.assign(globalThis, {
+        history: { state: null, pushState: (state, _title, url) => pushed.push({ state, url }) },
+        location: { hash: start },
+        document: { activeElement: null },
+        window: { scrollY: 0 },
+        HTMLElement: class {},
+      });
+      let trail;
+      renderToStaticMarkup(createElement(() => { trail = useReviewTrail(dealId, "overview", (t) => navigated.push(t)); return null; }));
+      trail.open("policy");
+      assert.equal(pushed.length, 1);
+      assert.ok(pushed[0].state.review, "history entry keeps the review key");
+      // The router compares location.hash with routeHash(); a mismatch would push a second, keyless entry.
+      assert.deepEqual(parseHash(pushed[0].url), { view: "detail", dealId, tab: "policy" }, `from ${start}`);
+      assert.deepEqual(navigated, ["policy"]);
+    }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  }
+});

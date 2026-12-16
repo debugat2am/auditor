@@ -4,6 +4,7 @@ import { Layout, type ActiveView, type CaseTab } from "./components/Layout";
 import { CaseDetailView } from "./pages/CaseDetail";
 import { CreateCase } from "./pages/CreateCase";
 import { Dashboard } from "./pages/Dashboard";
+import { parseHash, routeHash } from "./lib/route";
 import type {
   CaseCreate,
   CaseDetail,
@@ -11,27 +12,6 @@ import type {
   HealthResponse,
   PolicyRuleSummary,
 } from "./types/auditor";
-
-const CASE_TABS: CaseTab[] = ["overview", "vault", "extraction", "financials", "policy", "scenarios", "exports", "audit"];
-
-type Route = { view: ActiveView; dealId?: string; tab?: CaseTab };
-
-/** "#/case/deal-123/extraction" <-> route. Survives browser refresh and supports Back/Forward. */
-function parseHash(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (parts[0] === "new") return { view: "create" };
-  if (parts[0] === "case" && parts[1]) {
-    const tab = CASE_TABS.includes(parts[2] as CaseTab) ? (parts[2] as CaseTab) : "overview";
-    return { view: "detail", dealId: decodeURIComponent(parts[1]), tab };
-  }
-  return { view: "dashboard" };
-}
-
-function routeHash(view: ActiveView, dealId: string | undefined, tab: CaseTab): string {
-  if (view === "create") return "#/new";
-  if (view === "detail" && dealId) return `#/case/${encodeURIComponent(dealId)}/${tab}`;
-  return "#/dashboard";
-}
 
 export function App() {
   const [view, setView] = useState<ActiveView>("dashboard");

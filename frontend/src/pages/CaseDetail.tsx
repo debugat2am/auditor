@@ -132,7 +132,7 @@ export function CaseDetailView({
   const [exceptions, setExceptions] = useState<ExceptionView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedField = fields.find(f => f.field_id === selectedId) ?? null;
-  const trail = useReviewTrail(activeTab, onTabChange);
+  const trail = useReviewTrail(detail.deal_id, activeTab, onTabChange);
   const pagePanel = useRef<HTMLDivElement>(null);
   const inspector = useRef<HTMLDivElement>(null);
   const [jumpPage, setJumpPage] = useState(false);
