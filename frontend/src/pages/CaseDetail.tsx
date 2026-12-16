@@ -688,6 +688,7 @@ export function CaseDetailView({
 
             <p className="stat-detail">Upload the RHP, price-band ad and exchange notice, plus the bank's policy and exposure files. Internal policy and exposure files are read on this machine only and never sent to an AI service.</p>
             <form onSubmit={handleUploadSubmit}>
+              <fieldset disabled={readOnly} className="plain-fieldset">
               <div className="form-grid">
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-file">
@@ -811,6 +812,7 @@ export function CaseDetailView({
                   <span>Upload &amp; index {uploadFiles.length > 1 ? `${uploadFiles.length} files` : "document"}</span>
                 </button>
               </div>
+              </fieldset>
             </form>
 
             {batchQueue.length > 0 && !queueOpen && (

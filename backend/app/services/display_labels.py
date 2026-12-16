@@ -58,3 +58,26 @@ def label(code: str | None) -> str:
         return _LABELS[code]
     text = code.replace("_", " ").strip().lower()
     return text[:1].upper() + text[1:]
+
+
+def with_unit(number: str, unit: str | None) -> str:
+    """Render a formatted number with a banker-readable unit (INR 852.18 Cr, 14.54%, 76.17x, 21 shares).
+
+    Display only: the unit code stays in the Number-Lock registry, workbook and JSON/CSV exports.
+    """
+    u = (unit or "").upper()
+    if u == "INR_CRORE":
+        return f"INR {number} Cr"
+    if u == "INR_LAKH":
+        return f"INR {number} lakh"
+    if u == "INR":
+        return f"INR {number}"
+    if u == "PERCENT":
+        return f"{number}%"
+    if u in {"RATIO", "X", "TIMES"}:
+        return f"{number}x"
+    if u == "SHARES":
+        return f"{number} shares"
+    if not u or u in {"TEXT", "DATE", "VERSION"}:
+        return number
+    return f"{number} {label(unit).lower()}"

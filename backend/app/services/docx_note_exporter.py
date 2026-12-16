@@ -231,6 +231,13 @@ def _add_styled_table(
             for idx, width_in in enumerate(col_widths):
                 if idx < len(row.cells):
                     row.cells[idx].width = Inches(width_in)
+    # A row never breaks across pages (a split row puts the page footer/header inside a value),
+    # and the header row repeats on continuation pages.
+    for r_idx, row in enumerate(tbl.rows):
+        tr_pr = row._tr.get_or_add_trPr()
+        tr_pr.append(OxmlElement("w:cantSplit"))
+        if r_idx == 0:
+            tr_pr.append(OxmlElement("w:tblHeader"))
     doc.add_paragraph("")
 
 
@@ -325,8 +332,8 @@ def export_ic_note_docx_and_pdf(
         e: NumberLockEntry | None = registry.get(token)
         if not e:
             all_missing_tokens.append(token)
-            return [label, "[DATA UNAVAILABLE]", "DATA_UNAVAILABLE", "Missing across SOT"]
-        return [label, e.display_text, e.badge, e.citation]
+            return [label, "[DATA UNAVAILABLE]", "Unavailable", "Missing across sources"]
+        return [label, e.display_text, code_label(e.badge), e.citation]
 
     def _disclosure_rows(label, name):
         entries = sorted({v.period for v in by_name.get(name, [])})

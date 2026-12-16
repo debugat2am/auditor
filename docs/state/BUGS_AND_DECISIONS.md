@@ -33,6 +33,11 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 | Offer type stayed UNKNOWN after issue mode was extracted or overridden. | `sync_offer_type_from_fields` with audit event. | same |
 | IC Note TOC empty under LibreOffice; preview capped at 10 pages; audit reasons claimed COM on Linux. | Two-pass static TOC inside a TOC field; 60-page preview cap; `office_backend_label`. | same |
 | Naive timestamps rendered as local time in the browser. | `UtcDateTime` schema type; UI formats IST. | same |
+| IC Note showed unit codes (`23.80 INR_CRORE`) and duplicated `[DATA UNAVAILABLE] [DATA_UNAVAILABLE]` tags; a table row could split across pages, putting the footer inside a value. | `with_unit` display helper; no duplicate tag; `w:cantSplit` and repeating header rows. | same |
+| Read-only mode left upload-form fields editable and the scenario submit button enabled (only its fieldset was disabled). | Upload form wrapped in a disabled fieldset; explicit `disabled` on submit. | `frontend/tests/case-read-only.test.mjs` |
+
+Remaining after this branch: script callers that invoke `run_deal_extraction` directly (outside the API) must call `finalize_extraction_audit` themselves or the run event keeps the extraction-time count; collapsing same-value basis-less rows drops the secondary corroborating page from the field row; exception details still print a raw document type (for example `EXPOSURE_SUMMARY`); the workbook still uses enum codes.
+
 
 ## Deliberate choices and temporary substitutes
 

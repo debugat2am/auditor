@@ -184,7 +184,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
                 </div>
               </div>
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={createStatus.kind === "busy"}>
+                <button type="submit" className="btn btn-primary" disabled={readOnly || createStatus.kind === "busy"}>
                   <GitBranch size={14} />
                   <span>{scenarios.length ? "Save as new version" : "Create scenario"}</span>
                 </button>

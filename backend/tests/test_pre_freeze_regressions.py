@@ -16,7 +16,7 @@ from app.config import BASE_DIR, Settings, settings
 from app.db.models import AuditEvent, ExceptionRecord, ExtractedField
 from app.schemas.common import as_utc
 from app.services.conflict_detector import CandidateObservation, collapse_basis_duplicates
-from app.services.display_labels import label
+from app.services.display_labels import label, with_unit
 from app.services.extractor import sync_offer_type_from_fields
 from app.services.office_bridge import get_office_bridge, office_backend_label
 from app.services.policy_engine import compute_clearance_summary
@@ -191,6 +191,15 @@ def test_labels_and_backend_names_are_banker_readable():
     assert "COM" not in office_backend_label("libreoffice")
 
 
+def test_units_render_for_bankers_without_changing_numbers():
+    assert with_unit("852.18", "INR_CRORE") == "INR 852.18 Cr"
+    assert with_unit("14.54", "PERCENT") == "14.54%"
+    assert with_unit("76.17", "RATIO") == "76.17x"
+    assert with_unit("3,648,013", "SHARES") == "3,648,013 shares"
+    assert with_unit("700", "INR") == "INR 700"
+    assert with_unit("Crisil BBB+", "TEXT") == "Crisil BBB+"
+
+
 def test_as_utc_marks_naive_values():
     from datetime import datetime
     assert as_utc(datetime(2026, 12, 16, 13, 18, 42)).isoformat() == "2026-12-16T13:18:42+00:00"
@@ -233,4 +242,14 @@ def test_ic_note_has_populated_toc_all_previews_and_honest_engine_reasons(worksp
         assert m, title
         assert title in body[int(m.group(1)) - 1]  # the TOC page number points at the real heading page
     # Verdict labels are human-readable, not wrapped enum codes.
-    assert "MANUAL_REVIEW" not in " ".join(body) and "PRE_IC" not in " ".join(body)
+    all_text = " ".join(body)
+    assert "MANUAL_REVIEW" not in all_text and "PRE_IC" not in all_text
+    # Units are readable and an unavailable placeholder is not followed by a duplicate raw tag.
+    assert "INR_CRORE" not in all_text and "[DATA_UNAVAILABLE]" not in all_text
+    assert re.search(r"INR [\d,]+\.\d{2} Cr", all_text)
+    # Table rows never split across pages, so a value is never interrupted by the page footer/header.
+    import docx
+    from docx.oxml.ns import qn
+    note = docx.Document(str(next(Path(settings.STORAGE_ROOT).rglob("IC_Note_*.docx"))))
+    data_rows = [tr for t in note.tables if len(t.columns) > 1 for tr in t._tbl.tr_lst]
+    assert data_rows and all(tr.trPr is not None and tr.trPr.find(qn("w:cantSplit")) is not None for tr in data_rows)

@@ -19,10 +19,25 @@ Confirm the mandatory catalog and validate the local results against independent
 
 ## Pre-freeze overhaul (16 Dec 2026, branch `fix/pre-freeze-overhaul`)
 
-- Backend `pytest -q`: **152 passed** (141 before + 11 in `tests/test_pre_freeze_regressions.py`). Frontend `npx tsc --noEmit` and `npm run build` pass.
-- Synthetic evaluation unchanged against `main`: 43 populated fields, 100% cited, LibreOffice parity 21/21 cells, 0 formula errors, 10/10 headings, 0 external LLM calls. RHP benchmark: 43 distinct fields, 100/100 rows cited.
-- The real-document 59/59 and 31/31 results were **not re-run** on this branch; source documents stay outside Git. Re-run locally before the freeze.
-- Fixes: policy gate no longer reports ready with zero evaluated checks (`NOT_EVALUATED`); derived ratios get status `DERIVED` instead of staying "missing"; extraction audit counts reflect the post-recalculation state; IC Note contents page populated under LibreOffice and all pages previewed; audit reasons name the actual Office engine; reviewer token verification UI (`GET /api/reviewer/session`); timestamps serialized as UTC and shown in IST; hash routing survives refresh; human labels replace enum codes in primary views and the IC Note.
+Verified on Linux with LibreOffice, offline (`LLM_PROVIDER=offline`), 16 Dec 2026:
+
+- Backend `pytest -q`: **153 passed**. Frontend: `npx tsc --noEmit`, `npm run build` and `npm test` (`tests/case-read-only.test.mjs`, 2 tests) pass.
+- Real nine-document Tonbo reconciliation (604 pages, fresh ingest, run separately on `main` `83f04b1` and this branch, same scripts, outside Git):
+
+| Check | `main` | Branch |
+|---|---|---|
+| Eligible mandatory fields matching review | 59/59 | **59/59** |
+| Python–Excel parity (LibreOffice) | 31/31, 0 formula errors | **31/31, 0 formula errors** |
+| Number-Lock | passed, 0 unbound literals | passed, 0 unbound literals |
+| Field rows | 249 (18 same-value rows without accounting basis) | 231 (same values and periods, consolidated citation kept) |
+| `debt_to_equity` | missing critical | `DERIVED`, no open missing-field exception |
+| Open exceptions (DB / workbook / IC Note critical) | 13 / 13 / 5 | 13 / 13 / 5; API run event records 13 (14 raised at extraction) |
+| IC Note contents page | empty | 10/10 entries point at the real heading page |
+| IC Note previews | 10 of 11 pages | 11 of 11 pages |
+| Raw codes in IC Note PDF | gate, verdict, stage and unit codes | none except a source file name and one document type in an exception detail |
+| PC-09 | manual review | manual review (unchanged) |
+
+- Fixes: policy gate no longer reports ready with zero evaluated checks (`NOT_EVALUATED`); derived ratios get status `DERIVED`; extraction audit counts reflect the post-recalculation state; IC Note contents page populated under LibreOffice, all pages previewed, table rows never split across pages, readable units (INR 852.18 Cr); audit reasons name the actual Office engine; reviewer token verification (`GET /api/reviewer/session`); UTC timestamps shown in IST; refresh-safe hash routing; read-only locks the whole upload form and the scenario submit button.
 
 ## Historical synthetic baseline
 

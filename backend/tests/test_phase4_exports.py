@@ -209,7 +209,7 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             pdf_obj = pymupdf.open(str(tmp_pdf))
             pdf_text = "\n".join(pdf_obj.load_page(i).get_text("text") for i in range(pdf_obj.page_count))
             assert "{scenario.version}" not in pdf_text
-            assert "v1 (ACTIVE)" in pdf_text
+            assert "v1 (Active)" in pdf_text  # readable scenario status
             assert "9/10 policy clauses verified" in " ".join(pdf_text.split())
             assert "SUBJECT TO DAY-1" not in pdf_text
             assert summary in doc_obj.sections[0].footer.paragraphs[0].text
