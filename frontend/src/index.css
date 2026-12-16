@@ -804,3 +804,28 @@ tr[tabindex="-1"]:focus { outline: 2px solid var(--au-purple-soft); outline-offs
 /* Page stepper (document viewer & IC Note preview) */
 .page-stepper { align-items: center; }
 .page-input { width: 4.5em; padding: 4px 6px; text-align: center; }
+
+/* Evidence review */
+.review-back { position: sticky; top: 6px; z-index: 4; margin: 0 0 12px; color: var(--au-purple); background: var(--bg-subtle); }
+.source-page, .inspector { scroll-margin-top: 52px; }
+.evidence-link { display: flex; width: fit-content; margin-top: 6px; }
+.impact {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-inline-start: 3px solid var(--au-orange);
+  border-radius: 10px;
+  margin: 12px 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.impact-value, .impact-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 0; }
+.impact-value { color: var(--au-purple); }
+.impact-row { justify-content: space-between; font-size: .78rem; border-top: 1px solid var(--border-strong); }
+.impact small { color: var(--text-secondary); line-height: 1.45; }
+.critical-queue { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.critical-queue span { font-weight: 600; font-size: .8rem; margin-right: auto; }
+@media (max-width: 900px) {
+  .review-back { top: 70px; }
+  .source-page, .inspector { scroll-margin-top: 120px; }
+  .inspector { max-height: calc(100dvh - 136px); top: 120px; }
+}

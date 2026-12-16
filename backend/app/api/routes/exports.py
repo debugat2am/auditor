@@ -8,11 +8,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.database import get_db
-from app.db.models import Deal
+from app.db.models import AuditEvent, Deal
 from app.schemas.export import ExportBundleSummary, ExportGenerateRequest
 from app.services.bundle_exporter import generate_full_export_bundle
 
@@ -62,7 +63,22 @@ def get_latest_export_bundle(deal_id: str, db: Session = Depends(get_db)) -> Exp
     if not manifests:
         return None
     data = json.loads(manifests[0].read_text(encoding="utf-8"))
-    return ExportBundleSummary(**data)
+    bundle = ExportBundleSummary(**data)
+    # Preserve the original manifest and downloads. Mark the first subsequent
+    # input or decision change only on the current view of the bundle.
+    change = db.scalar(select(AuditEvent).where(
+        AuditEvent.deal_id == deal_id,
+        AuditEvent.ts > bundle.generated_at,
+        AuditEvent.action_type.in_({
+            "FIELD_OVERRIDDEN", "EXTRACTION_RUN_COMPLETED", "DOCUMENT_INGESTED", "DOCUMENT_SUPERSEDED",
+            "EXCEPTION_RESOLVED", "SCENARIO_FORKED_FROM_APPROVED", "SCENARIO_CREATED", "SCENARIO_APPROVED",
+            "POLICY_CLAUSE_VERIFIED", "OFFER_STRUCTURE_SET_FROM_EVIDENCE",
+        }),
+    ).order_by(AuditEvent.ts, AuditEvent.event_id).limit(1))
+    if change:
+        bundle.stale_since = change.ts
+        bundle.stale_reason = change.action_type
+    return bundle
 
 
 @router.get("/{export_run_id}/download/{filename}")

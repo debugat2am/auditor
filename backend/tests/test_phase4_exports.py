@@ -240,6 +240,16 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             latest_resp = client.get(f"/api/cases/{deal_id}/exports/latest")
             assert latest_resp.status_code == 200
             assert latest_resp.json()["export_run_id"] == bundle["export_run_id"]
+            assert latest_resp.json()["stale_since"] is None
+            revised = client.post(f"/api/cases/{deal_id}/overrides", json={
+                "field_id": cap_fid, "revised_value": "99", "revised_unit": "INR",
+                "reason": "New price after export", "reviewer_id": "reviewer_export_test",
+            })
+            assert revised.status_code == 201
+            older = client.get(f"/api/cases/{deal_id}/exports/latest").json()
+            assert older["stale_reason"] == "FIELD_OVERRIDDEN"
+            assert older["stale_since"] and older["export_run_id"] == bundle["export_run_id"]
+            assert older["artifacts"] == bundle["artifacts"]
     finally:
         eng.dispose()
 

@@ -420,6 +420,8 @@ export interface NumberLockResult {
 }
 
 export interface ExportBundleSummary {
+  stale_since?: string | null;
+  stale_reason?: string | null;
   export_run_id: string;
   deal_id: string;
   generated_at: string;

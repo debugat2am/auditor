@@ -1,6 +1,7 @@
+import { EvidenceLink } from "./EvidenceLink";
 import { fieldLabel, humanLabel, unitLabel } from "../lib/labels";
 
-type Row = { key: string; label: string; value: string; detail: string };
+type Row = { fieldId?: unknown; key: string; label: string; value: string; detail: string };
 
 function isEvidence(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v) && ("field_name" in (v as object) || "value" in (v as object));
@@ -15,7 +16,7 @@ function evidenceRow(key: string, v: Record<string, unknown>): Row {
     v.overridden ? "reviewer override" : v.status ? humanLabel(String(v.status)) : null,
     v.source ? String(v.source) : null,
   ].filter(Boolean);
-  return { key, label: fieldLabel(String(v.field_name ?? key)), value, detail: parts.join(" · ") };
+  return { key, fieldId: v.field_id, label: fieldLabel(String(v.field_name ?? key)), value, detail: parts.join(" · ") };
 }
 
 function plain(v: unknown): string {
@@ -46,7 +47,7 @@ export function LineageTable({ data, emptyText = "No inputs recorded." }: { data
           <tr key={r.key}>
             <th scope="row">{r.label}</th>
             <td className="mono">{r.value}</td>
-            <td className="subtle-id">{r.detail}</td>
+            <td className="subtle-id">{r.detail}<EvidenceLink id={r.fieldId} /></td>
           </tr>
         ))}
       </tbody>

@@ -48,6 +48,9 @@ def test_metric_lineage_chain_and_404(tmp_path: Path, monkeypatch: pytest.Monkey
             assert res.status_code == 200
             body = res.json()
             assert body["llm_used"] is False
+            assert "injected" not in body["ic_note_sentence"]
+            assert "IC Note sentence" not in body["chain"]
+            assert body["metric_code"] in body["ic_note_sentence"]
             assert body["formula"] and body["chain"][0] == "source crop"
             assert client.get(f"/api/cases/{deal_id}/metrics/nope/lineage").status_code == 404
     finally:

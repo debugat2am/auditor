@@ -1,3 +1,6 @@
+import { InspectField } from "../components/EvidenceLink";
+import { EvidenceImpact } from "../components/EvidenceImpact";
+import { useReviewTrail } from "../lib/useReviewTrail";
 import { StatusPill } from "../components/StatusPill";
 import { DisclaimerStrip } from "../components/DisclaimerStrip";
 import { fieldLabel, humanLabel, unitLabel } from "../lib/labels";
@@ -127,7 +130,12 @@ export function CaseDetailView({
   const [coverage, setCoverage] = useState<CoverageSummary | null>(null);
   const [fields, setFields] = useState<ExtractedFieldView[]>([]);
   const [exceptions, setExceptions] = useState<ExceptionView[]>([]);
-  const [selectedField, setSelectedField] = useState<ExtractedFieldView | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedField = fields.find(f => f.field_id === selectedId) ?? null;
+  const trail = useReviewTrail(activeTab, onTabChange);
+  const pagePanel = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLDivElement>(null);
+  const [jumpPage, setJumpPage] = useState(false);
   const [phase3Summary, setPhase3Summary] = useState<Phase3EvaluationSummary | null>(null);
   const [exportBundle, setExportBundle] = useState<ExportBundleSummary | null>(null);
   const [auditEvents, setAuditEvents] = useState<AuditEventSummary[]>([]);
@@ -292,19 +300,34 @@ export function CaseDetailView({
     }
   };
 
-  const handleInspectDoc = async (docId: string) => {
+  const handleInspectDoc = async (docId: string, page = 1) => {
     setActionErr(null);
+    const sourceRoute = location.hash;
+    const sourceButton = document.activeElement;
+    const sourceScroll = window.scrollY;
     setBusyMsg("Loading indexed document pages...");
     try {
       const dd = await apiClient.getDocumentDetail(detail.deal_id, docId);
+      if (location.hash !== sourceRoute || !sourceButton?.isConnected) return;
+      if (!dd.pages.some(p => p.pdf_page_index === page)) throw new Error("This page is no longer available.");
       setSelectedDocDetail(dd);
-      setActivePageIdx(1);
+      setActivePageIdx(page);
+      setJumpPage(true);
+      if (activeTab !== "vault") trail.open("vault", sourceButton, sourceScroll);
     } catch (err) {
       setActionErr(err instanceof Error ? err.message : "Failed to inspect document pages.");
     } finally {
       setBusyMsg(null);
     }
   };
+
+  useEffect(() => {
+    if (jumpPage && activeTab === "vault" && pagePanel.current) {
+      pagePanel.current.scrollIntoView({ block: "start" });
+      pagePanel.current.focus({ preventScroll: true });
+      setJumpPage(false);
+    }
+  }, [jumpPage, activeTab]);
 
   const handleRunExtraction = async () => {
     setActionErr(null);
@@ -334,7 +357,8 @@ export function CaseDetailView({
   };
 
   const handleSelectField = (f: ExtractedFieldView) => {
-    setSelectedField(f);
+    if (inspector.current) inspector.current.scrollTop = 0;
+    setSelectedId(f.field_id);
     setOvValue(f.override_value ?? f.raw_value ?? "");
     setOvUnit(f.override_unit ?? f.raw_unit ?? f.norm_unit ?? "TEXT");
     setOvSrc(f.doc_name ? `${f.doc_type}:${f.doc_name} (p.${f.pdf_page_index ?? 1})` : "REVIEWER_MANUAL_OVERRIDE");
@@ -342,6 +366,20 @@ export function CaseDetailView({
     setOvStatus(IDLE);
     setAcceptStatus(IDLE);
   };
+
+  function inspectEvidence(id?: string) {
+    const target = fields.find(f => f.field_id === id);
+    if (!target) {
+      setActionErr("This evidence is no longer available. Refresh the case to load the latest fields.");
+      return;
+    }
+    if (domainFilter !== target.domain) setDomainFilter("ALL");
+    if (statusFilter !== target.val_status) setStatusFilter("ALL");
+    if (target.val_status.startsWith("MISSING_")) setIncludeMissing(true);
+    handleSelectField(target);
+    setScrollToFieldId(target.field_id);
+    trail.open("extraction");
+  }
 
   const handleSubmitOverride = async (e: FormEvent) => {
     e.preventDefault();
@@ -425,7 +463,7 @@ export function CaseDetailView({
   // Keep the inspector in step with the table: a field hidden by the filters is no longer "selected".
   useEffect(() => {
     if (selectedField && !visibleFields.some((f) => f.field_id === selectedField.field_id)) {
-      setSelectedField(null);
+      setSelectedId(null);
     }
   }, [visibleFields, selectedField]);
 
@@ -434,8 +472,9 @@ export function CaseDetailView({
     if (!scrollToFieldId || activeTab !== "extraction") return;
     const row = fieldRowRefs.current[scrollToFieldId];
     if (row) {
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
-      row.focus({ preventScroll: true });
+      const destination = window.matchMedia("(max-width: 900px)").matches ? inspector.current ?? row : row;
+      destination.scrollIntoView({ block: destination === row ? "center" : "start" });
+      destination.focus({ preventScroll: true });
       setScrollToFieldId(null);
     }
   });
@@ -456,6 +495,9 @@ export function CaseDetailView({
   const openCritical = exceptions.filter((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL");
   // A case with no documents has nothing to evaluate: never show a policy verdict for it.
   const gateCode = docs.length === 0 ? "PENDING_INTAKE" : (phase3Summary?.overall_clearance_status ?? detail.policy_gate_status);
+  const criticalIds = [...new Set(openCritical.filter(e => e.linked_entity_type === "FIELD")
+    .map(e => e.linked_entity_id).filter(id => fields.some(f => f.field_id === id)))];
+  const position = selectedField ? criticalIds.indexOf(selectedField.field_id) : -1;
   const priceBandCap = (() => {
     const f = fields.find((x) => x.field_name === "price_band_cap" && (x.override_value ?? x.raw_value));
     return f ? (f.override_value ?? f.raw_value ?? "").replace(/[^0-9.]/g, "") : "";
@@ -476,13 +518,17 @@ export function CaseDetailView({
       : fields.length === 0
         ? { text: "Run extraction to populate the field catalog with cited evidence.", cta: "Run extraction", tab: "extraction" }
         : openCritical.length > 0
-          ? { text: `Resolve ${openCritical.length} open critical item(s) — each needs a reviewer decision with evidence.`, cta: "Review critical items", tab: "extraction" }
+          ? { text: `Review ${openCritical.length} open critical item(s). Missing facts need supporting evidence.`, cta: "Review critical items", tab: criticalIds.length ? "extraction" : "audit" }
           : policyState === "blocked"
             ? { text: "A policy check failed. Review the failing rule and its headroom.", cta: "Open policy checks", tab: "policy" }
             : policyState === "review"
               ? { text: "Some checks need manual review or rest on unverified clauses.", cta: "Open policy checks", tab: "policy" }
+              : policyState === "pending" || gateCode.startsWith("BLOCKED")
+                ? { text: "Check the current policy and exception status before approval.", cta: "Review checks", tab: "policy" }
+              : exportBundle?.stale_since
+                ? { text: "Inputs changed after the last export.", cta: "Review outdated pack", tab: "exports" }
               : !exportBundle
-                ? { text: "Everything is clear. Generate the IC Note bundle.", cta: "Go to exports", tab: "exports" }
+                ? { text: "Generate the IC Note bundle for reviewer assessment.", cta: "Go to exports", tab: "exports" }
                 : { text: "Deliverables generated. Route for human approval.", cta: "Open audit trail", tab: "audit" };
 
   // Evidence inspector opens on the first CRITICAL item's crop by default.
@@ -501,7 +547,14 @@ export function CaseDetailView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleFields, exceptions]);
 
+  const backButton = trail.backLabel && (
+    <button type="button" className="btn btn-sm review-back" onClick={() => history.back()}>
+      <ArrowLeft size={14} /> Back to {trail.backLabel}
+    </button>
+  );
+
   return (
+    <InspectField.Provider value={inspectEvidence}>
     <div>
       <div className="page-header">
         <div>
@@ -528,11 +581,13 @@ export function CaseDetailView({
         </button>
       </div>
 
-      {busyMsg && <div className="banner">{busyMsg}</div>}
+      {backButton}
+      {busyMsg && <div className="banner" role="status">{busyMsg}</div>}
       {actionMsg && <div className="banner">{actionMsg}</div>}
       {actionErr && <div className="banner banner-critical">{actionErr}</div>}
 
-      {activeTab === "overview" && (
+      {trail.mounted("overview") && (
+        <div hidden={activeTab !== "overview"}>
         <div>
           <DisclaimerStrip id="case-overview">
             {detail.is_synthetic_demo && <strong>Synthetic demonstration. </strong>}
@@ -553,7 +608,7 @@ export function CaseDetailView({
                   <strong>Next action:</strong> {nextAction.text}
                 </div>
               </div>
-              <button type="button" className="btn btn-cta" onClick={() => onTabChange(nextAction.tab)}>
+              <button type="button" className="btn btn-cta" onClick={() => nextAction.tab === "extraction" && criticalIds.length ? inspectEvidence(criticalIds[0]) : trail.open(nextAction.tab)}>
                 {nextAction.cta}
               </button>
             </div>
@@ -635,8 +690,8 @@ export function CaseDetailView({
                 {
                   tab: "exports" as CaseTab,
                   step: "Step 07 · Reports & Exports",
-                  state: exportBundle ? "done" : "pending",
-                  statusText: exportBundle ? `${exportBundle.artifacts.length} deliverables` : "Not generated",
+                  state: exportBundle?.stale_since ? "review" : exportBundle ? "done" : "pending",
+                  statusText: exportBundle?.stale_since ? "Outdated · regenerate" : exportBundle ? `${exportBundle.artifacts.length} deliverables` : "Not generated",
                 },
                 {
                   tab: "audit" as CaseTab,
@@ -649,7 +704,7 @@ export function CaseDetailView({
                   key={s.step}
                   type="button"
                   className={`step-tile ${s.state === "blocked" ? "blocked" : s.state === "review" ? "review" : ""}`}
-                  onClick={() => onTabChange(s.tab)}
+                  onClick={() => trail.open(s.tab)}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <StatusPill
@@ -666,9 +721,11 @@ export function CaseDetailView({
             </div>
           </div>
         </div>
+        </div>
       )}
 
-      {activeTab === "vault" && (
+      {trail.mounted("vault") && (
+        <div hidden={activeTab !== "vault"}>
         <div>
           <div className="card">
             <div className="card-header">
@@ -872,7 +929,7 @@ export function CaseDetailView({
                 type="button"
                 className="btn btn-primary"
                 onClick={() => {
-                  onTabChange("extraction");
+                  trail.open("extraction");
                   void handleRunExtraction();
                 }}
                 disabled={readOnly || docs.length === 0 || Boolean(busyMsg)}
@@ -944,6 +1001,7 @@ export function CaseDetailView({
                           <button
                             type="button"
                             className="btn"
+                            disabled={!!busyMsg}
                             onClick={() => void handleInspectDoc(d.doc_id)}
                           >
                             <Eye size={13} />
@@ -959,7 +1017,7 @@ export function CaseDetailView({
           </div>
 
           {selectedDocDetail && (
-            <div className="card">
+            <div className="card source-page" ref={pagePanel} tabIndex={-1}>
               <div className="card-header" style={{ flexWrap: "wrap", gap: 8 }}>
                 <h2 className="card-title">
                   {selectedDocDetail.file_name} · {selectedDocDetail.pages.length} pages
@@ -1007,9 +1065,11 @@ export function CaseDetailView({
             </div>
           )}
         </div>
+        </div>
       )}
 
-      {activeTab === "extraction" && (
+      {trail.mounted("extraction") && (
+        <div hidden={activeTab !== "extraction"}>
         <div>
           <DisclaimerStrip id="case-extraction">
             Every value carries its source page and quote. Missing fields stay flagged{" "}
@@ -1145,15 +1205,7 @@ export function CaseDetailView({
                             <button
                               type="button"
                               className="btn"
-                              onClick={() => {
-                                const target = fields.find((f) => f.field_id === e.linked_entity_id);
-                                if (target) {
-                                  setDomainFilter("ALL");
-                                  setStatusFilter("ALL");
-                                  handleSelectField(target);
-                                  setScrollToFieldId(target.field_id);
-                                }
-                              }}
+                              onClick={() => inspectEvidence(e.linked_entity_id)}
                             >
                               {readOnly ? "Inspect" : "Inspect & resolve"}
                             </button>
@@ -1263,10 +1315,18 @@ export function CaseDetailView({
               )}
             </div>
 
-            <div className="card inspector">
+            <div className="card inspector" ref={inspector} tabIndex={-1}>
               <div className="card-header">
                 <h2 className="card-title">Evidence inspector</h2>
               </div>
+              {criticalIds.length > 0 && (
+                <div className="critical-queue">
+                  <span>{position < 0 ? `${criticalIds.length} critical fields` : `Critical field ${position + 1} of ${criticalIds.length}`}</span>
+                  {position > 0 && <button className="btn btn-sm" type="button" onClick={() => inspectEvidence(criticalIds[position - 1])}>Previous</button>}
+                  {position + 1 < criticalIds.length && <button className="btn btn-sm" type="button"
+                    onClick={() => inspectEvidence(criticalIds[position + 1])}>{position < 0 ? "Review first" : "Next critical"}</button>}
+                </div>
+              )}
               {!selectedField ? (
                 <div className="banner" style={{ marginBottom: 0 }}>
                   Select a field on the left to see its source document, page, verbatim quote and cropped evidence, and to record a reviewer decision.
@@ -1278,6 +1338,13 @@ export function CaseDetailView({
                       {fieldLabel(selectedField.field_name)} <StatusPill code={selectedField.val_status} />
                     </div>
                     <div className="mono subtle-id">{selectedField.field_name}</div>
+                    {selectedField.doc_id && selectedField.pdf_page_index && (
+                      <button className="btn btn-sm evidence-link" type="button" disabled={!!busyMsg}
+                        onClick={() => void handleInspectDoc(selectedField.doc_id!, selectedField.pdf_page_index!)}>
+                        <Eye size={14} /> Open source page {selectedField.pdf_page_index}
+                      </button>
+                    )}
+                    <EvidenceImpact field={selectedField} summary={phase3Summary} />
                     {selectedField.doc_id ? (
                       <dl className="kv">
                         <dt>Source</dt>
@@ -1317,6 +1384,8 @@ export function CaseDetailView({
                               {s.printed_page_label ? ` (printed ${s.printed_page_label})` : ""} ·{" "}
                               {s.acct_basis === "NOT_APPLICABLE" ? "basis not stated" : humanLabel(s.acct_basis)}
                             </div>
+                            <button className="btn btn-sm" type="button" disabled={!!busyMsg}
+                              onClick={() => void handleInspectDoc(s.doc_id, s.pdf_page_index)}>Open supporting page {s.pdf_page_index}</button>
                             {s.verbatim_quote && <div className="quote-box">{s.verbatim_quote}</div>}
                           </li>
                         ))}
@@ -1474,9 +1543,11 @@ export function CaseDetailView({
             </div>
           </div>
         </div>
+        </div>
       )}
 
-      {activeTab === "financials" && (
+      {trail.mounted("financials") && (
+        <div hidden={activeTab !== "financials"}>
         <FinancialAnalysisView
           readOnly={readOnly}
           dealId={detail.deal_id}
@@ -1486,9 +1557,11 @@ export function CaseDetailView({
             onRefreshCase();
           }}
         />
+        </div>
       )}
 
-      {activeTab === "policy" && (
+      {trail.mounted("policy") && (
+        <div hidden={activeTab !== "policy"}>
         <PolicyReviewView
           readOnly={readOnly}
           dealId={detail.deal_id}
@@ -1498,6 +1571,7 @@ export function CaseDetailView({
             onRefreshCase();
           }}
         />
+        </div>
       )}
 
       {activeTab === "scenarios" && (
@@ -1528,7 +1602,8 @@ export function CaseDetailView({
         />
       )}
 
-      {activeTab === "audit" && (
+      {trail.mounted("audit") && (
+        <div hidden={activeTab !== "audit"}>
         <ReviewAuditView
           readOnly={readOnly}
           dealId={detail.deal_id}
@@ -1537,26 +1612,15 @@ export function CaseDetailView({
           fields={fields}
           phase3Summary={phase3Summary}
           exportBundle={exportBundle}
-          onJumpToExtraction={(fieldId) => {
-            if (fieldId) {
-              const target = fields.find((f) => f.field_id === fieldId);
-              if (target) {
-                // Clear filters so the row is visible, then scroll it into view on the Extraction step.
-                setDomainFilter("ALL");
-                setStatusFilter("ALL");
-                setIncludeMissing(true);
-                handleSelectField(target);
-                setScrollToFieldId(target.field_id);
-              }
-            }
-            onTabChange("extraction");
-          }}
+          onJumpToExtraction={inspectEvidence}
           onReloadAll={async () => {
             await loadWorkspaceData();
             onRefreshCase();
           }}
         />
+        </div>
       )}
     </div>
+    </InspectField.Provider>
   );
 }

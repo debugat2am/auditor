@@ -137,3 +137,14 @@ test("loaded tabs: every write action is enabled exactly when the case is not re
     assert.equal(audit.disabled("Inspect evidence"), false, ctx); // navigation, never a write
   }
 });
+
+test("evidence impact follows exact field IDs across years, never labels, quotes or prefixes", async () => {
+  const { fieldImpact } = await vite.ssrLoadModule("/src/lib/evidence.ts");
+  const margin = { input_lineage: { profit: { field_id: "fld-1" } } };
+  const check = { inputs_lineage: { series: [{ field_id: "fld-10" }, { field_id: "fld-1" }] } };
+  const other = { input_lineage: { profit: { field_id: "fld-10", quote: "fld-1" } } };
+  const summary = { metrics: [margin, other], compliance_tests: [check, { inputs_lineage: null }] };
+  assert.deepEqual(fieldImpact(summary, "fld-1"), { metrics: [margin], rules: [check] });
+  assert.deepEqual(fieldImpact(summary, "fld-2"), { metrics: [], rules: [] });
+  assert.deepEqual(fieldImpact(null, "fld-1"), { metrics: [], rules: [] });
+});

@@ -67,3 +67,5 @@ class ExportBundleSummary(BaseModel):
     docx_pdf_sync: DocxPdfSyncResult
     artifacts: list[ExportFileArtifact] = Field(default_factory=list)
     provisional_notice: str
+    stale_since: UtcDateTime | None = None
+    stale_reason: str | None = None

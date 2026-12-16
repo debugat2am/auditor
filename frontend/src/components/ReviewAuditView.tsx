@@ -346,6 +346,7 @@ export function ReviewAuditView({
                 <option key={a} value={a}>{actionLabel(a)}</option>
               ))}
             </select>
+            {exportBundle?.stale_since && <span className="pill pill-warn">Downloads predate case changes</span>}
             {csvArt && (
               <a className="btn btn-sm" href={apiUrl(csvArt.download_url)} target="_blank" rel="noreferrer">
                 <Download size={13} /> <span>CSV</span>

@@ -5,7 +5,7 @@ import { StatusPill } from "./StatusPill";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import { PageStepper } from "./PageStepper";
 import { formatIst } from "../lib/format";
-import { metricLabel } from "../lib/labels";
+import { actionLabel, metricLabel } from "../lib/labels";
 import type { ExportBundleSummary } from "../types/auditor";
 
 interface Phase4PanelProps {
@@ -57,6 +57,12 @@ export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBu
 
   return (
     <div>
+      {bundle?.stale_since && (
+        <div className="banner banner-critical" role="alert">
+          <strong>Outdated export.</strong> {actionLabel(bundle.stale_reason ?? "CASE_UPDATED")} on {formatIst(bundle.stale_since)}.
+          The checks and downloads below belong to the earlier run. {readOnly ? "Ask the case owner for an updated pack." : "Generate a new pack before review."}
+        </div>
+      )}
       <div className="strip" role="note">
         <span>
           {bundle?.provisional_notice ??
