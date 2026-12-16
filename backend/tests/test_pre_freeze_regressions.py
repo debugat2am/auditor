@@ -101,30 +101,120 @@ def test_derived_field_is_not_counted_missing_and_counts_agree(workspace):
             if f["val_status"] == "DERIVED":
                 assert f["raw_value"] is None  # nothing fabricated
 
-        # The extraction audit event reports the same open count as the exception queue.
-        run_events = [e for e in client.get(f"/api/cases/{deal_id}/audit-events").json()
-                      if e["action_type"] == "EXTRACTION_RUN_COMPLETED"]
-        payload = json.loads(run_events[0]["after_json"])
-        assert payload["exceptions"] == payload["open_exceptions_after_recalculation"] == len(open_excs)
-        assert "exceptions_raised_at_extraction" in payload
+        # The extraction event keeps what extraction raised; one appended follow-up records both counts.
+        events = client.get(f"/api/cases/{deal_id}/audit-events").json()
+        run_events = [e for e in events if e["action_type"] == "EXTRACTION_RUN_COMPLETED"]
+        follow_ups = [e for e in events if e["action_type"] == "EXTRACTION_EXCEPTIONS_RECOUNTED"]
+        assert len(run_events) == 1 and len(follow_ups) == 1
+        raised = json.loads(run_events[0]["after_json"])["exceptions"]
+        counts = json.loads(follow_ups[0]["after_json"])
+        assert counts["exceptions_raised_at_extraction"] == raised
+        assert counts["open_exceptions_after_recalculation"] == len(open_excs)
+        assert counts["open_critical_after_recalculation"] == sum(1 for e in open_excs if e["severity"] == "CRITICAL")
 
 
-def test_basis_less_duplicate_of_consolidated_value_is_collapsed():
-    """Same FY value shown twice (FY26 · CONSOLIDATED and FY26 · NOT_APPLICABLE)."""
-    def cand(basis: str, value: str, doc: str = "doc-1") -> CandidateObservation:
-        return CandidateObservation(
-            field_name="pat", domain="financials_kpis", sot_domain="RESTATED_FINANCIALS", doc_id=doc,
-            doc_type="RHP", source_tier=1, page_id="pg-1", pdf_page_index=10, printed_page_label="8",
-            section_ref="Restated", raw_value=value, raw_unit="INR_CRORE", norm_dec=value, norm_unit="INR_CRORE",
-            period="FY26", acct_basis=basis, verbatim_quote=f"PAT {value}", crop_uri=None, bbox_json=None,
-            extraction_method="DETERMINISTIC_TEXT", confidence=0.95, confidence_basis="test",
-            missing_severity="CRITICAL", is_mandatory=True, doc_name="rhp.pdf", confidentiality="PUBLIC_FILING",
-        )
-    kept = collapse_basis_duplicates([cand("CONSOLIDATED", "50.88"), cand("NOT_APPLICABLE", "50.880")])
+def test_direct_extraction_callers_get_one_appended_count_event(workspace):
+    """Scripts calling run_deal_extraction + reassess directly kept the extraction-time count (14 vs 13 open)."""
+    from app.db.models import Deal
+    from app.services.extraction_audit import finalize_extraction_audit
+    from app.services.extractor import run_deal_extraction
+    from app.services.scenario_service import reassess_after_input_change
+
+    app, sessions = workspace
+    with TestClient(app) as client:
+        deal_id = client.post("/api/cases/demo/ensure").json()["deal_id"]
+
+    def events(db, action):
+        return [e for e in db.query(AuditEvent).filter_by(deal_id=deal_id, action_type=action).all()]
+
+    for commit_between in (False, True):
+        with sessions() as db:
+            deal = db.get(Deal, deal_id)
+            before_follow_ups = len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED"))
+            run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")
+            if commit_between:
+                db.commit()  # the extraction event is now persisted and must never be edited
+            run_event = max(events(db, "EXTRACTION_RUN_COMPLETED"), key=lambda e: e.ts)
+            run_payload_before = run_event.after_json
+            reassess_after_input_change(db, deal)  # the recalculation itself appends the count event
+            db.flush()
+            assert len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED")) == before_follow_ups + 1
+            finalize_extraction_audit(db, deal)  # a second finalize is a no-op
+            db.commit()
+
+            open_now = db.query(ExceptionRecord).filter_by(deal_id=deal_id, resolution_status="OPEN").count()
+            follow_ups = events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED")
+            assert len(follow_ups) == before_follow_ups + 1
+            latest = json.loads(max(follow_ups, key=lambda e: e.ts).after_json)
+            assert latest["run_id"] in run_event.source_ref
+            assert latest["exceptions_raised_at_extraction"] == json.loads(run_payload_before)["exceptions"]
+            assert latest["open_exceptions_after_recalculation"] == open_now
+            db.refresh(run_event)
+            assert run_event.after_json == run_payload_before  # append-only: original event untouched
+
+    # A later recalculation that is not an extraction (e.g. after an override) adds no count event.
+    with sessions() as db:
+        deal = db.get(Deal, deal_id)
+        n = len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED"))
+        reassess_after_input_change(db, deal)
+        db.commit()
+        assert len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED")) == n
+
+
+def _cand(basis: str, value: str, doc: str = "doc-1", page: int = 10, tier: int = 1) -> CandidateObservation:
+    return CandidateObservation(
+        field_name="pat", domain="financials_kpis", sot_domain="RESTATED_FINANCIALS", doc_id=doc,
+        doc_type="RHP", source_tier=tier, page_id=f"pg-{page}", pdf_page_index=page, printed_page_label=str(page - 2),
+        section_ref="Restated", raw_value=value, raw_unit="INR_CRORE", norm_dec=value, norm_unit="INR_CRORE",
+        period="FY26", acct_basis=basis, verbatim_quote=f"PAT {value} p{page}", crop_uri=None, bbox_json=None,
+        extraction_method="DETERMINISTIC_TEXT", confidence=0.95, confidence_basis="test",
+        missing_severity="CRITICAL", is_mandatory=True, doc_name=f"{doc}.pdf", confidentiality="PUBLIC_FILING",
+    )
+
+
+def test_basis_less_duplicate_is_folded_into_one_row_with_its_citation_kept():
+    """Same FY value shown twice (FY26 · CONSOLIDATED and FY26 · NOT_APPLICABLE): one row, both citations."""
+    kept = collapse_basis_duplicates([_cand("CONSOLIDATED", "50.88", page=94), _cand("NOT_APPLICABLE", "50.880", page=432)])
     assert [c.acct_basis for c in kept] == ["CONSOLIDATED"]
-    # A basis-less reading with a different value is a real ambiguity: keep it.
-    kept = collapse_basis_duplicates([cand("CONSOLIDATED", "50.88"), cand("NOT_APPLICABLE", "51.00")])
-    assert len(kept) == 2
+    [ref] = kept[0].corroborating
+    assert ref["pdf_page_index"] == 432 and ref["acct_basis"] == "NOT_APPLICABLE"
+    assert ref["verbatim_quote"] == "PAT 50.880 p432" and ref["doc_name"] == "doc-1.pdf"
+    # The same page read twice with different digit grouping is one reference, not two.
+    a, b = _cand("NOT_APPLICABLE", "230.13", page=433), _cand("NOT_APPLICABLE", "230.130", page=433)
+    a.raw_value, b.raw_value = "2,301.30", "2301.30"
+    kept = collapse_basis_duplicates([_cand("CONSOLIDATED", "230.13", page=92), a, b])
+    assert len(kept) == 1 and len(kept[0].corroborating) == 1
+    # A basis-less reading with a different value is a real ambiguity: keep it as its own row, not as evidence.
+    kept = collapse_basis_duplicates([_cand("CONSOLIDATED", "50.88"), _cand("NOT_APPLICABLE", "51.00", page=432)])
+    assert len(kept) == 2 and not any(c.corroborating for c in kept)
+
+
+def test_corroborating_references_survive_candidate_selection_and_reach_the_api(workspace):
+    from decimal import Decimal
+    from app.services.config_loader import get_field_catalog
+    from app.services.conflict_detector import reconcile_candidates
+
+    # The basis-less reading matches the lower-ranked consolidated reading; it must follow the selected one.
+    cands = [_cand("CONSOLIDATED", "50.88", doc="rhp", page=94, tier=1),
+             _cand("CONSOLIDATED", "50.88", doc="ad", page=3, tier=3),
+             _cand("NOT_APPLICABLE", "50.88", doc="rhp", page=417, tier=1),
+             _cand("NOT_APPLICABLE", "50.88", doc="rhp", page=432, tier=1)]
+    decisions, _ = reconcile_candidates(cands, get_field_catalog(), 0.5, Decimal("0.5"))
+    [dec] = [d for d in decisions if d.selected and d.selected.field_name == "pat"]
+    assert dec.val_status == "EXTRACTED"
+    assert sorted(r["pdf_page_index"] for r in dec.selected.corroborating) == [417, 432]
+
+    app, sessions = workspace
+    with TestClient(app) as client:
+        deal_id = client.post("/api/cases/demo/ensure").json()["deal_id"]
+        with sessions() as db:
+            row = db.query(ExtractedField).filter_by(deal_id=deal_id, val_status="EXTRACTED").first()
+            row.corroborating_sources_json = json.dumps(dec.selected.corroborating)
+            field_id = row.field_id
+            db.commit()
+        api_field = next(f for f in client.get(f"/api/cases/{deal_id}/fields").json()["fields"] if f["field_id"] == field_id)
+    assert [r["pdf_page_index"] for r in api_field["corroborating_sources"]] == [417, 432]
+    assert api_field["corroborating_sources"][0]["verbatim_quote"] == "PAT 50.88 p417"
 
 
 def test_offer_structure_filled_from_cited_issue_mode(workspace):

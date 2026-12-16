@@ -42,6 +42,24 @@ class CandidateObservation:
     confidence_basis: str
     crop_uri: str | None = None
     bbox_json: str | None = None
+    # Same-value readings folded into this one (e.g. a basis-less summary table repeating the
+    # restated consolidated figure). Kept as evidence; never counted as separate field rows.
+    corroborating: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_reference(self) -> dict[str, Any]:
+        return {
+            "doc_id": self.doc_id,
+            "doc_name": self.doc_name,
+            "page_id": self.page_id,
+            "pdf_page_index": self.pdf_page_index,
+            "printed_page_label": self.printed_page_label,
+            "section_ref": self.section_ref,
+            "acct_basis": self.acct_basis,
+            "raw_value": self.raw_value,
+            "norm_dec": self.norm_dec,
+            "verbatim_quote": self.verbatim_quote,
+            "extraction_method": self.extraction_method,
+        }
 
     def to_candidate_dict(self) -> dict[str, Any]:
         return {
@@ -259,25 +277,51 @@ def _value_key(cand: CandidateObservation) -> str:
     return "T:" + " ".join(str(cand.raw_value or "").split()).lower()
 
 
+def _ref_key(ref: dict[str, Any]) -> tuple:
+    """One reference per document page, basis and value ("2,301.30" and "2301.30" are the same reading)."""
+    value = " ".join(str(ref.get("raw_value") or "").split()).lower()
+    if ref.get("norm_dec") is not None:
+        try:
+            value = f"D:{Decimal(str(ref['norm_dec'])).normalize()}"
+        except (InvalidOperation, ValueError):
+            pass
+    return (ref.get("doc_id"), ref.get("pdf_page_index"), ref.get("acct_basis"), value)
+
+
+def add_corroboration(target: CandidateObservation, refs: list[dict[str, Any]]) -> None:
+    """Attach references to `target`, skipping duplicates and the target's own citation."""
+    seen = {_ref_key(r) for r in target.corroborating} | {_ref_key(target.to_reference())}
+    for ref in refs:
+        key = _ref_key(ref)
+        if key not in seen:
+            seen.add(key)
+            target.corroborating.append(ref)
+
+
 def collapse_basis_duplicates(candidates: list[CandidateObservation]) -> list[CandidateObservation]:
-    """Drop a basis-less (NOT_APPLICABLE) reading that repeats a stated-basis reading of the same value.
+    """Fold a basis-less (NOT_APPLICABLE) reading that repeats a stated-basis reading of the same value.
 
     Long RHPs print the same figure in a summary table without a basis label and in the restated
     consolidated statements. Keeping both produced two identical rows (FY26 · CONSOLIDATED and
-    FY26 · NOT_APPLICABLE). A basis-less reading with a *different* value is kept: that is a real
-    ambiguity a reviewer must see, never silently resolved.
+    FY26 · NOT_APPLICABLE). The basis-less reading is not discarded: it is attached to the
+    stated-basis reading as a corroborating reference (document, page, quote, basis). A basis-less
+    reading with a *different* value stays a separate row: that is a real ambiguity a reviewer must
+    see, never silently resolved.
     """
-    stated: dict[tuple[str, str], set[str]] = {}
+    stated: dict[tuple[str, str, str], list[CandidateObservation]] = {}
     for c in candidates:
         if c.acct_basis in _STATED_BASES:
-            stated.setdefault((c.field_name, c.period), set()).add(_value_key(c))
-    return [
-        c for c in candidates
-        if not (
-            c.acct_basis == "NOT_APPLICABLE"
-            and _value_key(c) in stated.get((c.field_name, c.period), set())
-        )
-    ]
+            stated.setdefault((c.field_name, c.period, _value_key(c)), []).append(c)
+    # Each same-value stated reading receives the reference, so whichever one is selected carries it.
+    kept: list[CandidateObservation] = []
+    for c in candidates:
+        targets = stated.get((c.field_name, c.period, _value_key(c))) if c.acct_basis == "NOT_APPLICABLE" else None
+        if targets:
+            for t in targets:
+                add_corroboration(t, [c.to_reference(), *c.corroborating])
+        else:
+            kept.append(c)
+    return kept
 
 
 def reconcile_candidates(

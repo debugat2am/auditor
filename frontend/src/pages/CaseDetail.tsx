@@ -1304,6 +1304,26 @@ export function CaseDetailView({
                     </>
                   )}
 
+                  {(selectedField.corroborating_sources?.length ?? 0) > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <div className="form-label" style={{ marginBottom: 4 }}>
+                        Also printed with the same value ({selectedField.corroborating_sources!.length})
+                      </div>
+                      <ul className="plain-list">
+                        {selectedField.corroborating_sources!.map((s) => (
+                          <li key={`${s.doc_id}-${s.pdf_page_index}-${s.acct_basis}`} style={{ marginBottom: 6 }}>
+                            <div>
+                              {s.doc_name} · PDF p.{s.pdf_page_index}
+                              {s.printed_page_label ? ` (printed ${s.printed_page_label})` : ""} ·{" "}
+                              {s.acct_basis === "NOT_APPLICABLE" ? "basis not stated" : humanLabel(s.acct_basis)}
+                            </div>
+                            {s.verbatim_quote && <div className="quote-box">{s.verbatim_quote}</div>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {selectedField.crop_url && (
                     <div style={{ marginTop: 12 }}>
                       <div className="form-label">Cropped evidence</div>

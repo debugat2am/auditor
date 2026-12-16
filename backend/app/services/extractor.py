@@ -22,6 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.extraction_audit import queue_extraction_finalization
 from app.services.filing_disclosures import ProspectusDisclosures, basic_cap_multiple, exchange_status
 from app.services.filing_terms import peer_terms, terms
 from app.services.financial_engine import ACCOUNTING_NUMBER, parse_decimal_safe
@@ -1164,6 +1165,7 @@ def run_deal_extraction(
             confidence=sel.confidence,
             confidence_basis=sel.confidence_basis,
             val_status=dec.val_status,
+            corroborating_sources_json=json.dumps(sel.corroborating) if sel.corroborating else None,
         )
         db.add(row)
         stored_fields.append(row)
@@ -1292,6 +1294,7 @@ def run_deal_extraction(
             version_tag=deal.active_ver,
     )
     db.add(run_event)
+    queue_extraction_finalization(db, deal.deal_id, run_id, len(stored_exceptions), actor_id)
     # The caller commits after refreshing dependent metrics and policy checks.
     db.flush()
 
@@ -1310,7 +1313,6 @@ def run_deal_extraction(
         "coverage": coverage,
         "fields": stored_fields,
         "exceptions": stored_exceptions,
-        "audit_event": run_event,
     }
 
 
@@ -1363,29 +1365,6 @@ def build_coverage_summary(
         "local_isolated_docs_count": local_isolated_docs_count,
         "external_llm_calls_made": external_llm_calls_made,
     }
-
-
-def finalize_extraction_audit(db: Session, out: dict[str, Any]) -> int:
-    """Re-count open exceptions after metrics/policy recalculation and record it on the run event.
-
-    Recalculation can clear derived-field exceptions (e.g. D/E satisfied by a calculated metric) or
-    add policy exceptions, so the count logged at extraction time alone would disagree with the
-    Exception Queue and Exception Report. Both numbers are kept for traceability.
-    """
-    deal_id = out["run"].deal_id
-    open_count = sum(
-        1
-        for e in db.scalars(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)).all()
-        if e.resolution_status == "OPEN"
-    )
-    event: AuditEvent | None = out.get("audit_event")
-    if event is not None:
-        payload = json.loads(event.after_json or "{}")
-        payload["exceptions_raised_at_extraction"] = payload.get("exceptions")
-        payload["exceptions"] = open_count
-        payload["open_exceptions_after_recalculation"] = open_count
-        event.after_json = json.dumps(payload)
-    return open_count
 
 
 _OFFER_TYPES = {"FRESH", "OFS", "MIXED"}

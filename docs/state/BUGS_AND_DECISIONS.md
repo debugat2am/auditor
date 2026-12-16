@@ -28,15 +28,15 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 | Clearance summary returned ready-for-approval when no policy tests existed (fail-open). | Returns `NOT_EVALUATED` with a blocker. | `test_pre_freeze_regressions.py` |
 | `.env` resolved relative to the working directory; reviewer token hashes silently missing when started elsewhere. Pasted tokens with whitespace failed with 401. | Absolute `env_file` paths; token and hash normalisation; `GET /api/reviewer/session` lets the UI verify a token. | same |
 | Successfully derived ratios stayed `MISSING_*`, inflating missing counts across layers. | `DERIVED` status, reverted if the calculation later fails. | same, `test_phase4_exports.py` |
-| Extraction audit event recorded exceptions before recalculation, contradicting the Exceptions view. | `finalize_extraction_audit` records the post-recalculation open count. | same |
-| Duplicate NOT_APPLICABLE candidate rows beside consolidated/standalone values. | `collapse_basis_duplicates`. | same |
+| Extraction audit event recorded exceptions before recalculation, contradicting the Exceptions view. | Append-only: the extraction event keeps the raised count; `reassess_after_input_change` appends one `EXTRACTION_EXCEPTIONS_RECOUNTED` event per run (raised, open, open critical), covering API and direct callers, idempotent. | same |
+| Duplicate NOT_APPLICABLE candidate rows beside consolidated/standalone values. | `collapse_basis_duplicates` folds them into the canonical row as corroborating references (`extracted_fields.corroborating_sources_json`, API `corroborating_sources`, evidence inspector); different values stay separate rows. | same |
 | Offer type stayed UNKNOWN after issue mode was extracted or overridden. | `sync_offer_type_from_fields` with audit event. | same |
 | IC Note TOC empty under LibreOffice; preview capped at 10 pages; audit reasons claimed COM on Linux. | Two-pass static TOC inside a TOC field; 60-page preview cap; `office_backend_label`. | same |
 | Naive timestamps rendered as local time in the browser. | `UtcDateTime` schema type; UI formats IST. | same |
 | IC Note showed unit codes (`23.80 INR_CRORE`) and duplicated `[DATA UNAVAILABLE] [DATA_UNAVAILABLE]` tags; a table row could split across pages, putting the footer inside a value. | `with_unit` display helper; no duplicate tag; `w:cantSplit` and repeating header rows. | same |
 | Read-only mode left upload-form fields editable and the scenario submit button enabled (only its fieldset was disabled). | Upload form wrapped in a disabled fieldset; explicit `disabled` on submit. | `frontend/tests/case-read-only.test.mjs` |
 
-Remaining after this branch: script callers that invoke `run_deal_extraction` directly (outside the API) must call `finalize_extraction_audit` themselves or the run event keeps the extraction-time count; collapsing same-value basis-less rows drops the secondary corroborating page from the field row; exception details still print a raw document type (for example `EXPOSURE_SUMMARY`); the workbook still uses enum codes.
+Remaining after this branch: corroborating references are shown in the API and evidence inspector but not yet in the workbook lineage sheet or IC Note; a caller that extracts without ever recalculating records no follow-up event (its extraction count is then still current); exception details still print a raw document type (for example `EXPOSURE_SUMMARY`); the workbook still uses enum codes.
 
 
 ## Deliberate choices and temporary substitutes

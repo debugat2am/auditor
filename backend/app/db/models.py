@@ -129,6 +129,8 @@ class ExtractedField(Base):
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
     confidence_basis: Mapped[str | None] = mapped_column(String(255), nullable=True)
     val_status: Mapped[str] = mapped_column(String(64), default="PENDING")
+    # Same-value readings from other pages/bases folded into this row (JSON list); evidence only.
+    corroborating_sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 # 7. CALCULATED_METRICS (UC2 Object 2)

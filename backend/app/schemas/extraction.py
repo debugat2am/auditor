@@ -51,6 +51,8 @@ class ExtractedFieldView(BaseModel):
     override_unit: str | None = None
     override_by: str | None = None
     override_reason: str | None = None
+    # Same-value readings from other pages or bases (document, page, quote, basis); evidence only.
+    corroborating_sources: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ExceptionView(BaseModel):

@@ -21,7 +21,8 @@ from app.db.models import (
     PolicyRule,
 )
 from app.schemas.case import AuditEventSummary, CaseCreate, CaseDetail, CaseSummary
-from app.services.extractor import finalize_extraction_audit, run_deal_extraction
+from app.services.extraction_audit import finalize_extraction_audit
+from app.services.extractor import run_deal_extraction
 from app.services.page_indexer import DuplicateDocumentError, ingest_and_index_document
 from app.services.policy_engine import compute_clearance_summary
 from app.services.scenario_service import create_or_fork_scenario, get_latest_scenario, reassess_after_input_change
@@ -234,7 +235,7 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
         or 0
     )
     if fld_cnt == 0:
-        extraction_out = run_deal_extraction(db, demo_deal, use_llm_if_configured=False, actor_id="synthetic_demo")
+        run_deal_extraction(db, demo_deal, use_llm_if_configured=False, actor_id="synthetic_demo")
         if get_latest_scenario(db, demo_deal.deal_id) is None:
             create_or_fork_scenario(
                 db,
@@ -250,7 +251,7 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
             )
         else:
             reassess_after_input_change(db, demo_deal)
-        finalize_extraction_audit(db, extraction_out)
+        finalize_extraction_audit(db, demo_deal)
         db.commit()
 
     return get_case(demo_deal.deal_id, db)

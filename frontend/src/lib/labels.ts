@@ -160,6 +160,7 @@ const ACTION_LABELS: Record<string, string> = {
   DUPLICATE_DOCUMENT_REJECTED: "Duplicate document rejected",
   LOCAL_ISOLATED_EXTRACTION: "Confidential document read locally",
   EXTRACTION_RUN_COMPLETED: "Extraction completed",
+  EXTRACTION_EXCEPTIONS_RECOUNTED: "Exceptions re-counted after recalculation",
   OFFER_STRUCTURE_SET_FROM_EVIDENCE: "Offer structure set from filing",
   FIELD_OVERRIDDEN: "Reviewer override",
   EXCEPTION_RESOLVED: "Exception resolved",
