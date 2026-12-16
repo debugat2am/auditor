@@ -76,6 +76,7 @@ _PHASE2_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("field_overrides", "original_unit", "VARCHAR(64)"),
     ("field_overrides", "normalized_revised_dec", "VARCHAR(128)"),
     ("extracted_fields", "corroborating_sources_json", "TEXT"),
+    ("deals", "policy_strict_mode", "BOOLEAN DEFAULT 0"),
 ]
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -183,6 +184,7 @@ def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
         comments=[ReviewCommentView.model_validate(c) for c in comments],
         overall_clearance_status=clearance,
         clearance_blockers=blockers,
+        strict_clause_verification=bool(getattr(db.get(Deal, deal_id), "policy_strict_mode", False)),
         provisional_policy_notice=(
             "Segment-specific checks require supporting evidence. PC-09 remains in manual review pending an approved annual envelope. All calculations run deterministically in Python Decimal (0 LLM calls)."
         ),
@@ -208,12 +210,42 @@ def evaluate_phase3(
     req = payload or EvaluateRequest()
     scenario = get_latest_scenario(db, deal_id, scenario_id=req.scenario_id)
 
+    def verdicts() -> dict[str, str]:
+        db.flush()  # sessions run with autoflush off; read the rows just written, not the deleted set
+        return {
+            t.rule_id: t.status_4state
+            for t in db.execute(select(ComplianceTest).where(ComplianceTest.deal_id == deal_id)).scalars()
+        }
+
+    before = verdicts()
+    strict_before = bool(deal.policy_strict_mode)
+    if req.strict_clause_verification is not None:
+        deal.policy_strict_mode = req.strict_clause_verification
     compute_and_store_financial_metrics(db, deal, scenario=scenario)
-    evaluate_policy_compliance(
-        db,
-        deal,
-        scenario=scenario,
-        strict_clause_verification=req.strict_clause_verification,
+    evaluate_policy_compliance(db, deal, scenario=scenario)
+    after = verdicts()
+    changed = {r: {"before": before.get(r), "after": s} for r, s in sorted(after.items()) if before.get(r) != s}
+    # Every explicit evaluation is recorded, including its strict setting and any verdict change.
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal_id,
+            actor_id=req.actor_id,
+            role="ANALYST",
+            action_type="POLICY_RE_EVALUATED",
+            source_ref=scenario.scenario_id if scenario else None,
+            before_json=json.dumps({"strict_clause_verification": strict_before, "verdicts": before}),
+            after_json=json.dumps({
+                "strict_clause_verification": bool(deal.policy_strict_mode),
+                "verdicts": after,
+                "changed": changed,
+            }),
+            reason=(
+                f"Policy checks re-run{' in strict mode' if deal.policy_strict_mode else ''}: "
+                + (", ".join(f"{r} {c['before'] or 'new'} → {c['after']}" for r, c in changed.items()) or "no verdict changed")
+            ),
+            version_tag=deal.active_ver,
+        )
     )
     db.commit()
     return _build_summary(db, deal_id)

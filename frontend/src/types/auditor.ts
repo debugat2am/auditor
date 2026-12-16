@@ -375,6 +375,8 @@ export interface Phase3EvaluationSummary {
   comments: ReviewCommentView[];
   overall_clearance_status: string;
   clearance_blockers: string[];
+  /** Case-level setting used by every policy evaluation (re-run, export, approval). */
+  strict_clause_verification?: boolean;
   provisional_policy_notice: string;
   llm_calls_made: number;
 }

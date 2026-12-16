@@ -21,6 +21,9 @@ class Deal(Base):
     active_ver: Mapped[str] = mapped_column(String(32), default="v0.1")
     status: Mapped[str] = mapped_column(String(64), default="DRAFT")
     is_synthetic_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Case-level policy setting: hold passes on unverified clauses in MANUAL_REVIEW. Every evaluation
+    # (explicit re-run, export, approval, reassessment) reads it, so they cannot disagree.
+    policy_strict_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     prepared_by: Mapped[str] = mapped_column(String(128), default="analyst_default")
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -108,9 +108,15 @@ def evaluate_policy_compliance(
     deal: Deal,
     scenario: Any | None = None,
     *,
-    strict_clause_verification: bool = False,
+    strict_clause_verification: bool | None = None,
 ) -> list[ComplianceTest]:
-    """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario."""
+    """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario.
+
+    `strict_clause_verification=None` (every caller except an explicit override) uses the case's stored
+    `policy_strict_mode`, so re-runs, exports, approvals and reassessments evaluate the same way.
+    """
+    if strict_clause_verification is None:
+        strict_clause_verification = bool(getattr(deal, "policy_strict_mode", False))
     _by_key, by_name = build_effective_field_map(db, deal.deal_id)
     rules = list(db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10").order_by(PolicyRule.rule_id.asc())).scalars().all())
     yaml_pack = get_policy_rules_yaml()

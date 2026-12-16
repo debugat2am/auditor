@@ -1,7 +1,7 @@
 import { StatusPill } from "./StatusPill";
 import { LineageTable } from "./LineageTable";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
-import { Fragment, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, RefreshCw, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
 import { humanLabel } from "../lib/labels";
@@ -16,7 +16,9 @@ interface PolicyReviewViewProps {
 }
 
 export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: PolicyReviewViewProps) {
-  const [strictVerify, setStrictVerify] = useState(false);
+  // Strict mode is stored on the case, so exports and approvals evaluate the same way as this view.
+  const [strictVerify, setStrictVerify] = useState(summary?.strict_clause_verification ?? false);
+  useEffect(() => setStrictVerify(summary?.strict_clause_verification ?? false), [summary?.strict_clause_verification]);
   const [verifyRuleId, setVerifyRuleId] = useState<string | null>(null);
   const [verifyClauseRef, setVerifyClauseRef] = useState("");
   const [verifyReason, setVerifyReason] = useState("");
@@ -37,7 +39,7 @@ export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: Pol
     setRunStatus({ kind: "busy", text: "Re-running policy checks…" });
     try {
       const flag = nextStrict ?? strictVerify;
-      await apiClient.evaluatePhase3(dealId, flag);
+      await apiClient.evaluatePhase3(dealId, nextStrict);
       setRunStatus({ kind: "ok", text: `Policy checks re-run${flag ? " in strict mode" : ""}. No AI involved.` });
       await onReloadAll();
     } catch (e) {
@@ -63,7 +65,7 @@ export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: Pol
         { verified: true, clause_ref: verifyClauseRef.trim(), reason: verifyReason.trim() },
         dealId
       );
-      await apiClient.evaluatePhase3(dealId, strictVerify);
+      await apiClient.evaluatePhase3(dealId);
       setVerifyStatus({ kind: "ok", text: `${verifyRuleId} verified against “${verifyClauseRef.trim()}” and re-evaluated.` });
       setVerifyRuleId(null);
       setVerifyClauseRef("");

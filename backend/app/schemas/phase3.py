@@ -189,7 +189,8 @@ class ReviewCommentView(BaseModel):
 
 class EvaluateRequest(BaseModel):
     scenario_id: str | None = None
-    strict_clause_verification: bool = False
+    # None keeps the case's stored strict-mode setting; True/False changes it for every later evaluation.
+    strict_clause_verification: bool | None = None
     actor_id: str = "analyst_default"
 
 
@@ -203,5 +204,6 @@ class Phase3EvaluationSummary(BaseModel):
     comments: list[ReviewCommentView] = Field(default_factory=list)
     overall_clearance_status: str
     clearance_blockers: list[str] = Field(default_factory=list)
+    strict_clause_verification: bool = False
     provisional_policy_notice: str
     llm_calls_made: int = 0

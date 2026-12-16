@@ -266,10 +266,11 @@ export const apiClient = {
   getPhase3Summary: (dealId: string) =>
     requestJson<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/phase3`),
 
-  evaluatePhase3: (dealId: string, strictClauseVerification = false) =>
+  /** Omit `strictClauseVerification` to keep the case's stored strict-mode setting. */
+  evaluatePhase3: (dealId: string, strictClauseVerification?: boolean) =>
     requestJson<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/evaluate`, {
       method: "POST",
-      body: JSON.stringify({ strict_clause_verification: strictClauseVerification }),
+      body: JSON.stringify(strictClauseVerification === undefined ? {} : { strict_clause_verification: strictClauseVerification }),
     }),
 
   createScenario: (dealId: string, payload: ScenarioCreate) =>
