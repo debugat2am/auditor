@@ -167,3 +167,32 @@ def test_export_reassessment_and_approval_use_the_case_strict_setting(workspace)
                 reviewer_id="reviewer_test", reason="IC approval", acknowledge_provisional_rules=True))
         assert getattr(blocked.value, "status_code", None) == 409
         assert _verdicts(db, deal_id) == held  # approval re-evaluated in strict mode, as the analyst saw it
+
+
+# ---------------------------------------------------------------- F4: export freshness fails closed
+
+
+def _event(action: str, before: dict | None = None, after: dict | None = None) -> AuditEvent:
+    return AuditEvent(event_id="evt-x", deal_id="deal-x", actor_id="a", role="ANALYST", action_type=action,
+                      before_json=json.dumps(before) if before is not None else None,
+                      after_json=json.dumps(after) if after is not None else None)
+
+
+def test_export_staleness_fails_closed_for_unknown_actions():
+    """F4: a hard-coded list of 'stale' actions let new action types (e.g. strict re-runs) leave packs 'fresh'."""
+    from app.services.audit_actions import changes_export_content
+
+    assert changes_export_content(_event("SOME_FUTURE_ACTION"))
+    for action in ("FIELD_OVERRIDDEN", "EXCEPTION_RESOLVED", "SCENARIO_CREATED", "POLICY_CLAUSE_VERIFIED", "CASE_CREATED"):
+        assert changes_export_content(_event(action)), action
+    for action in ("EXPORT_BUNDLE_GENERATED", "EXCEL_PARITY_VERIFIED", "IC_NOTE_DOCX_PDF_SYNCED",
+                   "REVIEW_COMMENT_ADDED", "EXTRACTION_EXCEPTIONS_RECOUNTED", "RE_OCR_RUN"):
+        assert not changes_export_content(_event(action)), action
+
+    plain = {"strict_clause_verification": False}
+    strict = {"strict_clause_verification": True}
+    assert not changes_export_content(_event("POLICY_RE_EVALUATED", plain, {**plain, "changed": {}}))
+    assert changes_export_content(_event("POLICY_RE_EVALUATED", plain, {**strict, "changed": {}}))
+    assert changes_export_content(_event("POLICY_RE_EVALUATED", plain,
+                                         {**plain, "changed": {"PC-02": {"before": "PASS", "after": "FAIL"}}}))
+    assert changes_export_content(_event("POLICY_RE_EVALUATED", None, None))  # outcome not recorded: fail closed

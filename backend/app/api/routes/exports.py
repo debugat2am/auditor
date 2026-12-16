@@ -15,6 +15,7 @@ from app.config import settings
 from app.db.database import get_db
 from app.db.models import AuditEvent, Deal
 from app.schemas.export import ExportBundleSummary, ExportGenerateRequest
+from app.services.audit_actions import changes_export_content
 from app.services.bundle_exporter import generate_full_export_bundle
 
 router = APIRouter(prefix="/api/cases/{deal_id}/exports", tags=["phase4-exports"])
@@ -64,17 +65,13 @@ def get_latest_export_bundle(deal_id: str, db: Session = Depends(get_db)) -> Exp
         return None
     data = json.loads(manifests[0].read_text(encoding="utf-8"))
     bundle = ExportBundleSummary(**data)
-    # Preserve the original manifest and downloads. Mark the first subsequent
-    # input or decision change only on the current view of the bundle.
-    change = db.scalar(select(AuditEvent).where(
+    # Preserve the original manifest and downloads. Mark the first later event that could change
+    # the pack's content (fail-closed: unknown actions count) only on the current view of the bundle.
+    later = db.execute(select(AuditEvent).where(
         AuditEvent.deal_id == deal_id,
         AuditEvent.ts > bundle.generated_at,
-        AuditEvent.action_type.in_({
-            "FIELD_OVERRIDDEN", "EXTRACTION_RUN_COMPLETED", "DOCUMENT_INGESTED", "DOCUMENT_SUPERSEDED",
-            "EXCEPTION_RESOLVED", "SCENARIO_FORKED_FROM_APPROVED", "SCENARIO_CREATED", "SCENARIO_APPROVED",
-            "POLICY_CLAUSE_VERIFIED", "OFFER_STRUCTURE_SET_FROM_EVIDENCE",
-        }),
-    ).order_by(AuditEvent.ts, AuditEvent.event_id).limit(1))
+    ).order_by(AuditEvent.ts, AuditEvent.event_id)).scalars()
+    change = next((e for e in later if changes_export_content(e)), None)
     if change:
         bundle.stale_since = change.ts
         bundle.stale_reason = change.action_type
