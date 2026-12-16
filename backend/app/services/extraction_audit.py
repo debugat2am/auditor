@@ -43,6 +43,15 @@ NEUTRAL_ACTIONS = frozenset({
 })
 
 
+def _insert_for(db: Session):
+    """Dialect insert construct supporting ON CONFLICT DO NOTHING (SQLite in all deployments; Postgres-safe)."""
+    if db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    return insert
+
+
 def follow_up_event_id(run_id: str) -> str:
     return f"evt-recount-{run_id}"
 
@@ -87,28 +96,31 @@ def finalize_extraction_audit(db: Session, deal: Deal | str) -> int:
         return open_count  # inputs changed since this run; its count stays as raised
 
     raised = json.loads(run_event.after_json or "{}").get("exceptions")
-    db.add(
-        AuditEvent(
-            event_id=event_id,
-            deal_id=deal_id,
-            actor_id=run_event.actor_id,
-            role=run_event.role,
-            action_type=FOLLOW_UP_ACTION,
-            source_ref=run.run_id,
-            after_json=json.dumps(
-                {
-                    "run_id": run.run_id,
-                    "exceptions_raised_at_extraction": raised,
-                    "open_exceptions_after_recalculation": open_count,
-                    "open_critical_after_recalculation": open_critical,
-                }
-            ),
-            reason=(
-                f"Exceptions re-counted after recalculation: {raised} raised at extraction, "
-                f"{open_count} open ({open_critical} critical)"
-            ),
-            version_tag=run_event.version_tag,
-        )
-    )
+    row = {
+        "event_id": event_id,
+        "deal_id": deal_id,
+        "actor_id": run_event.actor_id,
+        "role": run_event.role,
+        "action_type": FOLLOW_UP_ACTION,
+        "source_ref": run.run_id,
+        "after_json": json.dumps(
+            {
+                "run_id": run.run_id,
+                "exceptions_raised_at_extraction": raised,
+                "open_exceptions_after_recalculation": open_count,
+                "open_critical_after_recalculation": open_critical,
+            }
+        ),
+        "reason": (
+            f"Exceptions re-counted after recalculation: {raised} raised at extraction, "
+            f"{open_count} open ({open_critical} critical)"
+        ),
+        "version_tag": run_event.version_tag,
+    }
+    # Two requests can pass the existence check above for the same run. The event id is deterministic,
+    # so the second insert is skipped atomically instead of failing the caller's whole transaction.
+    # The caller's own pending rows are flushed first and outside this statement, so their integrity
+    # errors still surface. (No savepoint: pysqlite's default transaction handling breaks SAVEPOINT.)
     db.flush()
+    db.execute(_insert_for(db)(AuditEvent).values(**row).on_conflict_do_nothing(index_elements=["event_id"]))
     return open_count

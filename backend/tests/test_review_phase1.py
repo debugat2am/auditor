@@ -196,3 +196,80 @@ def test_export_staleness_fails_closed_for_unknown_actions():
     assert changes_export_content(_event("POLICY_RE_EVALUATED", plain,
                                          {**plain, "changed": {"PC-02": {"before": "PASS", "after": "FAIL"}}}))
     assert changes_export_content(_event("POLICY_RE_EVALUATED", None, None))  # outcome not recorded: fail closed
+
+
+# ---------------------------------------------------------------- F5: concurrent recounts of one run
+
+
+def _committed_unrecounted_run(app, sessions):
+    from app.services.extractor import run_deal_extraction
+
+    with TestClient(app) as client:
+        deal_id = client.post("/api/cases/demo/ensure").json()["deal_id"]
+    with sessions() as db:
+        run_id = run_deal_extraction(db, db.get(Deal, deal_id), use_llm_if_configured=False, actor_id="script")["run"].run_id
+        db.commit()
+    return deal_id, run_id
+
+
+def _race_before_insert(session, other):
+    """Run `other` (a full commit in another session) after `session` has passed every check, just before it writes."""
+    from sqlalchemy import event as sa_event
+
+    fired = []
+
+    def race():
+        if not fired:
+            fired.append(True)
+            other()
+
+    def on_flush(sess, _ctx, _instances):  # the recount written as an ORM object
+        if any(getattr(o, "action_type", None) == "EXTRACTION_EXCEPTIONS_RECOUNTED" for o in sess.new):
+            race()
+
+    def on_execute(state):  # the recount written as an INSERT statement
+        if state.is_insert and "EXTRACTION_EXCEPTIONS_RECOUNTED" in str(state.statement.compile().params):
+            race()
+
+    sa_event.listen(session, "before_flush", on_flush)
+    sa_event.listen(session, "do_orm_execute", on_execute)
+    return fired
+
+
+def test_concurrent_recounts_of_one_run_append_exactly_one_event(workspace):
+    """F5: two requests recounting one run both passed the existence check; the loser failed with IntegrityError."""
+    from app.services.extraction_audit import finalize_extraction_audit, follow_up_event_id
+
+    app, sessions = workspace
+    deal_id, run_id = _committed_unrecounted_run(app, sessions)
+
+    def winner():
+        with sessions() as other:
+            finalize_extraction_audit(other, deal_id)
+            other.commit()
+
+    with sessions() as db:
+        fired = _race_before_insert(db, winner)
+        open_count = finalize_extraction_audit(db, deal_id)  # must not raise
+        db.commit()
+        assert fired, "the race window was not exercised"
+        assert open_count == db.query(ExceptionRecord).filter_by(deal_id=deal_id, resolution_status="OPEN").count()
+    with sessions() as db:
+        assert [e.event_id for e in db.query(AuditEvent).filter_by(source_ref=run_id, action_type="EXTRACTION_EXCEPTIONS_RECOUNTED")] == [follow_up_event_id(run_id)]
+
+
+@pytest.mark.filterwarnings("ignore:New instance .* conflicts with persistent instance")
+def test_recount_race_handling_does_not_swallow_unrelated_integrity_errors(workspace):
+    """Only the duplicate recount is tolerated; a caller's own conflicting row must still fail."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.extraction_audit import finalize_extraction_audit
+
+    app, sessions = workspace
+    deal_id, _ = _committed_unrecounted_run(app, sessions)
+    with sessions() as db:
+        existing = db.query(AuditEvent).filter_by(deal_id=deal_id).first()
+        db.expunge(existing)
+        db.add(AuditEvent(event_id=existing.event_id, deal_id=deal_id, actor_id="x", role="ANALYST", action_type="DUPLICATE"))
+        with pytest.raises(IntegrityError):
+            finalize_extraction_audit(db, deal_id)
