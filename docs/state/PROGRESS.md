@@ -39,6 +39,18 @@ Verified on Linux with LibreOffice, offline (`LLM_PROVIDER=offline`), 16 Dec 202
 
 - Fixes: policy gate no longer reports ready with zero evaluated checks (`NOT_EVALUATED`); derived ratios get status `DERIVED`; extraction audit counts reflect the post-recalculation state; IC Note contents page populated under LibreOffice, all pages previewed, table rows never split across pages, readable units (INR 852.18 Cr); audit reasons name the actual Office engine; reviewer token verification (`GET /api/reviewer/session`); UTC timestamps shown in IST; refresh-safe hash routing; read-only locks the whole upload form and the scenario submit button.
 
+## Phase 1 review fixes (17 Dec 2026, branch `fix/pre-freeze-overhaul`)
+
+Verified on Linux with LibreOffice, offline, 17 Dec 2026: backend `pytest -q` **166 passed**; frontend `npx tsc --noEmit`, `vite build` and `npm test` (**4 tests**) pass. Synthetic end-to-end smoke (demo case, throwaway storage): parity 20/20 with 0 formula errors, Number-Lock passed, DOCX/PDF sync passed, PC-09 manual review. The real nine-document reconciliation was **not** re-run for this round (supplied files are used only with permission); no extractor, parser or workbook formula code changed.
+
+- **F1** Missing mandatory data stays an approval blocker after every exception is acknowledged (smoke: 31 acknowledged, gate still blocked, "Mandatory data missing for 12 critical field(s) … 12 accepted by a reviewer as disclosed gaps"). `RESOLVED` on a still-empty field returns 400.
+- **F2** Every `POST /evaluate` appends `POLICY_RE_EVALUATED` with the strict setting and verdicts before and after.
+- **F6** Strict clause mode is stored per case (`deals.policy_strict_mode`); export, scenario creation and approval, reassessment and exception resolution evaluate with it. Before the fix these paths silently ran non-strict.
+- **F4** Export freshness fails closed: any later event marks the pack outdated unless `app/services/audit_actions.py` lists it as unable to change pack content.
+- **F3** IC Note section records hold the calculated figures each section cites (value, unit, formula, workbook cell, input lineage); `GET /api/cases/{id}/exports/ic-note/sections` returns them with the stored `DRAFT` status and the latest scenario's real approval fields.
+- Review drill-down history uses the router's exact case hash (bare `#/case/<id>` URLs broke Back).
+- **F5** Reproduced: concurrent recounts of one run raised `UNIQUE constraint failed: audit_events.event_id`. Fixed with `INSERT … ON CONFLICT DO NOTHING` for that event only.
+
 ## Historical synthetic baseline
 
 The following section records the earlier synthetic evaluation and its original action items.
