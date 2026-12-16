@@ -21,7 +21,7 @@ Confirm the mandatory catalog and validate the local results against independent
 
 Verified on Linux with LibreOffice, offline (`LLM_PROVIDER=offline`), 16 Dec 2026:
 
-- Backend `pytest -q`: **155 passed**. Frontend: `npx tsc --noEmit`, `npm run build` and `npm test` (`tests/case-read-only.test.mjs`, 2 tests) pass.
+- Backend `pytest -q`: **159 passed**. Frontend: `npx tsc --noEmit`, `npm run build` and `npm test` (`tests/case-read-only.test.mjs`, 2 tests) pass.
 - Real nine-document Tonbo reconciliation (604 pages, fresh ingest, run separately on `main` `83f04b1` and this branch, same scripts, outside Git):
 
 | Check | `main` | Branch |
@@ -29,7 +29,7 @@ Verified on Linux with LibreOffice, offline (`LLM_PROVIDER=offline`), 16 Dec 202
 | Eligible mandatory fields matching review | 59/59 | **59/59** |
 | Python–Excel parity (LibreOffice) | 31/31, 0 formula errors | **31/31, 0 formula errors** |
 | Number-Lock | passed, 0 unbound literals | passed, 0 unbound literals |
-| Field rows | 249 (18 same-value rows without accounting basis) | 231 canonical rows; all 18 secondary readings kept as corroborating references (document, page, quote, basis), 27 references in total including 9 further pages `main` discarded |
+| Field rows | 249 (18 same-value rows without accounting basis) | 231 canonical rows; all 18 secondary readings kept as corroborating references (document, page, quote, basis), 27 references in total including 9 further pages `main` discarded; also listed in workbook `08_Lineage_&_Sources` column I (18 rows, 27 lines, no formulas) |
 | `debt_to_equity` | missing critical | `DERIVED`, no open missing-field exception |
 | Open exceptions (DB / workbook / IC Note critical) | 13 / 13 / 5 | 13 / 13 / 5; extraction event keeps 14 raised, appended `EXTRACTION_EXCEPTIONS_RECOUNTED` records 14 raised / 13 open / 5 critical, also for direct script callers |
 | IC Note contents page | empty | 10/10 entries point at the real heading page |

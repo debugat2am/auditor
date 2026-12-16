@@ -69,6 +69,25 @@ def _style_header_row(ws, row_idx: int, col_count: int) -> None:
         cell.alignment = Alignment(vertical="center", wrap_text=True)
 
 
+def _corroborating_text(raw: str | None) -> str:
+    """Same-value readings on other pages/bases, one per line: document, page, basis and quote."""
+    if not raw:
+        return "—"
+    try:
+        refs = json.loads(raw)
+    except (TypeError, ValueError):
+        return "—"
+    lines = []
+    for r in refs if isinstance(refs, list) else []:
+        if not isinstance(r, dict):
+            continue
+        page = f"PDF p.{r.get('pdf_page_index') or '?'}" + (f" / Pr.{r['printed_page_label']}" if r.get("printed_page_label") else "")
+        basis = "basis not stated" if r.get("acct_basis") in (None, "NOT_APPLICABLE") else str(r["acct_basis"]).title()
+        quote = " ".join(str(r.get("verbatim_quote") or "").split())
+        lines.append(f"{r.get('doc_name') or 'Source'} ({page}, {basis}): {r.get('raw_value') or ''}" + (f" — \"{quote[:160]}\"" if quote else ""))
+    return "\n".join(lines) or "—"
+
+
 def _style_title_block(ws, deal: Deal, title: str, col_count: int, clause_summary: str) -> int:
     ws.cell(row=1, column=1, value=title).font = _FONT_TITLE
     sub = (
@@ -639,9 +658,10 @@ def export_ipo_working_xlsx(
             parity_cells["scenario_post_deal_group_exposure_cr"] = ("07_Policy_Compliance", f"E{idx_t}")
 
     # ---------------- 08_Lineage_&_Sources ----------------
-    _style_title_block(ws8, deal, "08 · Field Extraction, Overrides & Source Provenance Ledger", 8, clause_summary)
-    _write_table_row(ws8, 5, ["Field Name", "Domain", "Period / Basis", "Original Extracted Value", "Effective Value", "Status", "Document & Page Citation", "Verbatim Quote"])
-    _style_header_row(ws8, 5, 8)
+    _style_title_block(ws8, deal, "08 · Field Extraction, Overrides & Source Provenance Ledger", 9, clause_summary)
+    _write_table_row(ws8, 5, ["Field Name", "Domain", "Period / Basis", "Original Extracted Value", "Effective Value", "Status", "Document & Page Citation", "Verbatim Quote", "Additional Source References"])
+    _style_header_row(ws8, 5, 9)
+    ws8.column_dimensions["I"].width = 60
     ov_by_fid = {o.field_id: o for o in overrides}
     for idx_f, f in enumerate(raw_fields, start=6):
         doc = docs_by_id.get(f.doc_id) if f.doc_id else None
@@ -663,6 +683,7 @@ def export_ipo_working_xlsx(
             f.val_status,
             doc_pg,
             f.verbatim_quote or "—",
+            _corroborating_text(f.corroborating_sources_json),
         ], is_override=bool(ov), text_only=True)
 
     # ---------------- 09_Exceptions ----------------

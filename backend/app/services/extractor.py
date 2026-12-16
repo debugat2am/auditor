@@ -22,7 +22,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.services.extraction_audit import queue_extraction_finalization
 from app.services.filing_disclosures import ProspectusDisclosures, basic_cap_multiple, exchange_status
 from app.services.filing_terms import peer_terms, terms
 from app.services.financial_engine import ACCOUNTING_NUMBER, parse_decimal_safe
@@ -1294,7 +1293,6 @@ def run_deal_extraction(
             version_tag=deal.active_ver,
     )
     db.add(run_event)
-    queue_extraction_finalization(db, deal.deal_id, run_id, len(stored_exceptions), actor_id)
     # The caller commits after refreshing dependent metrics and policy checks.
     db.flush()
 

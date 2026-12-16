@@ -113,6 +113,16 @@ def test_derived_field_is_not_counted_missing_and_counts_agree(workspace):
         assert counts["open_critical_after_recalculation"] == sum(1 for e in open_excs if e["severity"] == "CRITICAL")
 
 
+def _recounts(db, deal_id, run_id=None):
+    rows = db.query(AuditEvent).filter_by(deal_id=deal_id, action_type="EXTRACTION_EXCEPTIONS_RECOUNTED").all()
+    return [e for e in rows if run_id is None or e.source_ref == run_id]
+
+
+def _demo_deal(app):
+    with TestClient(app) as client:
+        return client.post("/api/cases/demo/ensure").json()["deal_id"]
+
+
 def test_direct_extraction_callers_get_one_appended_count_event(workspace):
     """Scripts calling run_deal_extraction + reassess directly kept the extraction-time count (14 vs 13 open)."""
     from app.db.models import Deal
@@ -121,44 +131,107 @@ def test_direct_extraction_callers_get_one_appended_count_event(workspace):
     from app.services.scenario_service import reassess_after_input_change
 
     app, sessions = workspace
-    with TestClient(app) as client:
-        deal_id = client.post("/api/cases/demo/ensure").json()["deal_id"]
-
-    def events(db, action):
-        return [e for e in db.query(AuditEvent).filter_by(deal_id=deal_id, action_type=action).all()]
-
+    deal_id = _demo_deal(app)
     for commit_between in (False, True):
         with sessions() as db:
             deal = db.get(Deal, deal_id)
-            before_follow_ups = len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED"))
-            run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")
+            run_id = run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")["run"].run_id
             if commit_between:
                 db.commit()  # the extraction event is now persisted and must never be edited
-            run_event = max(events(db, "EXTRACTION_RUN_COMPLETED"), key=lambda e: e.ts)
+            run_event = next(e for e in db.query(AuditEvent).filter_by(deal_id=deal_id, action_type="EXTRACTION_RUN_COMPLETED")
+                             if e.source_ref.startswith(run_id))
             run_payload_before = run_event.after_json
             reassess_after_input_change(db, deal)  # the recalculation itself appends the count event
-            db.flush()
-            assert len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED")) == before_follow_ups + 1
-            finalize_extraction_audit(db, deal)  # a second finalize is a no-op
+            assert len(_recounts(db, deal_id, run_id)) == 1
+            finalize_extraction_audit(db, deal)  # retry: no second event
+            reassess_after_input_change(db, deal)
             db.commit()
 
             open_now = db.query(ExceptionRecord).filter_by(deal_id=deal_id, resolution_status="OPEN").count()
-            follow_ups = events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED")
-            assert len(follow_ups) == before_follow_ups + 1
-            latest = json.loads(max(follow_ups, key=lambda e: e.ts).after_json)
-            assert latest["run_id"] in run_event.source_ref
-            assert latest["exceptions_raised_at_extraction"] == json.loads(run_payload_before)["exceptions"]
-            assert latest["open_exceptions_after_recalculation"] == open_now
+            [recount] = _recounts(db, deal_id, run_id)
+            counts = json.loads(recount.after_json)
+            assert counts["exceptions_raised_at_extraction"] == json.loads(run_payload_before)["exceptions"]
+            assert counts["open_exceptions_after_recalculation"] == open_now
             db.refresh(run_event)
             assert run_event.after_json == run_payload_before  # append-only: original event untouched
 
-    # A later recalculation that is not an extraction (e.g. after an override) adds no count event.
+
+def test_rolled_back_extraction_is_never_recounted(workspace):
+    """Phantom event: extraction rolled back, then reassess in the same session recorded a recount for it."""
+    from app.db.models import Deal, ExtractionRun
+    from app.services.extractor import run_deal_extraction
+    from app.services.scenario_service import reassess_after_input_change
+
+    app, sessions = workspace
+    deal_id = _demo_deal(app)
     with sessions() as db:
+        before = len(_recounts(db, deal_id))
         deal = db.get(Deal, deal_id)
-        n = len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED"))
+        run_id = run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")["run"].run_id
+        db.rollback()
+        deal = db.get(Deal, deal_id)
         reassess_after_input_change(db, deal)
         db.commit()
-        assert len(events(db, "EXTRACTION_EXCEPTIONS_RECOUNTED")) == n
+        assert db.get(ExtractionRun, run_id) is None
+        assert _recounts(db, deal_id, run_id) == []
+        assert len(_recounts(db, deal_id)) == before  # the earlier run is not recounted twice either
+
+
+def test_recount_survives_a_new_session(workspace):
+    """Lost recount: extraction committed, session closed, reassess in a fresh session recorded nothing."""
+    from app.db.models import Deal
+    from app.services.extractor import run_deal_extraction
+    from app.services.scenario_service import reassess_after_input_change
+
+    app, sessions = workspace
+    deal_id = _demo_deal(app)
+    with sessions() as db:
+        run_id = run_deal_extraction(db, db.get(Deal, deal_id), use_llm_if_configured=False, actor_id="script")["run"].run_id
+        raised = json.loads(next(e for e in db.query(AuditEvent).filter_by(action_type="EXTRACTION_RUN_COMPLETED")
+                                 if e.source_ref.startswith(run_id)).after_json)["exceptions"]
+        db.commit()
+    with sessions() as db:
+        reassess_after_input_change(db, db.get(Deal, deal_id))
+        db.commit()
+    with sessions() as db:
+        [recount] = _recounts(db, deal_id, run_id)
+        counts = json.loads(recount.after_json)
+        assert counts["exceptions_raised_at_extraction"] == raised
+        assert counts["open_exceptions_after_recalculation"] == db.query(ExceptionRecord).filter_by(
+            deal_id=deal_id, resolution_status="OPEN").count()
+
+
+def test_counts_are_never_attributed_to_a_superseded_run_or_across_an_override(workspace):
+    from datetime import timedelta
+    from uuid import uuid4
+    from app.db.models import Deal
+    from app.db.models import utcnow as model_utcnow
+    from app.services.extractor import run_deal_extraction
+    from app.services.scenario_service import reassess_after_input_change
+
+    app, sessions = workspace
+    deal_id = _demo_deal(app)
+    # Two extractions without recalculation in between: only the newer one is recounted.
+    with sessions() as db:
+        deal = db.get(Deal, deal_id)
+        older = run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")["run"].run_id
+        db.commit()
+        newer = run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")["run"].run_id
+        db.commit()
+        reassess_after_input_change(db, deal)
+        db.commit()
+        assert _recounts(db, deal_id, older) == [] and len(_recounts(db, deal_id, newer)) == 1
+    # Extraction committed, then an override before any recalculation: that run's count is not recounted.
+    with sessions() as db:
+        deal = db.get(Deal, deal_id)
+        run_id = run_deal_extraction(db, deal, use_llm_if_configured=False, actor_id="script")["run"].run_id
+        db.commit()
+        db.add(AuditEvent(event_id=f"evt-{uuid4().hex[:12]}", deal_id=deal_id, actor_id="reviewer", role="REVIEWER",
+                          action_type="FIELD_OVERRIDDEN", ts=model_utcnow() + timedelta(seconds=1), reason="test override"))
+        db.commit()
+        reassess_after_input_change(db, deal)
+        db.commit()
+        assert _recounts(db, deal_id, run_id) == []
 
 
 def _cand(basis: str, value: str, doc: str = "doc-1", page: int = 10, tier: int = 1) -> CandidateObservation:
@@ -215,6 +288,18 @@ def test_corroborating_references_survive_candidate_selection_and_reach_the_api(
         api_field = next(f for f in client.get(f"/api/cases/{deal_id}/fields").json()["fields"] if f["field_id"] == field_id)
     assert [r["pdf_page_index"] for r in api_field["corroborating_sources"]] == [417, 432]
     assert api_field["corroborating_sources"][0]["verbatim_quote"] == "PAT 50.88 p417"
+
+
+def test_workbook_lineage_sheet_lists_additional_source_references():
+    from types import SimpleNamespace
+    from app.services.xlsx_exporter import _corroborating_text
+    refs = [_cand("NOT_APPLICABLE", "50.88", page=417).to_reference(), _cand("STANDALONE", "50.88", page=500).to_reference()]
+    text = _corroborating_text(json.dumps(refs))
+    assert text.splitlines() == [
+        'doc-1.pdf (PDF p.417 / Pr.415, basis not stated): 50.88 — "PAT 50.88 p417"',
+        'doc-1.pdf (PDF p.500 / Pr.498, Standalone): 50.88 — "PAT 50.88 p500"',
+    ]
+    assert _corroborating_text(None) == "—" and _corroborating_text("not json") == "—"
 
 
 def test_offer_structure_filled_from_cited_issue_mode(workspace):
