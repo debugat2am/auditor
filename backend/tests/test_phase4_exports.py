@@ -241,6 +241,21 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             assert latest_resp.status_code == 200
             assert latest_resp.json()["export_run_id"] == bundle["export_run_id"]
             assert latest_resp.json()["stale_since"] is None
+
+            # F3: section records carry the calculated figures each section cites, with real lineage,
+            # and report review state honestly (drafts; no approval is invented).
+            secs = client.get(f"/api/cases/{deal_id}/exports/ic-note/sections").json()
+            assert [x["order_idx"] for x in secs["sections"]] == list(range(1, 11))
+            assert all(x["rev_status"] == "DRAFT" for x in secs["sections"])
+            assert secs["approved_by"] is None and "no per-section reviewer sign-off" in secs["review_note"]
+            valuation = next(x for x in secs["sections"] if x["order_idx"] == 7)
+            mcap = valuation["calculated_facts"]["calc.post_issue_mcap_cap_cr"]
+            metrics = {m["metric_code"]: m for m in client.get(f"/api/cases/{deal_id}/phase3").json()["metrics"]}
+            assert mcap["unrounded_value"] == metrics["post_issue_mcap_cap_cr"]["unrounded_dec_str"]
+            assert mcap["excel_cell"] and mcap["unit"] and mcap["input_lineage"]
+            assert mcap["display_text"] in "".join(r[1] for r in valuation["verified_facts"])
+            cited = {t for x in secs["sections"] for t in x["calculated_facts"]}
+            assert all(t.startswith("calc.") for t in cited) and len(cited) >= 5
             revised = client.post(f"/api/cases/{deal_id}/overrides", json={
                 "field_id": cap_fid, "revised_value": "99", "revised_unit": "INR",
                 "reason": "New price after export", "reviewer_id": "reviewer_export_test",

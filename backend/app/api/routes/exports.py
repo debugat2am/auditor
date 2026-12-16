@@ -13,10 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.database import get_db
-from app.db.models import AuditEvent, Deal
-from app.schemas.export import ExportBundleSummary, ExportGenerateRequest
+from app.db.models import AuditEvent, Deal, ICNoteSection
+from app.schemas.export import ExportBundleSummary, ExportGenerateRequest, ICNoteSectionsResponse, ICNoteSectionView
 from app.services.audit_actions import changes_export_content
 from app.services.bundle_exporter import generate_full_export_bundle
+from app.services.scenario_service import get_latest_scenario
 
 router = APIRouter(prefix="/api/cases/{deal_id}/exports", tags=["phase4-exports"])
 
@@ -76,6 +77,48 @@ def get_latest_export_bundle(deal_id: str, db: Session = Depends(get_db)) -> Exp
         bundle.stale_since = change.ts
         bundle.stale_reason = change.action_type
     return bundle
+
+
+def _json_or(raw: str | None, default):
+    try:
+        return json.loads(raw) if raw else default
+    except ValueError:
+        return default
+
+
+@router.get("/ic-note/sections", response_model=ICNoteSectionsResponse)
+def get_ic_note_sections(deal_id: str, db: Session = Depends(get_db)) -> ICNoteSectionsResponse:
+    """Sections of the last generated IC Note, with the calculated figures each one cites."""
+    _get_deal_or_404(deal_id, db)
+    rows = db.execute(
+        select(ICNoteSection).where(ICNoteSection.deal_id == deal_id).order_by(ICNoteSection.order_idx)
+    ).scalars().all()
+    sc = get_latest_scenario(db, deal_id)
+    approved = sc is not None and sc.status == "APPROVED"
+    return ICNoteSectionsResponse(
+        deal_id=deal_id,
+        sections=[
+            ICNoteSectionView(
+                section_id=r.section_id,
+                order_idx=r.order_idx,
+                section_name=r.section_name,
+                rev_status=r.rev_status,
+                narrative=r.narrative_placeholders,
+                verified_facts=_json_or(r.verified_facts_json, []),
+                calculated_facts=_json_or(r.calculated_facts_json, {}),
+                sources=_json_or(r.sources_json, []),
+            )
+            for r in rows
+        ],
+        scenario_status=sc.status if sc else None,
+        approved_by=sc.approved_by if approved else None,
+        approved_at=sc.approved_at if approved else None,
+        review_note=(
+            "Sections are system drafts; no per-section reviewer sign-off is recorded. "
+            + (f"Scenario approved by {sc.approved_by}." if approved else "The case has no approved scenario.")
+            if rows else "No IC Note has been generated for this case yet."
+        ),
+    )
 
 
 @router.get("/{export_run_id}/download/{filename}")

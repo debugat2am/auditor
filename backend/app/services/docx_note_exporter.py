@@ -445,6 +445,36 @@ def export_ic_note_docx_and_pdf(
     db.execute(delete(ICNoteSection).where(ICNoteSection.deal_id == deal.deal_id))
     section_rows_to_save: list[ICNoteSection] = []
 
+    metric_by_code = {m.metric_code: m for m in metrics}
+    section_token_start = [0]
+
+    def _section_calculated_facts() -> dict[str, dict]:
+        """Calculated figures this section actually cites, with value, unit, workbook cell and input lineage."""
+        tokens = all_tokens_referenced[section_token_start[0]:]
+        section_token_start[0] = len(all_tokens_referenced)
+        facts: dict[str, dict] = {}
+        for token in tokens:
+            if not token.startswith("calc.") or token in facts:
+                continue
+            entry = registry.get(token)
+            m = metric_by_code.get(token.removeprefix("calc."))
+            try:
+                lineage = json.loads(m.input_lineage_json or "{}") if m else {}
+            except ValueError:
+                lineage = {}
+            facts[token] = {
+                "metric_code": token.removeprefix("calc."),
+                "display_text": entry.display_text if entry else "[DATA UNAVAILABLE]",
+                "unrounded_value": m.unrounded_dec_str if m else None,
+                "unit": m.unit if m else None,
+                "period": m.period if m else None,
+                "formula": m.formula if m else None,
+                "excel_cell": m.excel_cell if m else None,
+                "status": m.exc_status if m else "MISSING",
+                "input_lineage": lineage,
+            }
+        return facts
+
     def _record_section(idx: int, title: str, narrative_txt: str, facts_rows: list[list[str]]) -> None:
         section_rows_to_save.append(
             ICNoteSection(
@@ -453,7 +483,7 @@ def export_ic_note_docx_and_pdf(
                 section_name=title,
                 order_idx=idx,
                 verified_facts_json=json.dumps(facts_rows, ensure_ascii=False),
-                calculated_facts_json="{}",
+                calculated_facts_json=json.dumps(_section_calculated_facts(), ensure_ascii=False),
                 narrative_placeholders=narrative_txt,
                 sources_json=json.dumps([r[3] for r in facts_rows if len(r) > 3], ensure_ascii=False),
                 rev_status="DRAFT",
