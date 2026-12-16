@@ -81,3 +81,15 @@ def with_unit(number: str, unit: str | None) -> str:
     if not u or u in {"TEXT", "DATE", "VERSION"}:
         return number
     return f"{number} {label(unit).lower()}"
+
+
+_ACRONYMS = frozenset({"ipo", "rhp", "pat", "eps", "ebitda", "pe", "nav", "cin", "qib", "nii", "rii", "ofs", "brlm",
+                       "ev", "kpi", "ronw", "roe", "inr", "nse", "bse", "sme", "isin", "fy"})
+
+
+def field_label(name: str | None) -> str:
+    """"anchor_amount_inr" -> "Anchor amount INR" (mirrors the frontend's fieldLabel)."""
+    if not name:
+        return "—"
+    text = " ".join(w.upper() if w in _ACRONYMS else w for w in name.split("_") if w)
+    return text[:1].upper() + text[1:]

@@ -28,7 +28,7 @@ from app.db.models import (
     FieldOverride,
     PolicyRule,
 )
-from app.services.display_labels import label as code_label
+from app.services.display_labels import field_label, label as code_label
 from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.services.financial_engine import (
     ONE_CRORE,
@@ -618,7 +618,7 @@ def compute_clearance_summary(
             ).scalars()
         }
         names = sorted({f.field_name for f in missing})
-        shown = ", ".join(code_label(n) for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+        shown = ", ".join(field_label(n) for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
         n_accepted = len({f.field_id for f in missing} & accepted)
         blockers.append(
             f"Mandatory data missing for {len(names)} critical field(s): {shown}"
