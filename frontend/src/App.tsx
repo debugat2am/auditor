@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient } from "./api/client";
 import { Layout, type ActiveView, type CaseTab } from "./components/Layout";
 import { CaseDetailView } from "./pages/CaseDetail";
@@ -11,6 +11,27 @@ import type {
   HealthResponse,
   PolicyRuleSummary,
 } from "./types/auditor";
+
+const CASE_TABS: CaseTab[] = ["overview", "vault", "extraction", "financials", "policy", "scenarios", "exports", "audit"];
+
+type Route = { view: ActiveView; dealId?: string; tab?: CaseTab };
+
+/** "#/case/deal-123/extraction" <-> route. Survives browser refresh and supports Back/Forward. */
+function parseHash(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (parts[0] === "new") return { view: "create" };
+  if (parts[0] === "case" && parts[1]) {
+    const tab = CASE_TABS.includes(parts[2] as CaseTab) ? (parts[2] as CaseTab) : "overview";
+    return { view: "detail", dealId: decodeURIComponent(parts[1]), tab };
+  }
+  return { view: "dashboard" };
+}
+
+function routeHash(view: ActiveView, dealId: string | undefined, tab: CaseTab): string {
+  if (view === "create") return "#/new";
+  if (view === "detail" && dealId) return `#/case/${encodeURIComponent(dealId)}/${tab}`;
+  return "#/dashboard";
+}
 
 export function App() {
   const [view, setView] = useState<ActiveView>("dashboard");
@@ -45,12 +66,47 @@ export function App() {
     void loadBaseline();
   }, [loadBaseline]);
 
-  const handleOpenCase = async (dealId: string, initialTab: CaseTab = "overview") => {
-    const detail = await apiClient.getCaseDetail(dealId);
-    setSelectedDetail(detail);
-    setCaseTab(initialTab);
-    setView("detail");
-  };
+  const handleOpenCase = useCallback(async (dealId: string, initialTab: CaseTab = "overview") => {
+    try {
+      const detail = await apiClient.getCaseDetail(dealId);
+      setSelectedDetail(detail);
+      setCaseTab(initialTab);
+      setView("detail");
+    } catch (err) {
+      setHealthError(err instanceof Error ? err.message : "Could not open the case.");
+      setView("dashboard");
+    }
+  }, []);
+
+  // Restore the route on first load / refresh, and follow Back/Forward.
+  const applyingHash = useRef(false);
+  const lastWrittenHash = useRef<string | null>(null);
+  useEffect(() => {
+    const apply = () => {
+      if (window.location.hash === lastWrittenHash.current) return; // our own navigation
+      lastWrittenHash.current = window.location.hash;
+      const r = parseHash(window.location.hash);
+      applyingHash.current = true;
+      if (r.view === "detail" && r.dealId) {
+        void handleOpenCase(r.dealId, r.tab).finally(() => { applyingHash.current = false; });
+      } else {
+        setView(r.view);
+        applyingHash.current = false;
+      }
+    };
+    apply();
+    window.addEventListener("hashchange", apply);
+    return () => window.removeEventListener("hashchange", apply);
+  }, [handleOpenCase]);
+
+  useEffect(() => {
+    if (applyingHash.current) return;
+    const target = routeHash(view, selectedDetail?.deal_id, caseTab);
+    if (window.location.hash !== target) {
+      lastWrittenHash.current = target;
+      window.location.hash = target;
+    }
+  }, [view, caseTab, selectedDetail?.deal_id]);
 
   const handleCreateCase = async (payload: CaseCreate) => {
     const created = await apiClient.createCase(payload);
@@ -125,6 +181,7 @@ export function App() {
       {view === "detail" && selectedDetail && (
         <CaseDetailView
           readOnly={health?.public_demo_mode === true}
+          llmMode={health?.capabilities?.llm?.active_mode ?? null}
           detail={selectedDetail}
           activeTab={caseTab}
           onTabChange={setCaseTab}

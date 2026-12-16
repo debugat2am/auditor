@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
+from app.schemas.common import UtcDateTime
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -51,8 +52,8 @@ class CaseSummary(BaseModel):
     is_synthetic_demo: bool
     prepared_by: str
     approved_by: str | None = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
     document_count: int = 0
     extracted_fields_count: int = 0
     pending_fields_count: int = 0
@@ -69,7 +70,7 @@ class AuditEventSummary(BaseModel):
     actor_id: str
     role: str
     action_type: str
-    ts: datetime
+    ts: UtcDateTime
     source_ref: str | None = None
     reason: str | None = None
     version_tag: str

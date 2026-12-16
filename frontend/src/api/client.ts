@@ -31,35 +31,52 @@ export function apiUrl(path: string): string {
   return rawApiBase ? `${rawApiBase}${normalized}` : normalized;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function detailMessage(data: unknown): string | null {
+  const detail = (data as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object") {
+    const d = detail as { message?: unknown; error?: unknown; blockers?: unknown };
+    if (Array.isArray(d.blockers) && d.blockers.length) {
+      return `${d.error === "APPROVAL_BLOCKED" ? "Approval blocked" : "Request refused"}: ${d.blockers.join(" ")}`;
+    }
+    if (d.message) return String(d.message);
+  }
+  return null;
+}
+
 async function parseError(res: Response): Promise<never> {
   const text = await res.text();
+  let message: string | null = null;
   try {
-    const data = JSON.parse(text);
-    const detail = data?.detail;
-    if (typeof detail === "string") {
-      throw new Error(detail);
-    }
-    if (detail && typeof detail === "object" && detail.message) {
-      throw new Error(String(detail.message));
-    }
-  } catch (e) {
-    if (e instanceof Error && !text.startsWith("{")) {
-      throw e;
-    }
-    if (e instanceof Error && e.message && e.message !== text) {
-      throw e;
-    }
+    message = detailMessage(JSON.parse(text));
+  } catch {
+    message = null;
   }
-  throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  if (res.status === 401) {
+    message = "Reviewer token not accepted. Paste the token into the sidebar (do not retype it) and press Check.";
+  } else if (res.status === 503 && message?.toLowerCase().includes("reviewer")) {
+    message = "Review actions are not configured on this server (REVIEWER_TOKEN_HASHES is empty).";
+  } else if (res.status === 403 && text.includes("PUBLIC_DEMO_READ_ONLY")) {
+    message = "This public demo is read-only. Changes are disabled on the server.";
+  }
+  throw new ApiError(message ?? `Request failed (HTTP ${res.status})${text ? `: ${text.slice(0, 200)}` : ""}`, res.status);
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(apiUrl(url), {
+    ...init,
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
     },
-    ...init,
   });
   if (!res.ok) {
     await parseError(res);
@@ -67,19 +84,98 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-let reviewerToken = "";
+/* ---------------- Reviewer session (token kept for this browser tab only) ---------------- */
+
+const TOKEN_KEY = "auditor.reviewerToken";
+const ID_KEY = "auditor.reviewerId";
+
+export interface ReviewerState {
+  hasToken: boolean;
+  reviewerId: string | null; // set only after the server accepted the token
+}
+
+function readStorage(key: string): string {
+  try {
+    return sessionStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    if (value) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* storage unavailable: keep in memory only */
+  }
+}
+
+/** Whitespace is never part of a token; pasted tokens often carry a trailing newline. */
+function cleanToken(value: string): string {
+  return value.replace(/\s+/g, "");
+}
+
+let reviewerToken = cleanToken(readStorage(TOKEN_KEY));
+let reviewerId: string | null = readStorage(ID_KEY) || null;
+const listeners = new Set<(s: ReviewerState) => void>();
+
+function emit() {
+  const state = getReviewerState();
+  listeners.forEach((fn) => fn(state));
+}
+
+export function getReviewerState(): ReviewerState {
+  return { hasToken: reviewerToken.length > 0, reviewerId };
+}
+
+export function subscribeReviewer(fn: (s: ReviewerState) => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+export function getReviewerToken(): string {
+  return reviewerToken;
+}
 
 export function setReviewerToken(value: string) {
-  reviewerToken = value.trim();
+  const next = cleanToken(value);
+  if (next === reviewerToken) return;
+  reviewerToken = next;
+  reviewerId = null;
+  writeStorage(TOKEN_KEY, next);
+  writeStorage(ID_KEY, "");
+  emit();
+}
+
+/** Ask the server who this token belongs to. Throws ApiError (401/503) on failure. */
+export async function verifyReviewerToken(): Promise<string> {
+  if (!reviewerToken) throw new ApiError("Paste a reviewer token first.", 400);
+  const res = await requestJson<{ reviewer_id: string }>("/api/reviewer/session", {
+    headers: { Authorization: `Bearer ${reviewerToken}` },
+  });
+  reviewerId = res.reviewer_id;
+  writeStorage(ID_KEY, reviewerId);
+  emit();
+  return reviewerId;
 }
 
 function reviewRequest<T>(url: string, init: RequestInit): Promise<T> {
+  if (!reviewerToken) {
+    return Promise.reject(new ApiError("Reviewer sign-in required: paste your reviewer token in the sidebar first.", 401));
+  }
   return requestJson<T>(url, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(reviewerToken ? { Authorization: `Bearer ${reviewerToken}` } : {}),
-    },
+    headers: { Authorization: `Bearer ${reviewerToken}` },
+  }).catch((err) => {
+    if (err instanceof ApiError && err.status === 401 && reviewerId) {
+      reviewerId = null;
+      writeStorage(ID_KEY, "");
+      emit();
+    }
+    throw err;
   });
 }
 

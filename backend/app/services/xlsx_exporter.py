@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.schemas.export import ExcelParityCheckResult
 from app.services.financial_engine import exposure_amount, concentration_base, exposure_movement, build_effective_field_map, parse_decimal_safe, _pick_latest_fy_series, _pick_single, fiscal_window
-from app.services.office_bridge import get_office_bridge
+from app.services.office_bridge import office_backend_label, get_office_bridge
 from app.services.policy_engine import compute_clearance_summary, policy_clause_summary
 
 _THIN = Side(border_style="thin", color="CBD5E1")
@@ -176,6 +176,8 @@ def export_ipo_working_xlsx(
     def _display_value(ev) -> str | float:
         if not ev or ev.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
             return "[DATA UNAVAILABLE]"
+        if ev.val_status == "DERIVED":
+            return "[DERIVED — see calculated metric]"
         if ev.val_status == "CONFLICTING":
             return "[CONFLICT — REQUIRES OVERRIDE]"
         if ev.is_usable_numeric and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO", "COUNT"}:
@@ -223,7 +225,7 @@ def export_ipo_working_xlsx(
         ["Active Bid Scenario", f"v{active_scenario.scenario_ver} ({active_scenario.status})" if active_scenario else "None", active_scenario.status if active_scenario else "MISSING", "Calculated in Python Decimal (0 LLM calls)"],
         ["Reviewer Overrides (Fields / Events)", f"{unique_override_fields} field(s) / {total_override_events} event(s)", "IMMUTABLE", f"Unique overridden fields={unique_override_fields}; total override ledger events={total_override_events}; original citations preserved"],
         ["Open Exceptions Count", sum(1 for e in exceptions if e.resolution_status == "OPEN"), "MONITOR", "See 09_Exceptions tab"],
-        ["Excel COM Recalculation Parity", "PENDING_CHECK", "PENDING", "Populated below after Windows Excel COM CalculateFullRebuild"],
+        ["Formula Recalculation Parity", "PENDING_CHECK", "PENDING", f"Stamped after full recalculation in {office_backend_label(get_office_bridge(settings.OFFICE_BACKEND).name)}"],
     ]
     for offset, row_vals in enumerate(ctrl_rows, start=1):
         _write_table_row(ws0, r + offset, row_vals)
@@ -886,7 +888,7 @@ def verify_workbook_recalculation(
         # Stamp PASS status back into 00_Control and recalculate cleanly once so saved workbook shows PASS
         wb_stamp = openpyxl.load_workbook(xlsx_path)
         ws0 = wb_stamp["00_Control"]
-        ws0.cell(parity_stamp_row, 2, value=f"PASS ({len(parity_checks)} cells verified via {bridge.name})")
+        ws0.cell(parity_stamp_row, 2, value=f"PASS ({len(parity_checks)} cells verified in {office_backend_label(bridge.name)})")
         ws0.cell(parity_stamp_row, 3, value="VERIFIED_ZERO_ERRORS")
         wb_stamp.save(xlsx_path)
         wb_stamp.close()
@@ -905,7 +907,7 @@ def verify_workbook_recalculation(
                 "formula_errors": len(error_cells),
                 "all_parity_passed": all_ok,
             }),
-            reason="Windows Excel COM recalculation & Decimal read-back check",
+            reason=f"Workbook recalculated in {office_backend_label(bridge.name)}; every formula cell read back and compared with the Python Decimal value",
             version_tag=deal.active_ver,
         )
     )

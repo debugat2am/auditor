@@ -1,11 +1,15 @@
 import { StatusPill } from "../components/StatusPill";
 import { DisclaimerStrip } from "../components/DisclaimerStrip";
-import { humanLabel } from "../lib/labels";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { fieldLabel, humanLabel, unitLabel } from "../lib/labels";
+import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
+import { IDLE, InlineStatus, errorText, type InlineState } from "../components/InlineStatus";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Eye,
   FileCheck2,
   FileSearch,
@@ -15,6 +19,7 @@ import {
 import { apiClient, apiUrl } from "../api/client";
 import type { CaseTab } from "../components/Layout";
 import { FieldRereadActions } from "../components/FieldRereadActions";
+import { PageStepper } from "../components/PageStepper";
 import { FinancialAnalysisView } from "../components/FinancialAnalysisView";
 import { Phase4Panel } from "../components/Phase4Panel";
 import { PolicyReviewView } from "../components/PolicyReviewView";
@@ -34,6 +39,8 @@ import type {
 
 interface CaseDetailProps {
   readOnly: boolean;
+  /** Active LLM mode from /api/health ("offline" disables the vision fallback button). */
+  llmMode?: string | null;
   detail: CaseDetail;
   activeTab: CaseTab;
   onTabChange: (tab: CaseTab) => void;
@@ -93,14 +100,20 @@ const DOMAIN_LABELS: Record<string, string> = {
   anchor_book: "Domain 8 · Anchor Book",
 };
 
-function fieldStatusClass(valStatus: string): string {
-  if (valStatus === "EXTRACTED" || valStatus === "OVERRIDDEN") return "pill pill-dark";
-  if (valStatus === "MISSING_CRITICAL" || valStatus === "CONFLICTING") return "pill pill-err";
-  return "pill pill-warn";
+const OVERRIDE_UNITS = ["INR", "INR_CRORE", "INR_MILLION", "INR_LAKH", "SHARES", "PERCENT", "RATIO", "COUNT", "DATE", "TEXT", "ENUM"];
+
+const FIELD_STATUS_OPTIONS = [
+  "EXTRACTED", "OVERRIDDEN", "DERIVED", "CONFLICTING", "NEEDS_REVIEW", "MISSING_CRITICAL", "MISSING_NON_CRITICAL",
+];
+
+function periodLabel(period: string, basis: string): string {
+  const p = period === "IPO_OFFER" ? "Offer" : period.replace(/_/g, " ");
+  return basis && basis !== "NOT_APPLICABLE" ? `${p} · ${humanLabel(basis)}` : p;
 }
 
 export function CaseDetailView({
   readOnly,
+  llmMode = null,
   detail,
   activeTab,
   onTabChange,
@@ -141,6 +154,19 @@ export function CaseDetailView({
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
+  const [ovStatus, setOvStatus] = useState<InlineState>(IDLE);
+  const [acceptStatus, setAcceptStatus] = useState<InlineState>(IDLE);
+  const [queueOpen, setQueueOpen] = useState(true);
+  const [scrollToFieldId, setScrollToFieldId] = useState<string | null>(null);
+  const reviewer = useReviewer();
+  const reviewBlock = reviewerBlockReason(reviewer, readOnly);
+  const fieldRowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
+
+  // Page-level banners belong to the step that raised them: clear them when the step changes.
+  useEffect(() => {
+    setActionMsg(null);
+    setActionErr(null);
+  }, [activeTab]);
 
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -242,7 +268,8 @@ export function CaseDetailView({
     setBusyMsg(null);
     setUploadFiles([]);
     setSupersedesId("");
-    setActionMsg(`Batch ingestion finished: ${okCount} indexed, ${errCount} skipped/errored.`);
+    setQueueOpen(errCount > 0);
+    setActionMsg(`Upload finished: ${okCount} indexed${errCount ? `, ${errCount} skipped or failed (see queue)` : ""}.`);
     await loadWorkspaceData();
     onRefreshCase();
   };
@@ -312,17 +339,22 @@ export function CaseDetailView({
     setOvUnit(f.override_unit ?? f.raw_unit ?? f.norm_unit ?? "TEXT");
     setOvSrc(f.doc_name ? `${f.doc_type}:${f.doc_name} (p.${f.pdf_page_index ?? 1})` : "REVIEWER_MANUAL_OVERRIDE");
     setOvReason("");
+    setOvStatus(IDLE);
+    setAcceptStatus(IDLE);
   };
 
   const handleSubmitOverride = async (e: FormEvent) => {
     e.preventDefault();
     if (readOnly) return;
     if (!selectedField || !ovValue.trim() || ovReason.trim().length < 3) {
-      setActionErr("Provide revised value and mandatory rationale (min 3 characters).");
+      setOvStatus({ kind: "error", text: "Enter the revised value and a rationale (at least 3 characters)." });
       return;
     }
-    setActionErr(null);
-    setBusyMsg(`Saving override for ${selectedField.field_name} & recalculating metrics...`);
+    if (reviewBlock) {
+      setOvStatus({ kind: "error", text: reviewBlock });
+      return;
+    }
+    setOvStatus({ kind: "busy", text: "Saving override and recalculating metrics and policy checks…" });
     try {
       await apiClient.submitFieldOverride(detail.deal_id, {
         field_id: selectedField.field_id,
@@ -331,16 +363,12 @@ export function CaseDetailView({
         selected_src: ovSrc,
         reason: ovReason.trim(),
       });
-      setActionMsg(
-        `Override logged on ${selectedField.field_name}: original value & page citation preserved; metrics & policy checks recalculated.`
-      );
+      setOvStatus({ kind: "ok", text: `Override saved for ${fieldLabel(selectedField.field_name)}. Original value and citation kept; metrics and policy checks recalculated.` });
       setOvReason("");
       await loadWorkspaceData();
       onRefreshCase();
     } catch (err) {
-      setActionErr(err instanceof Error ? err.message : "Override submission failed.");
-    } finally {
-      setBusyMsg(null);
+      setOvStatus({ kind: "error", text: errorText(err, "Override could not be saved.") });
     }
   };
 
@@ -350,20 +378,21 @@ export function CaseDetailView({
       (ex) => ex.linked_entity_id === selectedField.field_id && ex.resolution_status === "OPEN"
     );
     if (!openExc) return;
-    setActionErr(null);
-    setBusyMsg(`Confirming inspected evidence for ${selectedField.field_name}...`);
+    if (reviewBlock) {
+      setAcceptStatus({ kind: "error", text: reviewBlock });
+      return;
+    }
+    setAcceptStatus({ kind: "busy", text: "Recording verification…" });
     try {
       await apiClient.resolveException(detail.deal_id, openExc.exception_id, {
         resolution_status: "RESOLVED",
         reason: acceptReason.trim() || "Verified source quote and PNG crop evidence.",
       });
-      setActionMsg(`Inspected evidence verified & exception ${openExc.exception_id} resolved cleanly.`);
+      setAcceptStatus({ kind: "ok", text: "Evidence verified and the exception is resolved." });
       await loadWorkspaceData();
       onRefreshCase();
     } catch (err) {
-      setActionErr(err instanceof Error ? err.message : "Failed to confirm evidence.");
-    } finally {
-      setBusyMsg(null);
+      setAcceptStatus({ kind: "error", text: errorText(err, "Could not record the verification.") });
     }
   };
 
@@ -389,7 +418,27 @@ export function CaseDetailView({
     );
   }, [visibleFields]);
 
-  const domains = Array.from(new Set(fields.map((f) => f.domain)));
+  const domains = Array.from(new Set(fields.map((f) => f.domain))).sort(
+    (a, b) => (DOMAIN_ORDER.indexOf(a) === -1 ? 99 : DOMAIN_ORDER.indexOf(a)) - (DOMAIN_ORDER.indexOf(b) === -1 ? 99 : DOMAIN_ORDER.indexOf(b))
+  );
+
+  // Keep the inspector in step with the table: a field hidden by the filters is no longer "selected".
+  useEffect(() => {
+    if (selectedField && !visibleFields.some((f) => f.field_id === selectedField.field_id)) {
+      setSelectedField(null);
+    }
+  }, [visibleFields, selectedField]);
+
+  // "Inspect evidence" from another step: bring the row into view and highlight it.
+  useEffect(() => {
+    if (!scrollToFieldId || activeTab !== "extraction") return;
+    const row = fieldRowRefs.current[scrollToFieldId];
+    if (row) {
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.focus({ preventScroll: true });
+      setScrollToFieldId(null);
+    }
+  });
   const currentPage =
     selectedDocDetail?.pages.find((p) => p.pdf_page_index === activePageIdx) ??
     selectedDocDetail?.pages[0] ??
@@ -405,6 +454,12 @@ export function CaseDetailView({
     : undefined;
 
   const openCritical = exceptions.filter((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL");
+  // A case with no documents has nothing to evaluate: never show a policy verdict for it.
+  const gateCode = docs.length === 0 ? "PENDING_INTAKE" : (phase3Summary?.overall_clearance_status ?? detail.policy_gate_status);
+  const priceBandCap = (() => {
+    const f = fields.find((x) => x.field_name === "price_band_cap" && (x.override_value ?? x.raw_value));
+    return f ? (f.override_value ?? f.raw_value ?? "").replace(/[^0-9.]/g, "") : "";
+  })();
   const tests = phase3Summary?.compliance_tests ?? [];
   const policyState: "done" | "blocked" | "review" | "pending" =
     tests.length === 0
@@ -431,15 +486,20 @@ export function CaseDetailView({
                 : { text: "Deliverables generated. Route for human approval.", cta: "Open audit trail", tab: "audit" };
 
   // Evidence inspector opens on the first CRITICAL item's crop by default.
+  // Only fields currently visible in the table are candidates, so this never fights the filter sync.
+  const autoSelectDone = useRef(false);
   useEffect(() => {
-    if (selectedField || fields.length === 0) return;
-    const crit = exceptions.find((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL" && fields.some((f) => f.field_id === e.linked_entity_id && f.doc_id));
+    if (autoSelectDone.current || selectedField || visibleFields.length === 0) return;
+    const crit = exceptions.find((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL" && visibleFields.some((f) => f.field_id === e.linked_entity_id && f.doc_id));
     const target =
-      (crit && fields.find((f) => f.field_id === crit.linked_entity_id)) ??
-      fields.find((f) => f.doc_id && f.pdf_page_index != null);
-    if (target) handleSelectField(target);
+      (crit && visibleFields.find((f) => f.field_id === crit.linked_entity_id)) ??
+      visibleFields.find((f) => f.doc_id && f.pdf_page_index != null);
+    if (target) {
+      autoSelectDone.current = true;
+      handleSelectField(target);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fields, exceptions]);
+  }, [visibleFields, exceptions]);
 
   return (
     <div>
@@ -450,10 +510,17 @@ export function CaseDetailView({
             <StatusPill code={detail.status} />
             {detail.is_synthetic_demo && <span className="pill pill-warn">SYNTHETIC DEMO ONLY</span>}
           </div>
-          <p className="page-subtitle mono">
-            {detail.deal_id} · {detail.segment} · {detail.offer_type} · Cut-Off: {detail.appraisal_as_of_date} · Docs:{" "}
-            {docs.length} · Ver: {detail.active_ver} · Gate: {humanLabel(phase3Summary?.overall_clearance_status ?? detail.policy_gate_status)}
-          </p>
+          <div className="case-meta">
+            <span title="Case ID" className="mono">{detail.deal_id}</span>
+            <span>{humanLabel(detail.segment)}</span>
+            <span title={detail.offer_type}>
+              {detail.offer_type === "UNKNOWN" ? (fields.length ? "Offer structure not found in filings" : "Offer structure: after extraction") : humanLabel(detail.offer_type)}
+            </span>
+            <span>Cut-off {detail.appraisal_as_of_date}</span>
+            <span>{docs.length} document{docs.length === 1 ? "" : "s"}</span>
+            <span>Version {detail.active_ver}</span>
+            <StatusPill code={gateCode} />
+          </div>
         </div>
         <button type="button" className="btn" onClick={onBack}>
           <ArrowLeft size={14} />
@@ -477,7 +544,7 @@ export function CaseDetailView({
               <div>
                 <div className="card-title">Deal status</div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center", margin: "6px 0", flexWrap: "wrap" }}>
-                  <StatusPill code={phase3Summary?.overall_clearance_status ?? detail.policy_gate_status} />
+                  <StatusPill code={gateCode} />
                   <span className="pill pill-err" style={openCritical.length === 0 ? { background: "#fff", color: "var(--au-purple)", borderColor: "var(--au-purple)" } : undefined}>
                     {openCritical.length} open critical item{openCritical.length === 1 ? "" : "s"}
                   </span>
@@ -494,44 +561,44 @@ export function CaseDetailView({
 
           <div className="grid-3">
             <div className="card" style={{ marginBottom: 0 }}>
-              <div className="card-title">Appraisal Cut-Off &amp; Ownership</div>
+              <div className="card-title">Cut-off &amp; ownership</div>
               <div className="stat-value mono" style={{ fontSize: "1rem" }}>
                 {detail.prepared_by}
               </div>
               <div className="stat-detail">
-                As-Of Date: <span className="mono">{detail.appraisal_as_of_date}</span>
+                Cut-off date: <span className="mono">{detail.appraisal_as_of_date}</span>
                 <br />
-                Approved By: {detail.approved_by ?? "Pending Human Approval"}
+                Approved by: {detail.approved_by ?? "Pending human approval"}
               </div>
             </div>
 
             <div className="card" style={{ marginBottom: 0 }}>
-              <div className="card-title">Document &amp; Extraction Coverage</div>
+              <div className="card-title">Documents &amp; evidence</div>
               <div className="stat-value tabular">
-                {docs.length} Docs · {coverage ? `${coverage.populated_catalog_fields}/${coverage.total_catalog_fields}` : "0"} Fields
+                {docs.length} docs · {coverage ? `${coverage.populated_catalog_fields} of ${coverage.total_catalog_fields}` : "0"} fields
               </div>
               <div className="stat-detail">
-                Cited: <strong className="mono">{coverage?.cited_pct ?? 0}%</strong> · Local-Only:{" "}
+                With page + quote: <strong className="mono">{coverage?.cited_pct ?? 0}%</strong> · Kept local (never sent to AI):{" "}
                 <span className="mono">{docs.filter((d) => d.local_only_isolated).length}</span>
               </div>
             </div>
 
             <div className="card" style={{ marginBottom: 0 }}>
-              <div className="card-title">Policy Gate &amp; Deliverables</div>
+              <div className="card-title">Policy gate &amp; deliverables</div>
               <div className="stat-value" style={{ fontSize: "0.9375rem" }}>
-                <StatusPill code={phase3Summary?.overall_clearance_status ?? detail.policy_gate_status} />
+                <StatusPill code={gateCode} />
               </div>
               <div className="stat-detail">
-                Open Exceptions: <span className="mono">{exceptions.filter((e) => e.resolution_status === "OPEN").length}</span> ·
-                Exports: <span className="mono">{exportBundle ? `${exportBundle.artifacts.length} files` : "Not Run"}</span>
+                Open exceptions: <span className="mono">{exceptions.filter((e) => e.resolution_status === "OPEN").length}</span> ·
+                Deliverables: <span className="mono">{exportBundle ? `${exportBundle.artifacts.length} files` : "not generated"}</span>
               </div>
             </div>
           </div>
 
           <div className="card" style={{ marginTop: 18 }}>
             <div className="card-header">
-              <h2 className="card-title">End-to-End Appraisal Workflow Tracker</h2>
-              <span className="pill">Click any stage to open</span>
+              <h2 className="card-title">Appraisal workflow</h2>
+              <span className="stat-detail">Select a step to open it</span>
             </div>
             <div className="step-grid" style={{ marginBottom: 0 }}>
               {[
@@ -539,42 +606,42 @@ export function CaseDetailView({
                   tab: "vault" as CaseTab,
                   step: "Step 02 · Documents",
                   state: docs.length > 0 ? "done" : "pending",
-                  statusText: docs.length > 0 ? `${docs.length} indexed` : "Upload PDFs",
+                  statusText: docs.length > 0 ? `${docs.length} indexed` : "Upload filings",
                 },
                 {
                   tab: "extraction" as CaseTab,
                   step: "Step 03 · Extraction & Evidence",
                   state: fields.length === 0 ? "pending" : openCritical.length > 0 ? "blocked" : "done",
-                  statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} populated · ${exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length} conflicts` : "Run Extraction",
+                  statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} fields cited · ${exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length} conflicts` : "Run extraction",
                 },
                 {
                   tab: "financials" as CaseTab,
                   step: "Step 04 · Financial Analysis",
                   state: (phase3Summary?.metrics.length ?? 0) > 0 ? "done" : "pending",
-                  statusText: `${phase3Summary?.metrics.length ?? 0} Decimal metrics`,
+                  statusText: (phase3Summary?.metrics.length ?? 0) > 0 ? `${phase3Summary?.metrics.length} calculated metrics` : "Runs after extraction",
                 },
                 {
                   tab: "policy" as CaseTab,
                   step: "Step 05 · Policy Checks",
                   state: policyState,
-                  statusText: humanLabel(phase3Summary?.overall_clearance_status ?? "Pending"),
+                  statusText: docs.length === 0 ? "Waiting for documents" : humanLabel(phase3Summary?.overall_clearance_status ?? "NOT_EVALUATED"),
                 },
                 {
                   tab: "scenarios" as CaseTab,
                   step: "Step 06 · Scenarios",
                   state: (phase3Summary?.scenarios.length ?? 0) > 0 ? "done" : "pending",
-                  statusText: phase3Summary?.active_scenario ? `v${phase3Summary.active_scenario.scenario_ver} (${phase3Summary.active_scenario.status})` : "No Scenario",
+                  statusText: phase3Summary?.active_scenario ? `v${phase3Summary.active_scenario.scenario_ver} · ${humanLabel(phase3Summary.active_scenario.status)}` : "No scenario yet",
                 },
                 {
                   tab: "exports" as CaseTab,
                   step: "Step 07 · Reports & Exports",
                   state: exportBundle ? "done" : "pending",
-                  statusText: exportBundle ? `${exportBundle.artifacts.length} deliverables` : "Generate Bundle",
+                  statusText: exportBundle ? `${exportBundle.artifacts.length} deliverables` : "Not generated",
                 },
                 {
                   tab: "audit" as CaseTab,
-                  step: "Step 08 · Review & Audit",
-                  state: auditEvents.length > 0 ? "done" : "pending",
+                  step: "Step 08 · Audit Trail",
+                  state: auditEvents.length > 1 ? "done" : "pending",
                   statusText: `${auditEvents.length} audit events`,
                 },
               ].map((s) => (
@@ -619,12 +686,12 @@ export function CaseDetailView({
               )}
             </div>
 
-            <p className="stat-detail">Exposure slides stay local. Editable text and tables appear in the preview. Review percentage limits separately from rupee balances.</p>
+            <p className="stat-detail">Upload the RHP, price-band ad and exchange notice, plus the bank's policy and exposure files. Internal policy and exposure files are read on this machine only and never sent to an AI service.</p>
             <form onSubmit={handleUploadSubmit}>
               <div className="form-grid">
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-file">
-                    Documents · PDF, PNG, JPG, CSV, TXT, XLSX or exposure PPTX
+                    Files (PDF, PNG, JPG, CSV, TXT, XLSX, PPTX)
                   </label>
                   <input
                     id="doc-file"
@@ -644,7 +711,7 @@ export function CaseDetailView({
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-type">
-                    UC2 Source Classification (6-Tier Precedence)
+                    Document type
                   </label>
                   <select
                     id="doc-type"
@@ -654,7 +721,7 @@ export function CaseDetailView({
                   >
                     {DOC_TYPE_OPTIONS.map((t) => (
                       <option key={t} value={t}>
-                        {t}
+                        {humanLabel(t)}
                       </option>
                     ))}
                   </select>
@@ -662,7 +729,7 @@ export function CaseDetailView({
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-conf">
-                    Confidentiality Boundary
+                    Confidentiality
                   </label>
                   <select
                     id="doc-conf"
@@ -672,7 +739,7 @@ export function CaseDetailView({
                   >
                     {CONF_OPTIONS.map((c) => (
                       <option key={c} value={c}>
-                        {c}
+                        {humanLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -680,7 +747,7 @@ export function CaseDetailView({
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-date">
-                    Document / Snapshot Version Date
+                    Document date
                   </label>
                   <input
                     id="doc-date"
@@ -693,7 +760,7 @@ export function CaseDetailView({
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-owner">
-                    Source Owner / Provenance
+                    Uploaded by
                   </label>
                   <input
                     id="doc-owner"
@@ -706,7 +773,7 @@ export function CaseDetailView({
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="doc-supersedes">
-                    Supersedes Existing Active Document (Single-File Revision)
+                    Replaces an earlier version (single file only)
                   </label>
                   <select
                     id="doc-supersedes"
@@ -714,12 +781,12 @@ export function CaseDetailView({
                     value={supersedesId}
                     onChange={(e) => setSupersedesId(e.target.value)}
                   >
-                    <option value="">None (New Upload)</option>
+                    <option value="">None: new document</option>
                     {docs
                       .filter((d) => d.is_active)
                       .map((d) => (
                         <option key={d.doc_id} value={d.doc_id}>
-                          {d.doc_id} · {d.file_name} ({d.doc_type})
+                          {d.file_name} ({humanLabel(d.doc_type)})
                         </option>
                       ))}
                   </select>
@@ -732,29 +799,40 @@ export function CaseDetailView({
                       checked={allowOcr}
                       onChange={(e) => setAllowOcr(e.target.checked)}
                     />
-                    <span>Enable local RapidOCR on scanned / image pages (&lt; 40 digital characters/page)</span>
+                    <span>Read scanned pages with local OCR (pages with almost no digital text)</span>
                   </label>
                 </div>
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-                <button type="submit" className="btn btn-primary" disabled={readOnly || Boolean(busyMsg)}>
+                <button type="submit" className="btn btn-primary" disabled={readOnly || Boolean(busyMsg) || uploadFiles.length === 0}
+                  title={uploadFiles.length === 0 ? "Choose one or more files first" : undefined}>
                   <Upload size={14} />
-                  <span>Upload &amp; Index {uploadFiles.length > 1 ? `${uploadFiles.length} Files` : "Document"}</span>
+                  <span>Upload &amp; index {uploadFiles.length > 1 ? `${uploadFiles.length} files` : "document"}</span>
                 </button>
               </div>
             </form>
 
-            {batchQueue.length > 0 && (
+            {batchQueue.length > 0 && !queueOpen && (
+              <button type="button" className="btn btn-ghost" style={{ marginTop: 10 }} onClick={() => setQueueOpen(true)}>
+                <ChevronRight size={13} /> Upload log ({batchQueue.filter((b) => b.status === "INDEXED").length} of {batchQueue.length} indexed)
+              </button>
+            )}
+            {batchQueue.length > 0 && queueOpen && (
               <div className="table-wrap" style={{ marginTop: 14 }}>
+                {batchQueue.every((b) => b.status !== "QUEUED" && b.status !== "UPLOADING") && (
+                  <button type="button" className="btn btn-ghost" style={{ margin: "0 0 6px" }} onClick={() => setQueueOpen(false)}>
+                    <ChevronDown size={13} /> Hide upload log
+                  </button>
+                )}
                 <table>
                   <thead>
                     <tr>
-                      <th>Queued File</th>
+                      <th>File</th>
                       <th>Size</th>
-                      <th>Ingestion Status</th>
-                      <th>SHA-256 Prefix</th>
-                      <th>Details / Warnings / Errors</th>
+                      <th>Status</th>
+                      <th>Fingerprint</th>
+                      <th>Result</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -772,7 +850,7 @@ export function CaseDetailView({
                                   : "pill-warn"
                             }`}
                           >
-                            {item.status}
+                            {humanLabel(item.status)}
                           </span>
                         </td>
                         <td className="mono">{item.sha256Prefix ?? "—"}</td>
@@ -787,7 +865,7 @@ export function CaseDetailView({
 
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title">Indexed Documents &amp; SHA-256 Provenance ({docs.length})</h2>
+              <h2 className="card-title">Indexed documents ({docs.length})</h2>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -796,26 +874,27 @@ export function CaseDetailView({
                   void handleRunExtraction();
                 }}
                 disabled={readOnly || docs.length === 0 || Boolean(busyMsg)}
+                title={docs.length === 0 ? "Upload at least one document first" : undefined}
               >
                 <Play size={14} />
-                <span>Run Cited Extraction</span>
+                <span>Run cited extraction</span>
               </button>
             </div>
 
             {docs.length === 0 ? (
               <div className="banner" style={{ marginBottom: 0 }}>
-                No documents uploaded yet. Select PDF/CSV/image files above{detail.is_synthetic_demo ? " or click Load demo documents" : ""}.
+                No documents yet. Choose files above{detail.is_synthetic_demo ? " or press Load demo documents" : ""}, then run cited extraction.
               </div>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Doc ID &amp; File</th>
-                      <th>Type &amp; Tier</th>
+                      <th>Document</th>
+                      <th>Type</th>
                       <th>Confidentiality</th>
-                      <th>SHA-256 Checksum</th>
-                      <th>Pages (Dig/OCR)</th>
+                      <th>SHA-256</th>
+                      <th>Pages (digital / OCR)</th>
                       <th>Date</th>
                       <th>Status</th>
                       <th />
@@ -825,8 +904,8 @@ export function CaseDetailView({
                     {docs.map((d) => (
                       <tr key={d.doc_id} style={{ opacity: d.is_active ? 1 : 0.6 }}>
                         <td>
-                          <div className="mono" style={{ fontSize: "0.6875rem" }}>{d.doc_id}</div>
                           <strong>{d.file_name}</strong>
+                          <div className="mono subtle-id">{d.doc_id}</div>
                           {d.is_synthetic_doc && (
                             <span className="pill pill-warn" style={{ marginLeft: 6 }}>
                               SYNTHETIC
@@ -839,31 +918,24 @@ export function CaseDetailView({
                           )}
                         </td>
                         <td>
-                          <span className="pill">{d.doc_type}</span>
-                          <div style={{ fontSize: "0.6875rem", marginTop: 4 }} className="mono">
-                            Tier {d.source_tier}
-                          </div>
+                          <span title={d.doc_type}>{humanLabel(d.doc_type)}</span>
+                          <div className="subtle-id">Source tier {d.source_tier}</div>
                         </td>
                         <td>
                           <span className={`pill ${d.local_only_isolated ? "pill-dark" : ""}`}>
-                            {d.confidentiality}
+                            {humanLabel(d.confidentiality)}
                           </span>
-                          {d.local_only_isolated && (
-                            <div style={{ fontSize: "0.6875rem", color: "#09090b", marginTop: 3 }}>
-                              100% Local Only (No LLM)
-                            </div>
-                          )}
                         </td>
                         <td className="mono" style={{ fontSize: "0.6875rem" }} title={d.sha256}>
                           {d.sha256.slice(0, 16)}…
                         </td>
                         <td className="mono tabular">
-                          {d.page_count} ({d.digital_pages_count}/{d.ocr_pages_count})
+                          {d.page_count} ({d.digital_pages_count} / {d.ocr_pages_count})
                         </td>
                         <td className="mono">{d.version_dt ?? "—"}</td>
                         <td>
                           <span className={`pill ${d.is_active ? "pill-dark" : "pill-warn"}`}>
-                            {d.is_active ? "ACTIVE" : "SUPERSEDED"}
+                            {d.is_active ? "Active" : "Superseded"}
                           </span>
                         </td>
                         <td style={{ textAlign: "right" }}>
@@ -873,7 +945,7 @@ export function CaseDetailView({
                             onClick={() => void handleInspectDoc(d.doc_id)}
                           >
                             <Eye size={13} />
-                            <span>Inspect Pages</span>
+                            <span>View pages</span>
                           </button>
                         </td>
                       </tr>
@@ -888,21 +960,13 @@ export function CaseDetailView({
             <div className="card">
               <div className="card-header" style={{ flexWrap: "wrap", gap: 8 }}>
                 <h2 className="card-title">
-                  Page Index &amp; OCR Viewer: {selectedDocDetail.file_name} ({selectedDocDetail.pages.length} pp.)
+                  {selectedDocDetail.file_name} · {selectedDocDetail.pages.length} pages
                 </h2>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {selectedDocDetail.pages.map((p) => (
-                    <button
-                      key={p.page_id}
-                      type="button"
-                      className={`btn ${activePageIdx === p.pdf_page_index ? "btn-primary" : ""}`}
-                      onClick={() => setActivePageIdx(p.pdf_page_index)}
-                    >
-                      Page {p.pdf_page_index}
-                      {p.printed_page_label ? ` / Pr.${p.printed_page_label}` : ""}
-                    </button>
-                  ))}
-                </div>
+                <PageStepper
+                  current={activePageIdx}
+                  total={selectedDocDetail.pages.length}
+                  onChange={setActivePageIdx}
+                />
               </div>
 
               {currentPage && (
@@ -910,13 +974,12 @@ export function CaseDetailView({
                   <div>
                     <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
                       <span className="pill">
-                        [{selectedDocDetail.doc_type}, Page {currentPage.pdf_page_index} / Pr. p.{" "}
-                        {currentPage.printed_page_label ?? "N/A"}]
+                        PDF page {currentPage.pdf_page_index}{currentPage.printed_page_label ? ` · printed p. ${currentPage.printed_page_label}` : ""}
                       </span>
                       <span className={`pill ${currentPage.ocr_used ? "pill-dark" : ""}`}>
                         {currentPage.ocr_used
-                          ? `RapidOCR (${((currentPage.ocr_conf ?? 0) * 100).toFixed(1)}%)`
-                          : "Digital Text"}
+                          ? `OCR (${((currentPage.ocr_conf ?? 0) * 100).toFixed(1)}% confidence)`
+                          : "Digital text"}
                       </span>
                       <span className="pill">Tables: {currentPage.tables_count}</span>
                     </div>
@@ -925,7 +988,7 @@ export function CaseDetailView({
                     </div>
                   </div>
                   <div>
-                    <div className="form-label">Rendered Source Page Preview</div>
+                    <div className="form-label">Page image</div>
                     {currentPage.png_url ? (
                       <div className="crop-frame">
                         <img
@@ -947,18 +1010,19 @@ export function CaseDetailView({
       {activeTab === "extraction" && (
         <div>
           <DisclaimerStrip id="case-extraction">
-            <strong>Field catalog:</strong> {coverage?.catalog_reconciliation_notice ?? "Source fields follow the detailed data dictionary."} Missing fields stay flagged [DATA UNAVAILABLE]; conflicts need an explicit reviewer choice; every override keeps the original evidence.
+            Every value carries its source page and quote. Missing fields stay flagged{" "}
+            <strong>[DATA UNAVAILABLE]</strong>; conflicts need an explicit reviewer choice; every override keeps the original evidence.
           </DisclaimerStrip>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
-            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="toolbar">
+            <div className="row-gap">
               <select
                 className="select"
                 aria-label="Filter by domain"
                 value={domainFilter}
                 onChange={(e) => setDomainFilter(e.target.value)}
               >
-                <option value="ALL">All 8 Domains ({fields.length})</option>
+                <option value="ALL">All domains ({fields.length} fields)</option>
                 {domains.map((dom) => (
                   <option key={dom} value={dom}>
                     {DOMAIN_LABELS[dom] ?? dom}
@@ -972,13 +1036,12 @@ export function CaseDetailView({
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
-                <option value="ALL">All Statuses</option>
-                <option value="EXTRACTED">EXTRACTED</option>
-                <option value="OVERRIDDEN">OVERRIDDEN</option>
-                <option value="CONFLICTING">CONFLICTING</option>
-                <option value="NEEDS_REVIEW">NEEDS_REVIEW (&lt;0.85)</option>
-                <option value="MISSING_CRITICAL">MISSING_CRITICAL</option>
-                <option value="MISSING_NON_CRITICAL">MISSING_NON_CRITICAL</option>
+                <option value="ALL">All statuses</option>
+                {FIELD_STATUS_OPTIONS.map((st) => (
+                  <option key={st} value={st}>
+                    {humanLabel(st)}
+                  </option>
+                ))}
               </select>
 
               <label className="checkbox-row">
@@ -987,7 +1050,7 @@ export function CaseDetailView({
                   checked={includeMissing}
                   onChange={(e) => setIncludeMissing(e.target.checked)}
                 />
-                <span>Include [DATA UNAVAILABLE] Slots</span>
+                <span>Show missing fields</span>
               </label>
             </div>
 
@@ -996,40 +1059,42 @@ export function CaseDetailView({
               className="btn btn-primary"
               onClick={() => void handleRunExtraction()}
               disabled={readOnly || docs.length === 0 || Boolean(busyMsg)}
+              title={docs.length === 0 ? "Upload documents in step 02 first" : undefined}
             >
               <FileSearch size={14} />
-              <span>Run Cited Extraction</span>
+              <span>{fields.length ? "Re-run cited extraction" : "Run cited extraction"}</span>
             </button>
           </div>
 
           {coverage && (
             <div className="grid-3">
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-title">Catalog Populated &amp; Cited</div>
+                <div className="card-title">Fields populated with citations</div>
                 <div className="stat-value tabular">
-                  {coverage.populated_catalog_fields} / {coverage.total_catalog_fields} ({coverage.populated_pct}%)
+                  {coverage.populated_catalog_fields} of {coverage.total_catalog_fields}{" "}
+                  <span className="stat-detail">({coverage.populated_pct}%)</span>
                 </div>
                 <div className="stat-detail">
-                  With Verified Page + Quote: <strong className="mono">{coverage.cited_pct}%</strong>
+                  With page and verbatim quote: <strong className="mono">{coverage.cited_pct}%</strong>
                 </div>
               </div>
 
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-title">Conflicts &amp; Low-Confidence Flags</div>
+                <div className="card-title">Items needing a reviewer</div>
                 <div className="stat-value tabular">
-                  {coverage.conflicting_fields_count} Conflicts · {coverage.needs_review_count} Low-Conf
+                  {coverage.conflicting_fields_count} conflicts · {coverage.needs_review_count} low confidence
                 </div>
                 <div className="stat-detail">
-                  Missing Critical: <span className="mono">{coverage.missing_critical_count}</span> · Open Exceptions:{" "}
+                  Missing critical fields: <span className="mono">{coverage.missing_critical_count}</span> · Open exceptions:{" "}
                   <span className="mono">{coverage.open_exceptions_count}</span>
                 </div>
               </div>
 
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-title">Confidentiality Boundary Log</div>
-                <div className="stat-value tabular">{coverage.local_isolated_docs_count} Local-Only Docs</div>
+                <div className="card-title">Confidentiality boundary</div>
+                <div className="stat-value tabular">{coverage.local_isolated_docs_count} documents read locally only</div>
                 <div className="stat-detail">
-                  External LLM Calls: <span className="mono">{coverage.external_llm_calls_made}</span> (Internal Policy &amp; Exposure strictly isolated)
+                  External AI calls: <span className="mono">{coverage.external_llm_calls_made}</span> (internal policy and exposure files never leave this machine)
                 </div>
               </div>
             </div>
@@ -1040,15 +1105,15 @@ export function CaseDetailView({
               <div className="card-header">
                 <h2 className="card-title">
                   <AlertTriangle size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />
-                  Detected Source Conflicts (Never Silently Resolved)
+                  Source conflicts (never resolved automatically)
                 </h2>
-                <span className="pill pill-err">Human Resolution Required</span>
+                <StatusPill code="FAIL" label="Reviewer decision required" />
               </div>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Detail &amp; Competing Source Candidates</th>
+                      <th>Conflict and competing sources</th>
                       <th>Status</th>
                       <th />
                     </tr>
@@ -1061,12 +1126,11 @@ export function CaseDetailView({
                           <td>
                             <div style={{ fontWeight: 600 }}>{e.trigger_detail}</div>
                             {e.conflict_candidates.length > 0 && (
-                              <ul style={{ margin: "6px 0 0 16px", padding: 0, fontSize: "0.75rem" }} className="mono">
+                              <ul className="candidate-list">
                                 {e.conflict_candidates.map((cand, idx) => (
                                   <li key={idx}>
-                                    [{String(cand.doc_type ?? "")} · {String(cand.doc_name ?? "")} · PDF p.
-                                    {String(cand.pdf_page_index ?? "")}]{" "}
-                                    <strong>{String(cand.raw_value ?? "")}</strong> {String(cand.raw_unit ?? "")}
+                                    <strong className="mono">{String(cand.raw_value ?? "")}</strong> {unitLabel(String(cand.raw_unit ?? ""))}
+                                    {" — "}{humanLabel(String(cand.doc_type ?? ""))}, {String(cand.doc_name ?? "")}, PDF p.{String(cand.pdf_page_index ?? "")}
                                   </li>
                                 ))}
                               </ul>
@@ -1081,10 +1145,15 @@ export function CaseDetailView({
                               className="btn"
                               onClick={() => {
                                 const target = fields.find((f) => f.field_id === e.linked_entity_id);
-                                if (target) handleSelectField(target);
+                                if (target) {
+                                  setDomainFilter("ALL");
+                                  setStatusFilter("ALL");
+                                  handleSelectField(target);
+                                  setScrollToFieldId(target.field_id);
+                                }
                               }}
                             >
-                              {readOnly ? "Inspect" : "Inspect & Resolve"}
+                              {readOnly ? "Inspect" : "Inspect & resolve"}
                             </button>
                           </td>
                         </tr>
@@ -1100,7 +1169,11 @@ export function CaseDetailView({
               {groupedDomains.length === 0 ? (
                 <div className="card">
                   <div className="banner" style={{ marginBottom: 0 }}>
-                    No fields match the current filter, or extraction has not been run yet. Click <strong>Run Cited Extraction</strong>.
+                    {fields.length === 0
+                      ? docs.length === 0
+                        ? "No documents yet. Upload filings in step 02, then run cited extraction."
+                        : "Extraction has not been run yet. Press Run cited extraction."
+                      : "No fields match these filters."}
                   </div>
                 </div>
               ) : (
@@ -1112,8 +1185,8 @@ export function CaseDetailView({
                     <div key={domName} className="card" style={{ padding: 0, overflow: "hidden" }}>
                       <div className="domain-header">
                         <strong style={{ fontSize: "0.8125rem" }}>{DOMAIN_LABELS[domName] ?? domName}</strong>
-                        <span className="mono" style={{ fontSize: "0.6875rem", color: "#52525b" }}>
-                          {popCnt}/{domFields.length} populated
+                        <span className="stat-detail">
+                          {popCnt} of {domFields.length} available
                         </span>
                       </div>
                       <div className="table-wrap">
@@ -1121,8 +1194,8 @@ export function CaseDetailView({
                           <thead>
                             <tr>
                               <th>Field</th>
-                              <th>Value &amp; Unit</th>
-                              <th>Period / Citation</th>
+                              <th>Value</th>
+                              <th>Period &amp; source</th>
                               <th>Status</th>
                             </tr>
                           </thead>
@@ -1132,48 +1205,49 @@ export function CaseDetailView({
                               return (
                                 <tr
                                   key={f.field_id}
+                                  id={`field-row-${f.field_id}`}
+                                  ref={(el) => { fieldRowRefs.current[f.field_id] = el; }}
+                                  tabIndex={-1}
                                   onClick={() => handleSelectField(f)}
-                                  style={{
-                                    cursor: "pointer",
-                                    background: isSelected ? "#f4f4f5" : undefined,
-                                  }}
+                                  className={isSelected ? "row-selected" : undefined}
+                                  style={{ cursor: "pointer" }}
                                 >
-                                  <td className="mono" style={{ fontSize: "0.75rem" }}>
-                                    <button type="button" className="field-link" aria-pressed={isSelected}
+                                  <td style={{ fontSize: "0.75rem" }}>
+                                    <button type="button" className="field-link" aria-pressed={isSelected} title={f.field_name}
                                       onClick={(event) => { event.stopPropagation(); handleSelectField(f); }}>
-                                      {f.field_name}
+                                      {fieldLabel(f.field_name)}
                                     </button>
                                     {f.is_mandatory && (
-                                      <div style={{ fontSize: "0.625rem", color: "#52525b" }}>{f.missing_severity}</div>
+                                      <div className="subtle-id">{f.missing_severity === "CRITICAL" ? "Critical" : "Mandatory"}</div>
                                     )}
                                   </td>
                                   <td className="mono" style={{ fontSize: "0.75rem" }}>
                                     {f.override_value ? (
                                       <span>
-                                        <strong>{f.override_value}</strong> {f.override_unit}
-                                        <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>Orig: {f.raw_value ?? "None"}</div>
+                                        <strong>{f.override_value}</strong> {unitLabel(f.override_unit)}
+                                        <div className="subtle-id">Original: {f.raw_value ?? "none"}</div>
                                       </span>
                                     ) : f.raw_value ? (
                                       <span>
                                         <strong>{f.raw_value}</strong>{" "}
-                                        <span style={{ color: "#52525b" }}>{f.raw_unit}</span>
+                                        <span className="subtle-id">{unitLabel(f.raw_unit)}</span>
                                       </span>
+                                    ) : f.val_status === "DERIVED" ? (
+                                      <span className="subtle-id">Derived: see Financial Analysis</span>
                                     ) : (
-                                      <span style={{ color: "#3f3f46", fontWeight: 600 }}>[DATA UNAVAILABLE]</span>
+                                      <span className="data-unavailable">[DATA UNAVAILABLE]</span>
                                     )}
                                   </td>
-                                  <td style={{ fontSize: "0.6875rem" }} className="mono">
-                                    <div>
-                                      {f.period} · {f.acct_basis}
-                                    </div>
+                                  <td style={{ fontSize: "0.6875rem" }}>
+                                    <div>{periodLabel(f.period, f.acct_basis)}</div>
                                     {f.doc_name && (
-                                      <div style={{ color: "#52525b" }}>
-                                        {f.doc_name} (p.{f.pdf_page_index})
+                                      <div className="subtle-id">
+                                        {f.doc_name} · p.{f.pdf_page_index}
                                       </div>
                                     )}
                                   </td>
                                   <td>
-                                    <span className={fieldStatusClass(f.val_status)}>{f.val_status}</span>
+                                    <StatusPill code={f.val_status} />
                                   </td>
                                 </tr>
                               );
@@ -1187,46 +1261,54 @@ export function CaseDetailView({
               )}
             </div>
 
-            <div className="card" style={{ position: "sticky", top: 16 }}>
+            <div className="card inspector">
               <div className="card-header">
-                <h2 className="card-title">Evidence Inspector &amp; Manual Override</h2>
-                <span className="pill">Quote + Crop Verification</span>
+                <h2 className="card-title">Evidence inspector</h2>
               </div>
               {!selectedField ? (
                 <div className="banner" style={{ marginBottom: 0 }}>
-                  Select any field row on the left to inspect its source document, PDF page number, verbatim supporting quote, PNG crop, and submit verified acceptance or manual override with rationale.
+                  Select a field on the left to see its source document, page, verbatim quote and cropped evidence, and to record a reviewer decision.
                 </div>
               ) : (
                 <div style={{ fontSize: "0.8125rem" }}>
                   <div style={{ marginBottom: 10 }}>
-                    <div className="mono" style={{ fontSize: "0.9375rem", fontWeight: 700 }}>
-                      {selectedField.field_name}
+                    <div style={{ fontSize: "0.9375rem", fontWeight: 700 }}>
+                      {fieldLabel(selectedField.field_name)} <StatusPill code={selectedField.val_status} />
                     </div>
-                    <div style={{ color: "#52525b", fontSize: "0.75rem" }} className="mono">
-                      Doc: {selectedField.doc_name ?? "None"} ({selectedField.doc_id ?? "—"})
-                      <br />
-                      Page: PDF p.{selectedField.pdf_page_index ?? "—"} / Pr.{" "}
-                      {selectedField.printed_page_label ?? "N/A"} · Sec: {selectedField.section_ref ?? "—"}
-                      <br />
-                      Method: {selectedField.extraction_method} · Conf:{" "}
-                      {(selectedField.confidence * 100).toFixed(1)}%
-                    </div>
+                    <div className="mono subtle-id">{selectedField.field_name}</div>
+                    {selectedField.doc_id ? (
+                      <dl className="kv">
+                        <dt>Source</dt>
+                        <dd>{selectedField.doc_name} ({humanLabel(selectedField.doc_type)})</dd>
+                        <dt>Page</dt>
+                        <dd>PDF p.{selectedField.pdf_page_index ?? "—"}{selectedField.printed_page_label ? ` · printed p.${selectedField.printed_page_label}` : ""}</dd>
+                        {selectedField.section_ref && (<><dt>Section</dt><dd>{selectedField.section_ref}</dd></>)}
+                        <dt>Read by</dt>
+                        <dd>{humanLabel(selectedField.extraction_method)} · {(selectedField.confidence * 100).toFixed(1)}% confidence</dd>
+                      </dl>
+                    ) : (
+                      <p className="stat-detail">
+                        {selectedField.val_status === "DERIVED"
+                          ? "Not printed in the filings. Satisfied by a deterministic calculation; see Financial Analysis."
+                          : `Not found in any active source document${selectedField.section_ref ? ` (expected in: ${selectedField.section_ref})` : ""}.`}
+                      </p>
+                    )}
                   </div>
 
-                  <div className="form-label" style={{ marginBottom: 4 }}>
-                    Verbatim Supporting Quote
-                  </div>
-                  <div className="quote-box">
-                    {selectedField.verbatim_quote ?? "[DATA UNAVAILABLE — Absent across active SOT documents]"}
-                  </div>
+                  {selectedField.verbatim_quote && (
+                    <>
+                      <div className="form-label" style={{ marginBottom: 4 }}>Verbatim quote</div>
+                      <div className="quote-box">{selectedField.verbatim_quote}</div>
+                    </>
+                  )}
 
                   {selectedField.crop_url && (
                     <div style={{ marginTop: 12 }}>
-                      <div className="form-label">Cropped Evidence Verification PNG</div>
+                      <div className="form-label">Cropped evidence</div>
                       <div className="crop-frame">
                         <img
                           src={apiUrl(selectedField.crop_url)}
-                          alt={`Crop for ${selectedField.field_name}`}
+                          alt={`Crop for ${fieldLabel(selectedField.field_name)}`}
                         />
                       </div>
                     </div>
@@ -1234,133 +1316,137 @@ export function CaseDetailView({
 
                   {!selectedField.crop_url && selectedField.page_png_url && (
                     <div style={{ marginTop: 12 }}>
-                      <div className="form-label">Full Source Page PNG</div>
+                      <div className="form-label">Source page</div>
                       <div className="crop-frame">
                         <img
                           src={apiUrl(selectedField.page_png_url)}
-                          alt={`Page for ${selectedField.field_name}`}
+                          alt={`Page for ${fieldLabel(selectedField.field_name)}`}
                         />
                       </div>
                     </div>
                   )}
 
-                  <FieldRereadActions
-                    readOnly={readOnly}
-                    key={selectedField.field_id}
-                    dealId={selectedField.deal_id}
-                    fieldId={selectedField.field_id}
-                    docType={selectedField.doc_type}
-                    confidentiality={selectedField.confidentiality}
-                    onLogged={() => void apiClient.getAuditEvents(detail.deal_id).then(setAuditEvents).catch(() => {})}
-                  />
+                  {selectedField.doc_id && (
+                    <FieldRereadActions
+                      readOnly={readOnly}
+                      key={selectedField.field_id}
+                      dealId={selectedField.deal_id}
+                      fieldId={selectedField.field_id}
+                      docType={selectedField.doc_type}
+                      confidentiality={selectedField.confidentiality}
+                      hasCrop={Boolean(selectedField.crop_url)}
+                      llmMode={llmMode}
+                      onLogged={() => void apiClient.getAuditEvents(detail.deal_id).then(setAuditEvents).catch(() => {})}
+                    />
+                  )}
 
                   {selectedOpenException && selectedField.val_status !== "CONFLICTING" && (
-                    <div
-                      style={{
-                        marginTop: 12,
-                        padding: 10,
-                        border: "1px solid #09090b",
-                        borderRadius: 6,
-                        background: "#f8fafc",
-                      }}
-                    >
+                    <div className="subpanel">
                       <div className="form-label" style={{ marginBottom: 6 }}>
-                        Accept &amp; Verify Inspected Evidence ({selectedOpenException.category})
+                        Confirm this evidence ({humanLabel(selectedOpenException.category)})
                       </div>
                       <input
                         className="input"
                         style={{ width: "100%", marginBottom: 8 }}
                         value={acceptReason}
+                        disabled={readOnly}
                         onChange={(e) => setAcceptReason(e.target.value)}
-                        placeholder="Verification note confirming PNG/quote matches..."
+                        placeholder="Verification note (what you checked)"
+                        aria-label="Verification note"
                       />
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={readOnly || Boolean(busyMsg)}
+                        disabled={readOnly || acceptStatus.kind === "busy"}
+                        title={reviewBlock ?? undefined}
                         onClick={() => void handleAcceptInspectedEvidence()}
                       >
                         <CheckCircle2 size={13} />
-                        <span>Accept Inspected Evidence</span>
+                        <span>Confirm evidence</span>
                       </button>
+                      <InlineStatus state={acceptStatus} />
                     </div>
                   )}
 
-                  <form
-                    onSubmit={handleSubmitOverride}
-                    style={{
-                      marginTop: 14,
-                      paddingTop: 12,
-                      borderTop: "1px solid #e4e4e7",
-                    }}
-                  >
-                    <div className="form-label" style={{ marginBottom: 6 }}>
-                      Manual Override / Conflict Selection (Rationale Required)
-                    </div>
-                    {exceptions
-                      .filter(
-                        (ex) =>
-                          ex.linked_entity_id === selectedField.field_id &&
-                          ex.conflict_candidates.length > 0
-                      )
-                      .map((ex) => (
-                        <div key={ex.exception_id} style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-                          {ex.conflict_candidates.map((cand, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              className="btn"
-                              disabled={readOnly}
-                              onClick={() => {
-                                setOvValue(String(cand.raw_value ?? ""));
-                                setOvUnit(String(cand.raw_unit ?? selectedField.raw_unit ?? ""));
-                                setOvSrc(`${String(cand.doc_type)}:${String(cand.doc_name)} (p.${String(cand.pdf_page_index)})`);
-                                setOvReason(
-                                  `Selected ${String(cand.doc_type)} candidate (${String(cand.raw_value)}) after evidence crop inspection.`
-                                );
-                              }}
-                            >
-                              Pick {String(cand.doc_type)}: {String(cand.raw_value)}
-                            </button>
-                          ))}
-                        </div>
-                      ))}
+                  {!readOnly && selectedField.val_status !== "DERIVED" && (
+                    <form onSubmit={handleSubmitOverride} className="override-form">
+                      <div className="form-label" style={{ marginBottom: 6 }}>
+                        {selectedField.val_status === "CONFLICTING"
+                          ? "Choose the correct source value"
+                          : selectedField.raw_value
+                            ? "Correct this value (override)"
+                            : "Enter the value from a source document"}
+                      </div>
+                      {exceptions
+                        .filter(
+                          (ex) =>
+                            ex.linked_entity_id === selectedField.field_id &&
+                            ex.conflict_candidates.length > 0
+                        )
+                        .map((ex) => (
+                          <div key={ex.exception_id} className="row-gap" style={{ marginBottom: 8 }}>
+                            {ex.conflict_candidates.map((cand, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                className="btn"
+                                onClick={() => {
+                                  setOvValue(String(cand.raw_value ?? ""));
+                                  setOvUnit(String(cand.raw_unit ?? selectedField.raw_unit ?? ""));
+                                  setOvSrc(`${String(cand.doc_type)}:${String(cand.doc_name)} (p.${String(cand.pdf_page_index)})`);
+                                  setOvReason(
+                                    `Selected ${humanLabel(String(cand.doc_type))} value (${String(cand.raw_value)}) after checking the cropped evidence.`
+                                  );
+                                }}
+                              >
+                                Use {humanLabel(String(cand.doc_type))}: {String(cand.raw_value)}
+                              </button>
+                            ))}
+                          </div>
+                        ))}
 
-                    <div className="form-grid" style={{ gap: 8 }}>
-                      <input
-                        className="input mono"
-                        placeholder="Revised Value"
-                        value={ovValue}
-                        onChange={(e) => setOvValue(e.target.value)}
-                        required
-                      />
-                      <input
-                        className="input mono"
-                        placeholder="Unit (INR, INR_MILLION, SHARES)"
-                        value={ovUnit}
-                        onChange={(e) => setOvUnit(e.target.value)}
-                      />
-                      <input
-                        className="input mono"
-                        placeholder="Selected Source Ref"
-                        value={ovSrc}
-                        onChange={(e) => setOvSrc(e.target.value)}
-                      />
-                      <input
-                        className="input full"
-                        style={{ gridColumn: "1 / -1" }}
-                        placeholder="Mandatory Reviewer Rationale *"
-                        value={ovReason}
-                        onChange={(e) => setOvReason(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
-                      <button type="submit" className="btn btn-primary" disabled={readOnly || Boolean(busyMsg)}>
-                        Save Override &amp; Recalculate
-                      </button>
-                    </div>
-                  </form>
+                      <div className="override-grid">
+                        <label className="form-field">
+                          <span className="form-label">Revised value *</span>
+                          <input
+                            className="input mono"
+                            value={ovValue}
+                            onChange={(e) => setOvValue(e.target.value)}
+                            required
+                          />
+                        </label>
+                        <label className="form-field">
+                          <span className="form-label">Unit</span>
+                          <select className="select" value={ovUnit} onChange={(e) => setOvUnit(e.target.value)}>
+                            {Array.from(new Set([ovUnit, ...OVERRIDE_UNITS].filter(Boolean))).map((u) => (
+                              <option key={u} value={u}>{u === "TEXT" ? "Text" : `${u}${unitLabel(u) && unitLabel(u) !== u ? ` (${unitLabel(u)})` : ""}`}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="readonly-meta">
+                        <span className="form-label">Source recorded</span>
+                        <span className="mono">{ovSrc === "REVIEWER_MANUAL_OVERRIDE" ? "Reviewer entry (no document)" : ovSrc}</span>
+                      </div>
+                      <label className="form-field" style={{ marginTop: 8 }}>
+                        <span className="form-label">Rationale *</span>
+                        <input
+                          className="input"
+                          placeholder="Why this value is correct (kept in the audit trail)"
+                          value={ovReason}
+                          onChange={(e) => setOvReason(e.target.value)}
+                          required
+                        />
+                      </label>
+                      <div className="form-actions">
+                        <button type="submit" className="btn btn-primary" disabled={ovStatus.kind === "busy"} title={reviewBlock ?? undefined}>
+                          Save override &amp; recalculate
+                        </button>
+                      </div>
+                      {reviewBlock && ovStatus.kind === "idle" && <div className="reviewer-hint">{reviewBlock}</div>}
+                      <InlineStatus state={ovStatus} />
+                    </form>
+                  )}
                 </div>
               )}
             </div>
@@ -1396,6 +1482,8 @@ export function CaseDetailView({
         <ScenariosView
           readOnly={readOnly}
           dealId={detail.deal_id}
+          defaultAuthor={detail.prepared_by}
+          defaultPrice={priceBandCap}
           summary={phase3Summary}
           onReloadAll={async () => {
             await loadWorkspaceData();
@@ -1407,6 +1495,7 @@ export function CaseDetailView({
       {activeTab === "exports" && (
         <Phase4Panel
           readOnly={readOnly}
+          canGenerate={fields.length > 0}
           dealId={detail.deal_id}
           bundle={exportBundle}
           onBundleGenerated={async (b) => {
@@ -1429,7 +1518,14 @@ export function CaseDetailView({
           onJumpToExtraction={(fieldId) => {
             if (fieldId) {
               const target = fields.find((f) => f.field_id === fieldId);
-              if (target) handleSelectField(target);
+              if (target) {
+                // Clear filters so the row is visible, then scroll it into view on the Extraction step.
+                setDomainFilter("ALL");
+                setStatusFilter("ALL");
+                setIncludeMissing(true);
+                handleSelectField(target);
+                setScrollToFieldId(target.field_id);
+              }
             }
             onTabChange("extraction");
           }}

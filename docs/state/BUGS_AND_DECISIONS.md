@@ -21,6 +21,19 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 | Medium | Separate issuer, annual and overall checks use one existing exposure value. Confirm distinct utilization bases and instrument scope before relying on headroom. | `backend/app/services/policy_engine.py`, `backend/app/db/models.py` |
 | Low | The scorecard labels successful ad extraction RapidOCR on Python 3.12 without checking the actual engine. The label can become stale after configuration changes. | `backend/scripts/run_phase5_evaluation.py` |
 
+## Fixed on `fix/pre-freeze-overhaul` (16 Dec 2026)
+
+| Defect | Fix | Regression test |
+|---|---|---|
+| Clearance summary returned ready-for-approval when no policy tests existed (fail-open). | Returns `NOT_EVALUATED` with a blocker. | `test_pre_freeze_regressions.py` |
+| `.env` resolved relative to the working directory; reviewer token hashes silently missing when started elsewhere. Pasted tokens with whitespace failed with 401. | Absolute `env_file` paths; token and hash normalisation; `GET /api/reviewer/session` lets the UI verify a token. | same |
+| Successfully derived ratios stayed `MISSING_*`, inflating missing counts across layers. | `DERIVED` status, reverted if the calculation later fails. | same, `test_phase4_exports.py` |
+| Extraction audit event recorded exceptions before recalculation, contradicting the Exceptions view. | `finalize_extraction_audit` records the post-recalculation open count. | same |
+| Duplicate NOT_APPLICABLE candidate rows beside consolidated/standalone values. | `collapse_basis_duplicates`. | same |
+| Offer type stayed UNKNOWN after issue mode was extracted or overridden. | `sync_offer_type_from_fields` with audit event. | same |
+| IC Note TOC empty under LibreOffice; preview capped at 10 pages; audit reasons claimed COM on Linux. | Two-pass static TOC inside a TOC field; 60-page preview cap; `office_backend_label`. | same |
+| Naive timestamps rendered as local time in the browser. | `UtcDateTime` schema type; UI formats IST. | same |
+
 ## Deliberate choices and temporary substitutes
 
 - `backend/app/services/llm_adapter.py` uses deterministic offline responses by default. Gemini requires explicit configuration. The setting comment mentions OpenAI compatibility but the factory selects only offline or Gemini.

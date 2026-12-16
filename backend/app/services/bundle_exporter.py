@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.schemas.common import utc_iso
 from app.db.models import (
     AuditEvent,
     Deal,
@@ -300,7 +301,7 @@ def export_audit_trail_csv_and_json(
             writer.writerow([
                 ev.event_id,
                 ev.deal_id,
-                ev.ts.isoformat(),
+                utc_iso(ev.ts),
                 ev.actor_id,
                 ev.role,
                 ev.action_type,
@@ -314,6 +315,7 @@ def export_audit_trail_csv_and_json(
     payload = {
         "export_run_id": export_run_id,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "timestamp_convention": "All timestamps are UTC (ISO 8601 with +00:00). IST = UTC+05:30.",
         "deal": {
             "deal_id": deal.deal_id,
             "issuer_name": deal.issuer_name,
@@ -327,7 +329,7 @@ def export_audit_trail_csv_and_json(
         "audit_events": [
             {
                 "event_id": ev.event_id,
-                "ts": ev.ts.isoformat(),
+                "ts": utc_iso(ev.ts),
                 "actor_id": ev.actor_id,
                 "role": ev.role,
                 "action_type": ev.action_type,
@@ -353,7 +355,7 @@ def export_audit_trail_csv_and_json(
                 "reason": o.reason,
                 "user_id": o.user_id,
                 "reviewer_role": o.reviewer_role,
-                "created_at": o.created_at.isoformat(),
+                "created_at": utc_iso(o.created_at),
             }
             for o in overrides
         ],
@@ -369,7 +371,7 @@ def export_audit_trail_csv_and_json(
                 "post_cutoff_mvmt": s.post_cutoff_mvmt,
                 "status": s.status,
                 "approved_by": s.approved_by,
-                "created_at": s.created_at.isoformat(),
+                "created_at": utc_iso(s.created_at),
             }
             for s in scenarios
         ],

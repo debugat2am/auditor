@@ -17,6 +17,13 @@ The note and workbook preserve page citations for individual risks and litigatio
 
 Confirm the mandatory catalog and validate the local results against independent annotations before reporting benchmark accuracy. Keep source documents, raw outputs and comparison reports outside Git.
 
+## Pre-freeze overhaul (16 Dec 2026, branch `fix/pre-freeze-overhaul`)
+
+- Backend `pytest -q`: **152 passed** (141 before + 11 in `tests/test_pre_freeze_regressions.py`). Frontend `npx tsc --noEmit` and `npm run build` pass.
+- Synthetic evaluation unchanged against `main`: 43 populated fields, 100% cited, LibreOffice parity 21/21 cells, 0 formula errors, 10/10 headings, 0 external LLM calls. RHP benchmark: 43 distinct fields, 100/100 rows cited.
+- The real-document 59/59 and 31/31 results were **not re-run** on this branch; source documents stay outside Git. Re-run locally before the freeze.
+- Fixes: policy gate no longer reports ready with zero evaluated checks (`NOT_EVALUATED`); derived ratios get status `DERIVED` instead of staying "missing"; extraction audit counts reflect the post-recalculation state; IC Note contents page populated under LibreOffice and all pages previewed; audit reasons name the actual Office engine; reviewer token verification UI (`GET /api/reviewer/session`); timestamps serialized as UTC and shown in IST; hash routing survives refresh; human labels replace enum codes in primary views and the IC Note.
+
 ## Historical synthetic baseline
 
 The following section records the earlier synthetic evaluation and its original action items.

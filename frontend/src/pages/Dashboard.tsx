@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, FilePlus2, Play, RefreshCw, FolderOpen, GitBranch, ClipboardList, Search, ShieldCheck } from "lucide-react";
 import { StatusPill } from "../components/StatusPill";
+import { humanLabel } from "../lib/labels";
 
 import type { CaseTab } from "../components/Layout";
 import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/auditor";
@@ -140,13 +141,13 @@ export function Dashboard({
             <table>
               <thead>
                 <tr>
-                  <th>Deal Name &amp; ID</th>
+                  <th>Issuer</th>
                   <th>Status</th>
                   <th>Docs</th>
-                  <th>Pending Fields</th>
+                  <th>Fields</th>
                   <th>Conflicts</th>
-                  <th>Policy Gate Status</th>
-                  <th>Prepared By</th>
+                  <th>Policy gate</th>
+                  <th>Prepared by</th>
                   <th />
                 </tr>
               </thead>
@@ -156,7 +157,7 @@ export function Dashboard({
                     <td>
                       <strong>{c.issuer_name}</strong>
                       <div className="mono" style={{ fontSize: "0.6875rem", color: "#52525b" }}>
-                        {c.deal_id} · {c.segment} · {c.offer_type} · As-Of {c.appraisal_as_of_date}
+                        {c.deal_id} · {humanLabel(c.segment)}{c.offer_type !== "UNKNOWN" ? ` · ${humanLabel(c.offer_type)}` : ""} · cut-off {c.appraisal_as_of_date}
                       </div>
                       {c.is_synthetic_demo && (
                         <span className="pill pill-warn" style={{ marginTop: 4 }}>
@@ -174,10 +175,9 @@ export function Dashboard({
                       <strong>{c.document_count}</strong>
                     </td>
                     <td className="mono tabular">
-                      <strong>{c.pending_fields_count}</strong> pending
-                      <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>
-                        of {c.extracted_fields_count} tracked
-                      </div>
+                      {c.extracted_fields_count === 0 ? <span className="subtle-id">Not extracted</span> : (<>
+                      <strong>{c.pending_fields_count}</strong> need review
+                      <div className="subtle-id">of {c.extracted_fields_count} fields</div></>)}
                     </td>
                     <td className="mono tabular">
                       <span className={`pill ${c.open_conflicts_count > 0 ? "pill-err" : ""}`}>
@@ -185,12 +185,12 @@ export function Dashboard({
                       </span>
                       {c.open_exceptions_count > c.open_conflicts_count && (
                         <div style={{ fontSize: "0.6875rem", color: "#52525b", marginTop: 2 }}>
-                          {c.open_exceptions_count} open exc
+                          {c.open_exceptions_count} open exceptions
                         </div>
                       )}
                     </td>
                     <td>
-                      <StatusPill code={c.policy_gate_status} />
+                      <StatusPill code={c.document_count === 0 ? "PENDING_INTAKE" : c.policy_gate_status} />
                     </td>
                     <td className="mono" style={{ fontSize: "0.75rem" }}>
                       {c.prepared_by}
@@ -203,7 +203,7 @@ export function Dashboard({
                           className="btn btn-primary"
                           onClick={() => onOpenCase(c.deal_id, "overview")}
                         >
-                          <span>Open Deal</span>
+                          <span>Open case</span>
                           <ArrowRight size={13} />
                         </button>
                       </div>
@@ -228,10 +228,10 @@ export function Dashboard({
             <thead>
               <tr>
                 <th>Rule ID</th>
-                <th>Lifecycle Stage</th>
+                <th>Stage</th>
                 <th>Clause</th>
                 <th>Verification</th>
-                <th>Threshold / Limit</th>
+                <th>Threshold</th>
                 <th>Requirement</th>
               </tr>
             </thead>
@@ -246,7 +246,7 @@ export function Dashboard({
                   <td>
                     <StatusPill code={rule.verified ? "PASS" : "PENDING_POLICY_VERIFICATION"} label={rule.verified ? "Verified" : "Provisional"} />
                   </td>
-                  <td className="mono">{rule.threshold_expr || "Manual Review"}</td>
+                  <td className="mono">{rule.threshold_expr || "Manual review"}</td>
                   <td>{rule.uc2_verbatim_rule}</td>
                 </tr>
               ))}

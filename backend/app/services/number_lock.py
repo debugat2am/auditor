@@ -141,6 +141,10 @@ def build_number_lock_registry(
                 disp = "[DATA UNAVAILABLE]"
                 badge = "DATA_UNAVAILABLE"
                 cit = "[DATA UNAVAILABLE — Absent across SOT]"
+            elif ev.val_status == "DERIVED":
+                disp = "[DERIVED — see calculated metric]"
+                badge = "DERIVED"
+                cit = "Not printed in filings; satisfied by a deterministic Decimal calculation"
             elif ev.val_status == "CONFLICTING":
                 disp = "[CONFLICT — REQUIRES OVERRIDE]"
                 badge = "CONFLICT"
@@ -199,7 +203,8 @@ def build_number_lock_registry(
             unrounded_value=m.unrounded_dec_str,
             unit=m.unit,
             badge=badge,
-            citation=f"[Calc Engine: {m.metric_code} | {m.excel_cell or 'N/A'} | {m.formula}]",
+            # Concise cell reference; the full guarded =IF(...) formula lives in the workbook and lineage view.
+            citation=(f"Calculated · workbook {m.excel_cell}" if m.excel_cell else "Calculated · Python Decimal engine"),
         )
 
     for t in compliance_tests:

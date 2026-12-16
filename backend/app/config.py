@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     @field_validator("REVIEWER_TOKEN_HASHES")
     @classmethod
     def validate_reviewer_keys(cls, hashes: dict[str, str]) -> dict[str, str]:
+        # Tolerate copy/paste whitespace and upper-case hex in .env; compare on a canonical form.
+        hashes = {str(k).strip(): str(v).strip().lower() for k, v in hashes.items()}
         if len(set(hashes.values())) != len(hashes):
             raise ValueError("Each reviewer needs a distinct credential.")
         for name, digest in hashes.items():
@@ -58,7 +60,9 @@ class Settings(BaseSettings):
         return hashes
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Resolve .env independently of the working directory: uvicorn may be started from the repo
+        # root or from backend/. Later files win, so backend/.env overrides a repo-root .env.
+        env_file=(BASE_DIR.parent / ".env", BASE_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )

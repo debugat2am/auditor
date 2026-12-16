@@ -352,10 +352,12 @@ def test_missing_ratio_exception_tracks_current_calculation(tmp_path, monkeypatc
                                   raw_value="0", norm_dec="0", val_status="EXTRACTED"))
             db.flush()
             assert recalculate() == 0
-            assert missing.raw_value is None and missing.val_status == "MISSING_CRITICAL"
+            # Satisfied by the calculated metric: DERIVED (not missing), and no raw value is invented.
+            assert missing.raw_value is None and missing.val_status == "DERIVED"
             source.norm_dec = "0"
             db.flush()
             assert recalculate() == 1
+            assert missing.val_status == "MISSING_CRITICAL"
             assert recalculate() == 1
     finally:
         eng.dispose()

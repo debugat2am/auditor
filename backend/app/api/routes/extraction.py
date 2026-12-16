@@ -27,7 +27,12 @@ from app.schemas.extraction import (
 )
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
-from app.services.extractor import build_coverage_summary, run_deal_extraction
+from app.services.extractor import (
+    build_coverage_summary,
+    finalize_extraction_audit,
+    run_deal_extraction,
+    sync_offer_type_from_fields,
+)
 from app.services.ocr_review_service import re_ocr_field, vision_fallback_field
 from app.services.scenario_service import reassess_after_input_change
 
@@ -143,9 +148,11 @@ def execute_extraction(
         actor_id=req.actor_id,
     )
     reassess_after_input_change(db, deal)
+    sync_offer_type_from_fields(db, deal)
     # Recalculation can clear derived-field exceptions or add policy exceptions.
     exceptions = db.scalars(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)).all()
-    out["coverage"]["open_exceptions_count"] = sum(e.resolution_status == "OPEN" for e in exceptions)
+    out["coverage"]["open_exceptions_count"] = finalize_extraction_audit(db, out)
+    out["coverage"]["missing_critical_count"] = sum(1 for f in out["fields"] if f.val_status == "MISSING_CRITICAL")
     docs_by_id: dict[str, DocumentRecord] = out["docs_by_id"]
     pages = (
         db.execute(

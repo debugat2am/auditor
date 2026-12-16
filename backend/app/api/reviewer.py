@@ -15,7 +15,9 @@ def require_reviewer(credentials: HTTPAuthorizationCredentials | None = Depends(
     if not settings.REVIEWER_TOKEN_HASHES:
         raise HTTPException(503, "Configure reviewer credentials on the backend to enable review actions.")
     if credentials:
-        digest = sha256(credentials.credentials.encode()).hexdigest()
+        # Pasted tokens often carry stray whitespace or line breaks; they are never part of a token.
+        token = "".join(credentials.credentials.split())
+        digest = sha256(token.encode()).hexdigest()
         for reviewer, expected in settings.REVIEWER_TOKEN_HASHES.items():
             if compare_digest(digest, expected):
                 return reviewer

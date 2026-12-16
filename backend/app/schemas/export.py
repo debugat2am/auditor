@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from app.schemas.common import UtcDateTime
 from pydantic import BaseModel, Field
 
 
@@ -57,7 +58,7 @@ class ExportGenerateRequest(BaseModel):
 class ExportBundleSummary(BaseModel):
     export_run_id: str
     deal_id: str
-    generated_at: datetime
+    generated_at: UtcDateTime
     is_synthetic_demo: bool
     has_unverified_clauses: bool
     clearance_status: str

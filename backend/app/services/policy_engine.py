@@ -80,7 +80,7 @@ def _pick_usable(by_name: dict[str, list[Any]], fname: str):
         if c.val_status == "OVERRIDDEN":
             return c
     for c in cands:
-        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return c
     return cands[0] if cands else None
 
@@ -296,7 +296,7 @@ def evaluate_policy_compliance(
             series = _pick_latest_fy_series(by_name, "pat")[-years:]
             lineage["pat_series"] = [v.lineage_dict() for v in series]
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
-            actual_val = ", ".join(f"{p.period}={p.dec_val}" for p in series)
+            actual_val = " · ".join(_fy_amount_label(p) for p in series)
             dates = [int(v.period[2:]) for v in series]
             if (len(series) < years or dates[-1] - dates[0] != years - 1
                     or not all(v.is_usable_numeric for v in series)
@@ -434,7 +434,7 @@ def evaluate_policy_compliance(
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
                 explanation = (
-                    "Stage B post-listing rule held in MANUAL_REVIEW while Day-1 policy trigger mode/owner remain unverified."
+                    "Post-listing rule held for manual review while the policy trigger mode and owner remain unverified."
                 )
             elif sc_price is None:
                 status_4state = "MANUAL_REVIEW"
@@ -537,6 +537,15 @@ def evaluate_policy_compliance(
     return out_rows
 
 
+def _fy_amount_label(ev) -> str:
+    """'FY24: INR 68.54 Cr' — same unit and 2-dp rounding as every other rupee figure."""
+    if ev.dec_val is None:
+        return f"{ev.period}: [DATA UNAVAILABLE]"
+    if ev.unit == "INR_CRORE":
+        return f"{ev.period}: INR {format_decimal_display(ev.dec_val, 'INR_CRORE')} Cr"
+    return f"{ev.period}: {format_decimal_display(ev.dec_val, ev.unit)} {ev.unit}"
+
+
 def compute_clearance_summary(
     db: Session,
     deal_id: str,
@@ -544,6 +553,9 @@ def compute_clearance_summary(
 ) -> tuple[str, list[str]]:
     """Aggregate overall IC approval clearance & explicit blocking reasons."""
     blockers: list[str] = []
+    if not compliance_tests:
+        # Fail closed: a case with no evaluated policy checks (e.g. no documents yet) is never "ready".
+        return "NOT_EVALUATED", ["Policy checks have not been evaluated for this case yet."]
 
     open_crit = (
         db.execute(
@@ -571,7 +583,7 @@ def compute_clearance_summary(
         if t.status_4state == "MANUAL_REVIEW" and t.lifecycle_stage == "PRE_IC"
     ]
     if manual_pre:
-        blockers.append(f"Pre-IC checks held in MANUAL_REVIEW: {', '.join(manual_pre)}.")
+        blockers.append(f"Pre-IC checks awaiting manual review: {', '.join(manual_pre)}.")
 
     unverified = [t.rule_id for t in compliance_tests if t.is_provisional_rule]
     if unverified:

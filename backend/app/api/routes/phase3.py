@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.reviewer import require_reviewer
+from app.services.extractor import sync_offer_type_from_fields
 from app.db.database import get_db
 from app.db.models import (
     AuditEvent,
@@ -21,6 +22,7 @@ from app.db.models import (
     PolicyRule,
     ReviewComment,
 )
+from app.schemas.common import utc_iso
 from app.schemas.phase3 import (
     CalculatedMetricView,
     ComplianceTestView,
@@ -233,6 +235,12 @@ def create_scenario(
     return _build_summary(db, deal_id)
 
 
+@router.get("/api/reviewer/session")
+def reviewer_session(reviewer: str = Depends(require_reviewer)) -> dict[str, str]:
+    """Confirm a reviewer token without side effects, so the UI can show who is signed in."""
+    return {"reviewer_id": reviewer, "role": "REVIEWER"}
+
+
 @router.post(
     "/api/cases/{deal_id}/scenarios/{scenario_id}/approve",
     response_model=Phase3EvaluationSummary,
@@ -264,6 +272,8 @@ def submit_field_override(
     """Override a field value or resolve a conflict while preserving original extractions."""
     deal = _get_deal_or_404(deal_id, db)
     apply_field_override(db, deal, payload.model_copy(update={"reviewer_id": reviewer, "reviewer_role": "REVIEWER"}))
+    if sync_offer_type_from_fields(db, deal, actor_id=reviewer):
+        db.commit()
     return _build_summary(db, deal_id)
 
 
@@ -341,7 +351,7 @@ def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[d
             "actor_id": r.actor_id,
             "role": r.role,
             "action_type": r.action_type,
-            "ts": r.ts.isoformat(),
+            "ts": utc_iso(r.ts),
             "source_ref": r.source_ref,
             "before_json": r.before_json,
             "after_json": r.after_json,

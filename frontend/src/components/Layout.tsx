@@ -12,7 +12,10 @@ import {
   GitBranch,
   History,
 } from "lucide-react";
-import { setReviewerToken } from "../api/client";
+import { Eye, EyeOff, KeyRound } from "lucide-react";
+import { getReviewerToken, setReviewerToken, verifyReviewerToken } from "../api/client";
+import { useReviewer } from "../lib/useReviewer";
+import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import type { HealthResponse } from "../types/auditor";
 
 export type ActiveView = "dashboard" | "create" | "detail";
@@ -38,14 +41,82 @@ interface LayoutProps {
 }
 
 function ReviewerAccess() {
-  useEffect(() => () => setReviewerToken(""), []);
+  const reviewer = useReviewer();
+  const [draft, setDraft] = useState(getReviewerToken);
+  const [reveal, setReveal] = useState(false);
+  const [status, setStatus] = useState<InlineState>(IDLE);
+
+  const check = async (value: string) => {
+    setReviewerToken(value);
+    if (!value.trim()) {
+      setStatus(IDLE);
+      return;
+    }
+    setStatus({ kind: "busy", text: "Checking token…" });
+    try {
+      const id = await verifyReviewerToken();
+      setStatus({ kind: "ok", text: `Signed in as ${id}` });
+    } catch (err) {
+      setStatus({ kind: "error", text: errorText(err, "Token check failed.") });
+    }
+  };
+
   return (
-    <label className="sidebar-case">
-      Reviewer token
-      <input className="input" type="password" autoComplete="off"
-        placeholder="Required for review actions"
-        onChange={(event) => setReviewerToken(event.target.value)} />
-    </label>
+    <div className="sidebar-case reviewer-box">
+      <label htmlFor="reviewer-token" className="reviewer-label">
+        <KeyRound size={13} aria-hidden /> Reviewer sign-in
+      </label>
+      {/* type=text + CSS masking: password managers never offer to "save" this token. */}
+      <input
+        id="reviewer-token"
+        name="auditor-reviewer-token"
+        className={`input mono ${reveal ? "" : "masked"}`}
+        type="text"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        data-lpignore="true"
+        data-1p-ignore="true"
+        placeholder="Paste reviewer token"
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setReviewerToken(event.target.value);
+          setStatus(IDLE);
+        }}
+        onPaste={(event) => {
+          const pasted = event.clipboardData.getData("text");
+          event.preventDefault();
+          setDraft(pasted.trim());
+          void check(pasted);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") void check(draft);
+        }}
+      />
+      <div className="row-gap" style={{ marginTop: 6 }}>
+        <button type="button" className="btn btn-sm" onClick={() => void check(draft)} disabled={!draft.trim()}>
+          Check
+        </button>
+        <button type="button" className="btn btn-sm" onClick={() => setReveal(!reveal)} disabled={!draft}
+          aria-pressed={reveal} aria-label={reveal ? "Hide token" : "Show token"}>
+          {reveal ? <EyeOff size={13} /> : <Eye size={13} />}
+        </button>
+        {draft && (
+          <button type="button" className="btn btn-sm" onClick={() => { setDraft(""); setReviewerToken(""); setStatus(IDLE); }}>
+            Sign out
+          </button>
+        )}
+      </div>
+      {status.kind === "idle" ? (
+        <div className="reviewer-hint">
+          {reviewer.reviewerId ? `Signed in as ${reviewer.reviewerId}` : reviewer.hasToken ? "Token entered — press Check" : "Needed for overrides, resolutions, notes and approvals"}
+        </div>
+      ) : (
+        <InlineStatus state={status} />
+      )}
+    </div>
   );
 }
 
@@ -154,7 +225,7 @@ export function Layout({
           </button>
         ))}
 
-        {activeView === "detail" && !publicDemo && <ReviewerAccess />}
+        {!publicDemo && <ReviewerAccess />}
 
       </aside>
       <div className="main-area">
