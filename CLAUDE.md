@@ -32,12 +32,13 @@ At the end of every major feature, bug fix, or daily test run, update the releva
 
 - **Backend (`backend/`):** Python `3.12` (`pyproject.toml` pins `>=3.12,<3.13` for Linux `rapidocr-onnxruntime` wheels), FastAPI, SQLAlchemy 2.x, SQLite WAL (`auditor.db` default under `STORAGE_ROOT` / `$RAILWAY_VOLUME_MOUNT_PATH/storage`; auto-preserves an existing `tracenote.db` when `auditor.db` is absent).
 - **Frontend (`frontend/`):** React 18, TypeScript, Vite 6 across 9 views (`Dashboard`, `New IPO Case` + `Deal Workspace`, `Documents`, `Extraction & Evidence`, `Financial Analysis`, `Policy Checks`, `Scenarios`, `Reports & Exports`, `Audit Trail`).
-- **Governance YAML (`backend/app/configs/`):** `field_catalog.yaml` (`72` provisional v0.2 slots across 8 domains), `sot_matrix.yaml` (6-tier precedence & Field-SOT routing), `policy_rules.yaml` (`PC-01`..`PC-10`), `allocation_profiles.yaml`.
+- **Governance YAML (`backend/app/configs/`):** `field_catalog.yaml` (`0.3-dictionary`: `89` fields across 8 domains, 53 `CRITICAL` and 36 `NON-CRITICAL`; `mandatory_set_verified: false`), `sot_matrix.yaml` (6-tier precedence & Field-SOT routing), `policy_rules.yaml` (`PC-01`..`PC-10`), `allocation_profiles.yaml`.
 - **OCR & Office Backends:**
   - OCR order: `RapidOCR` (primary) -> `Tesseract` (local fallback / Re-OCR alternate) -> `PaddleOCR` (optional).
   - Office recalc & DOCX->PDF: `OFFICE_BACKEND=auto` uses native Microsoft Excel/Word COM (`pywin32`, `com` backend with `CalculateFullRebuild` + Word TOC/bookmark sync) on Windows with Office installed, or headless LibreOffice (`OFFICE_BACKEND=libreoffice`) on Linux/containers (XLSX recalc + DOCX->PDF without Word COM sync).
 - **Public Demo Hardening (`PUBLIC_DEMO_MODE=true`):** Implemented in [backend/app/api/public_demo.py](backend/app/api/public_demo.py) & [backend/scripts/seed_public_demo.py](backend/scripts/seed_public_demo.py). Blocks all non-safe `/api/*` writes (`403 PUBLIC_DEMO_READ_ONLY`), confines reads to synthetic-only cases (`404` otherwise), redacts `/api/health`, and disables `/docs`, `/redoc`, and `/openapi.json`. Keep `PUBLIC_DEMO_MODE=false` (default) for local dev and tests.
-- **Deployment:** Dual Railway Docker services ([backend/Dockerfile](backend/Dockerfile) with `/data` volume, single replica for SQLite WAL; [frontend/Dockerfile](frontend/Dockerfile) Nginx static runtime) or Render + Vercel (`PUBLIC_DEMO_MODE=true`; see [README.md](README.md)).
+- **Deployment:** Dual Railway Docker services with `PUBLIC_DEMO_MODE=true`: [backend/Dockerfile](backend/Dockerfile) on a single replica (SQLite WAL) with a volume mounted at `/var/data` (database `/var/data/storage/auditor.db`) and healthcheck `/api/health`; [frontend/Dockerfile](frontend/Dockerfile) Nginx static runtime with healthcheck `/`. Both services auto-deploy from `main` only after CI passes (Railway "Wait for CI"). Render + Vercel remains a documented alternative (see [README.md](README.md)).
+- **CI & branch protection:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the full backend `pytest` suite (Python 3.12, LibreOffice, offline LLM) and the frontend `node --test` suite plus `npm run build` (Node 22) on every pull request and push to `main`. `main` is protected: both checks must pass, for admins too, and force-pushes and deletion are blocked.
 
 ---
 
@@ -52,7 +53,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-# Full backend test suite (109 tests collected across 11 files: 59 core + 50 public_demo_mode)
+# Full backend test suite (17 test files; 166 passed in CI on efe9cd8, 19 Dec 2026)
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Reproducible Phase 5 L1-L6 synthetic evaluation CLI (writes backend/storage/cache/phase5_synthetic_scorecard.json)
@@ -74,7 +75,8 @@ cd frontend
 npm ci
 npm run dev       # http://127.0.0.1:5173 (proxies /api -> VITE_API_PROXY or 127.0.0.1:8000)
 npx tsc --noEmit  # Strict TypeScript check
-npm run build     # Vite production bundle
+npm test          # node --test tests/*.test.mjs (read-only, evidence and review drill-down checks)
+npm run build     # Vite production bundle (tsc && vite build)
 ```
 
 ---
