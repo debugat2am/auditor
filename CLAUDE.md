@@ -6,7 +6,7 @@ This file provides repository guidance for coding agents working in **AUditor** 
 
 At the end of every major feature, bug fix, or daily test run, update the relevant files in `docs/state/` so they always mirror the real codebase and latest test outputs.
 
-> **CRITICAL REAL-DATA BOUNDARY:** All working pipelines, tests, and benchmarks in this repository run on **clearly labeled synthetic fixtures** (`Synthetic Aero Optics Ltd (DEMO)` and `synthetic_rhp_fixture.py`). `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` intentionally contains **`0 / 70`** populated ground-truth fields (`BLOCKED`), and all **`10` policy rules (`PC-01`..`PC-10`)** have `clause_verified_by_human: false` until AU Bank releases the 17 atomic UC2 Section 3 source documents.
+> **CRITICAL REAL-DATA BOUNDARY:** All working pipelines, tests, and benchmarks in this repository run on **clearly labeled synthetic fixtures** (`Synthetic Aero Optics Ltd (DEMO)` and `synthetic_rhp_fixture.py`). `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` intentionally contains **`0 / 70`** populated ground-truth fields (`BLOCKED`). **Nine of the `10` policy rules** (`PC-01`..`PC-08`, `PC-10`) have `clause_verified_by_human: true` with section and page citations in `policy_rules.yaml` (verified in `e8a4f9e`, 14 Dec 2026); **`PC-09`** (annual exposure limit) stays `false` and in `MANUAL_REVIEW` until an annual envelope is documented.
 
 ---
 
@@ -81,7 +81,7 @@ npm run build     # Vite production bundle
 
 ## 4. Non-Negotiable Engineering & Governance Rules
 
-1. **Zero Data Fabrication:** Never invent Tonbo Imaging figures, populate `tonbo_golden_benchmark_INCOMPLETE.json` from assumptions, or mark `policy_rules.yaml` rules verified (`clause_verified_by_human: false`) without cited human/policy evidence.
+1. **Zero Data Fabrication:** Never invent Tonbo Imaging figures, populate `tonbo_golden_benchmark_INCOMPLETE.json` from assumptions, or set `clause_verified_by_human: true` on any `policy_rules.yaml` rule (currently only `PC-09` is `false`) without cited human/policy evidence.
 2. **Confidentiality Firewall:** Never transmit `INTERNAL_POLICY` (`INVESTMENT_POLICY`) or `RESTRICTED_EXPOSURE` (`EXPOSURE_SUMMARY`) content to any external LLM or Vision endpoint (`vision_fallback_field` enforces `403` for restricted/non-price-band-ad docs; default `LLM_PROVIDER=offline`).
 3. **No Silent Zero Coercion:** Missing numeric fields or absent/stale `ExposureSnapshot` data must resolve to `[DATA UNAVAILABLE]` / `MANUAL_REVIEW` with explicit exceptions—never coerce `None` to `0`.
 4. **Deterministic Financial & Excel Math:** Perform financial math strictly in Python `Decimal(prec=28)` (`ROUND_HALF_UP` display); emit explicit `=IF(...)` workbook formula guards (**never `=IFERROR(...)`**); bind every material IC Note number via Number-Lock.
