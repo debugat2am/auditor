@@ -4,8 +4,9 @@
 * ``build_metric_lineage``: "Why this number?" chain for one calculated metric.
 
 Everything is Python ``Decimal``. Caps come from ``policy_rules.yaml`` and the
-exposure snapshot; because the clauses are unverified every result is labelled
-PROVISIONAL.
+exposure snapshot. Every binding-constraint result is labelled PROVISIONAL: the
+analysis excludes subscription checks and the annual review, and PC-09 (annual
+exposure limit) is not human-verified.
 """
 
 from __future__ import annotations
