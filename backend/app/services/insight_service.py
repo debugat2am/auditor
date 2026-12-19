@@ -154,17 +154,27 @@ def build_metric_lineage(db: Session, deal: Deal, calc_id: str) -> dict[str, Any
     q = select(ComplianceTest).where(ComplianceTest.deal_id == deal.deal_id)
     if m.scenario_id:
         q = q.where(ComplianceTest.scenario_id == m.scenario_id)
-    input_fids = {i.get("field_id") for i in inputs if i.get("field_id")}
+    def shares_input(value: Any) -> bool:
+        if isinstance(value, list):
+            return any(shares_input(item) for item in value)
+        if isinstance(value, dict):
+            return value.get("field_id") in input_fids or any(shares_input(v) for v in value.values())
+        return False
+
+    input_fids = {i["field_id"] for i in inputs if i.get("field_id")}
     for t in db.execute(q).scalars().all():
-        blob = t.inputs_lineage_json or ""
-        if any(fid and fid in blob for fid in input_fids) or m.metric_code in blob:
+        try:
+            policy_inputs = json.loads(t.inputs_lineage_json or "{}")
+        except ValueError:
+            continue
+        if shares_input(policy_inputs):
             tests.append(
                 {"rule_id": t.rule_id, "status": t.status_4state, "actual_val": t.actual_val, "explanation": t.explanation}
             )
     return {
         "calc_id": m.calc_id,
         "metric_code": m.metric_code,
-        "chain": ["source crop", "verbatim quote", "extracted value", "formula", "policy check", "IC Note sentence"],
+        "chain": ["source crop", "verbatim quote", "extracted value", "formula", "shared policy inputs", "calculation summary"],
         "inputs": inputs,
         "formula": m.formula,
         "value": m.rounded_display_str,
@@ -172,9 +182,6 @@ def build_metric_lineage(db: Session, deal: Deal, calc_id: str) -> dict[str, Any
         "unit": m.unit,
         "excel_cell": m.excel_cell,
         "policy_checks": tests,
-        "ic_note_sentence": (
-            f"{m.metric_code} is {m.rounded_display_str} {m.unit} (formula: {m.formula}); "
-            "figure is injected into the IC Note by Number-Lock from this calculated metric."
-        ),
+        "ic_note_sentence": f"{m.metric_code} = {m.rounded_display_str} {m.unit} ({m.period}).",
         "llm_used": False,
     }

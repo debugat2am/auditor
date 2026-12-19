@@ -209,7 +209,7 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             pdf_obj = pymupdf.open(str(tmp_pdf))
             pdf_text = "\n".join(pdf_obj.load_page(i).get_text("text") for i in range(pdf_obj.page_count))
             assert "{scenario.version}" not in pdf_text
-            assert "v1 (ACTIVE)" in pdf_text
+            assert "v1 (Active)" in pdf_text  # readable scenario status
             assert "9/10 policy clauses verified" in " ".join(pdf_text.split())
             assert "SUBJECT TO DAY-1" not in pdf_text
             assert summary in doc_obj.sections[0].footer.paragraphs[0].text
@@ -240,6 +240,31 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             latest_resp = client.get(f"/api/cases/{deal_id}/exports/latest")
             assert latest_resp.status_code == 200
             assert latest_resp.json()["export_run_id"] == bundle["export_run_id"]
+            assert latest_resp.json()["stale_since"] is None
+
+            # F3: section records carry the calculated figures each section cites, with real lineage,
+            # and report review state honestly (drafts; no approval is invented).
+            secs = client.get(f"/api/cases/{deal_id}/exports/ic-note/sections").json()
+            assert [x["order_idx"] for x in secs["sections"]] == list(range(1, 11))
+            assert all(x["rev_status"] == "DRAFT" for x in secs["sections"])
+            assert secs["approved_by"] is None and "no per-section reviewer sign-off" in secs["review_note"]
+            valuation = next(x for x in secs["sections"] if x["order_idx"] == 7)
+            mcap = valuation["calculated_facts"]["calc.post_issue_mcap_cap_cr"]
+            metrics = {m["metric_code"]: m for m in client.get(f"/api/cases/{deal_id}/phase3").json()["metrics"]}
+            assert mcap["unrounded_value"] == metrics["post_issue_mcap_cap_cr"]["unrounded_dec_str"]
+            assert mcap["excel_cell"] and mcap["unit"] and mcap["input_lineage"]
+            assert mcap["display_text"] in "".join(r[1] for r in valuation["verified_facts"])
+            cited = {t for x in secs["sections"] for t in x["calculated_facts"]}
+            assert all(t.startswith("calc.") for t in cited) and len(cited) >= 5
+            revised = client.post(f"/api/cases/{deal_id}/overrides", json={
+                "field_id": cap_fid, "revised_value": "99", "revised_unit": "INR",
+                "reason": "New price after export", "reviewer_id": "reviewer_export_test",
+            })
+            assert revised.status_code == 201
+            older = client.get(f"/api/cases/{deal_id}/exports/latest").json()
+            assert older["stale_reason"] == "FIELD_OVERRIDDEN"
+            assert older["stale_since"] and older["export_run_id"] == bundle["export_run_id"]
+            assert older["artifacts"] == bundle["artifacts"]
     finally:
         eng.dispose()
 
@@ -352,10 +377,12 @@ def test_missing_ratio_exception_tracks_current_calculation(tmp_path, monkeypatc
                                   raw_value="0", norm_dec="0", val_status="EXTRACTED"))
             db.flush()
             assert recalculate() == 0
-            assert missing.raw_value is None and missing.val_status == "MISSING_CRITICAL"
+            # Satisfied by the calculated metric: DERIVED (not missing), and no raw value is invented.
+            assert missing.raw_value is None and missing.val_status == "DERIVED"
             source.norm_dec = "0"
             db.flush()
             assert recalculate() == 1
+            assert missing.val_status == "MISSING_CRITICAL"
             assert recalculate() == 1
     finally:
         eng.dispose()

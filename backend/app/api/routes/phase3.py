@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.reviewer import require_reviewer
+from app.services.extractor import sync_offer_type_from_fields
 from app.db.database import get_db
 from app.db.models import (
     AuditEvent,
@@ -21,6 +23,7 @@ from app.db.models import (
     PolicyRule,
     ReviewComment,
 )
+from app.schemas.common import utc_iso
 from app.schemas.phase3 import (
     CalculatedMetricView,
     ComplianceTestView,
@@ -181,6 +184,7 @@ def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
         comments=[ReviewCommentView.model_validate(c) for c in comments],
         overall_clearance_status=clearance,
         clearance_blockers=blockers,
+        strict_clause_verification=bool(getattr(db.get(Deal, deal_id), "policy_strict_mode", False)),
         provisional_policy_notice=(
             "Segment-specific checks require supporting evidence. PC-09 remains in manual review pending an approved annual envelope. All calculations run deterministically in Python Decimal (0 LLM calls)."
         ),
@@ -206,12 +210,42 @@ def evaluate_phase3(
     req = payload or EvaluateRequest()
     scenario = get_latest_scenario(db, deal_id, scenario_id=req.scenario_id)
 
+    def verdicts() -> dict[str, str]:
+        db.flush()  # sessions run with autoflush off; read the rows just written, not the deleted set
+        return {
+            t.rule_id: t.status_4state
+            for t in db.execute(select(ComplianceTest).where(ComplianceTest.deal_id == deal_id)).scalars()
+        }
+
+    before = verdicts()
+    strict_before = bool(deal.policy_strict_mode)
+    if req.strict_clause_verification is not None:
+        deal.policy_strict_mode = req.strict_clause_verification
     compute_and_store_financial_metrics(db, deal, scenario=scenario)
-    evaluate_policy_compliance(
-        db,
-        deal,
-        scenario=scenario,
-        strict_clause_verification=req.strict_clause_verification,
+    evaluate_policy_compliance(db, deal, scenario=scenario)
+    after = verdicts()
+    changed = {r: {"before": before.get(r), "after": s} for r, s in sorted(after.items()) if before.get(r) != s}
+    # Every explicit evaluation is recorded, including its strict setting and any verdict change.
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal_id,
+            actor_id=req.actor_id,
+            role="ANALYST",
+            action_type="POLICY_RE_EVALUATED",
+            source_ref=scenario.scenario_id if scenario else None,
+            before_json=json.dumps({"strict_clause_verification": strict_before, "verdicts": before}),
+            after_json=json.dumps({
+                "strict_clause_verification": bool(deal.policy_strict_mode),
+                "verdicts": after,
+                "changed": changed,
+            }),
+            reason=(
+                f"Policy checks re-run{' in strict mode' if deal.policy_strict_mode else ''}: "
+                + (", ".join(f"{r} {c['before'] or 'new'} → {c['after']}" for r, c in changed.items()) or "no verdict changed")
+            ),
+            version_tag=deal.active_ver,
+        )
     )
     db.commit()
     return _build_summary(db, deal_id)
@@ -231,6 +265,12 @@ def create_scenario(
     deal = _get_deal_or_404(deal_id, db)
     create_or_fork_scenario(db, deal, payload)
     return _build_summary(db, deal_id)
+
+
+@router.get("/api/reviewer/session")
+def reviewer_session(reviewer: str = Depends(require_reviewer)) -> dict[str, str]:
+    """Confirm a reviewer token without side effects, so the UI can show who is signed in."""
+    return {"reviewer_id": reviewer, "role": "REVIEWER"}
 
 
 @router.post(
@@ -264,6 +304,8 @@ def submit_field_override(
     """Override a field value or resolve a conflict while preserving original extractions."""
     deal = _get_deal_or_404(deal_id, db)
     apply_field_override(db, deal, payload.model_copy(update={"reviewer_id": reviewer, "reviewer_role": "REVIEWER"}))
+    if sync_offer_type_from_fields(db, deal, actor_id=reviewer):
+        db.commit()
     return _build_summary(db, deal_id)
 
 
@@ -341,7 +383,7 @@ def get_deal_audit_events(deal_id: str, db: Session = Depends(get_db)) -> list[d
             "actor_id": r.actor_id,
             "role": r.role,
             "action_type": r.action_type,
-            "ts": r.ts.isoformat(),
+            "ts": utc_iso(r.ts),
             "source_ref": r.source_ref,
             "before_json": r.before_json,
             "after_json": r.after_json,

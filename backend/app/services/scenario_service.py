@@ -27,6 +27,7 @@ from app.services.financial_engine import (
     parse_decimal_safe,
 )
 from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
+from app.services.extraction_audit import finalize_extraction_audit
 
 
 def get_latest_scenario(db: Session, deal_id: str, scenario_id: str | None = None) -> InvestmentScenario | None:
@@ -62,6 +63,8 @@ def reassess_after_input_change(db: Session, deal: Deal) -> None:
         active_sc.approved_at = None
     compute_and_store_financial_metrics(db, deal, scenario=active_sc)
     evaluate_policy_compliance(db, deal, scenario=active_sc)
+    # Record post-recalculation exception counts for any extraction run in this session (append-only).
+    finalize_extraction_audit(db, deal)
 
 
 def _compute_bid_quantities(

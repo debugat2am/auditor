@@ -1,7 +1,11 @@
 import { BindingConstraintsCard } from "./BindingConstraintsCard";
+import { StatusPill } from "./StatusPill";
+import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import { humanLabel } from "../lib/labels";
-import { useState, type FormEvent } from "react";
-import { CheckCircle2, GitBranch, ShieldAlert } from "lucide-react";
+import { formatCount } from "../lib/format";
+import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { CheckCircle2, GitBranch } from "lucide-react";
 import { apiClient } from "../api/client";
 import type { Phase3EvaluationSummary } from "../types/auditor";
 
@@ -9,25 +13,35 @@ interface ScenariosViewProps {
   readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
+  /** Case preparer; recorded as the scenario author unless changed. */
+  defaultAuthor?: string;
+  /** Extracted (or overridden) price-band cap, used to prefill the bid price. */
+  defaultPrice?: string;
   onReloadAll: () => Promise<void>;
 }
 
-export function ScenariosView({ readOnly, dealId, summary, onReloadAll }: ScenariosViewProps) {
+export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "analyst_default", defaultPrice = "", onReloadAll }: ScenariosViewProps) {
   const [inputMode, setInputMode] = useState<"SHARES" | "LOTS" | "ALLOTMENT_CR">("ALLOTMENT_CR");
   const [qty, setQty] = useState("5.00");
   const [observedPrice, setObservedPrice] = useState("");
-  const [assumedPrice, setAssumedPrice] = useState("220");
+  const [assumedPrice, setAssumedPrice] = useState(defaultPrice);
+  const priceTouched = useRef(false);
   const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("CONFIRMED_ZERO");
   const [mvmtCr, setMvmtCr] = useState("0");
-  const [author, setAuthor] = useState("analyst_demo");
-  const [notes, setNotes] = useState("Appraisal bid scenario evaluation");
+  const [author, setAuthor] = useState(defaultAuthor);
+  const [notes, setNotes] = useState("");
 
-  const [approveReason, setApproveReason] = useState("Verified calculations, exposure headroom, and exceptions.");
+  const [approveReason, setApproveReason] = useState("Verified calculations, exposure headroom and exceptions.");
   const [ackProvisional, setAckProvisional] = useState(false);
+  const [createStatus, setCreateStatus] = useState<InlineState>(IDLE);
+  const [approveStatus, setApproveStatus] = useState<{ id: string; state: InlineState } | null>(null);
+  const reviewer = useReviewer();
+  const reviewBlock = reviewerBlockReason(reviewer, readOnly);
 
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  // Prefill the bid price with the cap once it is known, unless the analyst already typed one.
+  useEffect(() => {
+    if (!priceTouched.current && defaultPrice) setAssumedPrice(defaultPrice);
+  }, [defaultPrice]);
 
   const scenarios = summary?.scenarios ?? [];
   const activeScenario = summary?.active_scenario ?? null;
@@ -36,317 +50,243 @@ export function ScenariosView({ readOnly, dealId, summary, onReloadAll }: Scenar
   const handleCreateScenario = async (e: FormEvent) => {
     e.preventDefault();
     if (readOnly) return;
-    setBusy(true);
-    setMsg(null);
-    setErr(null);
+    if (!assumedPrice.trim()) {
+      setCreateStatus({ kind: "error", text: "Enter the assumed bid price (the price-band cap is used when it has been extracted)." });
+      return;
+    }
+    setCreateStatus({ kind: "busy", text: "Creating scenario and recalculating…" });
     try {
       const res = await apiClient.createScenario(dealId, {
         input_mode: inputMode,
         lots_or_shares: qty,
-        assumed_price_inr: assumedPrice,
+        assumed_price_inr: assumedPrice.trim(),
         observed_price_inr: observedPrice.trim() || undefined,
         post_cutoff_mvmt: postCutoffMvmt,
         post_cutoff_mvmt_cr: postCutoffMvmt === "QUANTIFIED" ? mvmtCr : undefined,
-        author,
-        notes,
+        author: author.trim() || defaultAuthor,
+        notes: notes.trim() || "Appraisal bid scenario",
       });
-      setMsg(
-        `Scenario v${res.active_scenario?.scenario_ver ?? "?"} (${res.active_scenario?.status ?? ""}) created. Metrics and policy checks recalculated automatically.`
-      );
+      setCreateStatus({
+        kind: "ok",
+        text: `Scenario v${res.active_scenario?.scenario_ver ?? "?"} created (${humanLabel(res.active_scenario?.status)}). Metrics and policy checks recalculated.`,
+      });
       await onReloadAll();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to create scenario.");
-    } finally {
-      setBusy(false);
+    } catch (err) {
+      setCreateStatus({ kind: "error", text: errorText(err, "Could not create the scenario.") });
     }
   };
 
   const handleApproveScenario = async (scenarioId: string) => {
-    setBusy(true);
-    setMsg(null);
-    setErr(null);
+    if (reviewBlock) {
+      setApproveStatus({ id: scenarioId, state: { kind: "error", text: reviewBlock } });
+      return;
+    }
+    setApproveStatus({ id: scenarioId, state: { kind: "busy", text: "Re-checking every gate before approval…" } });
     try {
       await apiClient.approveScenario(dealId, scenarioId, {
         reason: approveReason,
         acknowledge_provisional_rules: ackProvisional,
       });
-      setMsg(`Scenario ${scenarioId} approved and logged to Audit Trail.`);
+      setApproveStatus({ id: scenarioId, state: { kind: "ok", text: "Scenario approved and recorded in the audit trail." } });
       await onReloadAll();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Approval blocked by unresolved compliance or exception gates.");
-    } finally {
-      setBusy(false);
+    } catch (err) {
+      setApproveStatus({ id: scenarioId, state: { kind: "error", text: errorText(err, "Approval blocked.") } });
     }
   };
 
   return (
     <div>
-      <div className="banner banner-critical">
-        <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-        <strong>Non-Destructive Versioning &amp; Approval Lock:</strong> Creating or updating bid parameters always writes a new scenario version (<span className="mono">v1 -&gt; v2</span>). Editing after an <span className="mono">APPROVED</span> scenario forks <span className="mono">AWAITING_ASSESSMENT</span> while keeping earlier approved snapshots immutable. Approval remains strictly blocked whenever critical exceptions, policy <span className="mono">FAIL</span>s, or unverified clauses remain open.
+      <div className="strip" role="note">
+        <span>
+          Each change creates a new scenario version; earlier versions are kept. An approved scenario is never edited:
+          changing it creates a new version for reassessment. Approval stays blocked while critical exceptions, failed
+          checks or unverified clauses remain.
+        </span>
       </div>
-
-      {msg && <div className="banner">{msg}</div>}
-      {err && <div className="banner banner-critical">{err}</div>}
 
       <div className="split-2">
         <div className="card">
           <div className="card-header">
-            <h2 className="card-title">
-              {hasApprovedScenario ? "Fork New Bid Scenario Version" : "Create Appraisal Bid Scenario"}
-            </h2>
-            <span className="pill">{hasApprovedScenario ? "FORKS AWAITING_ASSESSMENT" : "VERSIONED"}</span>
+            <h2 className="card-title">{hasApprovedScenario ? "New version of the approved scenario" : "Bid scenario"}</h2>
           </div>
           <form onSubmit={handleCreateScenario}>
-            <div className="form-grid">
-              <div className="form-field">
-                <label className="form-label" htmlFor="sc-mode">
-                  Bid Input Mode
-                </label>
-                <select
-                  id="sc-mode"
-                  className="select"
-                  value={inputMode}
-                  onChange={(e) => setInputMode(e.target.value as "SHARES" | "LOTS" | "ALLOTMENT_CR")}
-                >
-                  <option value="ALLOTMENT_CR">Proposed Allotment (INR Crore)</option>
-                  <option value="SHARES">Exact Bid Shares</option>
-                  <option value="LOTS">Bid Lots (Multiplies Lot Size)</option>
-                </select>
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="sc-qty">
-                  Quantity / Ticket Size *
-                </label>
-                <input
-                  id="sc-qty"
-                  className="input mono"
-                  value={qty}
-                  onChange={(e) => setQty(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="sc-price">
-                  Assumed Bid Price (INR) *
-                </label>
-                <input
-                  id="sc-price"
-                  className="input mono"
-                  value={assumedPrice}
-                  onChange={(e) => setAssumedPrice(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="sc-current">Observed / current post-listing price (INR, optional)</label>
-                <input id="sc-current" className="input mono" type="number" min="0" step="any"
-                  value={observedPrice} onChange={(e) => setObservedPrice(e.target.value)} />
-              </div>
-
-              <div className="form-field">
-                <label className="form-label" htmlFor="sc-mvmt">
-                  Post-Cutoff Exposure Movement
-                </label>
-                <select
-                  id="sc-mvmt"
-                  className="select"
-                  value={postCutoffMvmt}
-                  onChange={(e) =>
-                    setPostCutoffMvmt(e.target.value as "UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED")
-                  }
-                >
-                  <option value="CONFIRMED_ZERO">CONFIRMED_ZERO (Reviewer Confirmed 0)</option>
-                  <option value="QUANTIFIED">QUANTIFIED (Enter Incremental INR Cr)</option>
-                  <option value="UNKNOWN">UNKNOWN (Blocks Exposure Checks)</option>
-                </select>
-              </div>
-
-              {postCutoffMvmt === "QUANTIFIED" && (
+            <fieldset disabled={readOnly} className="plain-fieldset">
+              <div className="form-grid">
                 <div className="form-field">
-                  <label className="form-label" htmlFor="sc-mvmt-cr">
-                    Incremental Movement (INR Cr)
-                  </label>
-                  <input
-                    id="sc-mvmt-cr"
-                    className="input mono"
-                    value={mvmtCr}
-                    onChange={(e) => setMvmtCr(e.target.value)}
-                  />
+                  <label className="form-label" htmlFor="sc-mode">Size the bid by</label>
+                  <select
+                    id="sc-mode"
+                    className="select"
+                    value={inputMode}
+                    onChange={(e) => setInputMode(e.target.value as "SHARES" | "LOTS" | "ALLOTMENT_CR")}
+                  >
+                    <option value="ALLOTMENT_CR">Amount (INR Cr)</option>
+                    <option value="SHARES">Number of shares</option>
+                    <option value="LOTS">Number of lots</option>
+                  </select>
                 </div>
-              )}
 
-              <div className="form-field">
-                <label className="form-label" htmlFor="sc-author">
-                  Scenario Author
-                </label>
-                <input
-                  id="sc-author"
-                  className="input mono"
-                  value={author}
-                  onChange={(e) => setAuthor(e.target.value)}
-                />
-              </div>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sc-qty">
+                    {inputMode === "ALLOTMENT_CR" ? "Amount (INR Cr) *" : inputMode === "SHARES" ? "Shares *" : "Lots *"}
+                  </label>
+                  <input id="sc-qty" className="input mono" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} required />
+                </div>
 
-              <div className="form-field full">
-                <label className="form-label" htmlFor="sc-notes">
-                  Scenario Notes / Hypothesis
-                </label>
-                <input
-                  id="sc-notes"
-                  className="input"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sc-price">Assumed bid price (INR) *</label>
+                  <input
+                    id="sc-price"
+                    className="input mono"
+                    inputMode="decimal"
+                    value={assumedPrice}
+                    onChange={(e) => { priceTouched.current = true; setAssumedPrice(e.target.value); }}
+                    required
+                  />
+                  {defaultPrice && <span className="subtle-id">Price-band cap: INR {defaultPrice}</span>}
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sc-current">Current market price after listing (optional)</label>
+                  <input id="sc-current" className="input mono" type="number" min="0" step="any"
+                    value={observedPrice} onChange={(e) => setObservedPrice(e.target.value)} />
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sc-mvmt">Exposure change since the snapshot</label>
+                  <select
+                    id="sc-mvmt"
+                    className="select"
+                    value={postCutoffMvmt}
+                    onChange={(e) => setPostCutoffMvmt(e.target.value as "UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED")}
+                  >
+                    <option value="CONFIRMED_ZERO">Confirmed nil</option>
+                    <option value="QUANTIFIED">Known amount (enter INR Cr)</option>
+                    <option value="UNKNOWN">Not confirmed (blocks exposure checks)</option>
+                  </select>
+                </div>
+
+                {postCutoffMvmt === "QUANTIFIED" && (
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="sc-mvmt-cr">Change in exposure (INR Cr)</label>
+                    <input id="sc-mvmt-cr" className="input mono" value={mvmtCr} onChange={(e) => setMvmtCr(e.target.value)} />
+                  </div>
+                )}
+
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sc-author">Prepared by</label>
+                  <input id="sc-author" className="input mono" value={author} onChange={(e) => setAuthor(e.target.value)} />
+                </div>
+
+                <div className="form-field full">
+                  <label className="form-label" htmlFor="sc-notes">Notes</label>
+                  <input id="sc-notes" className="input" placeholder="Hypothesis for this bid (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </div>
               </div>
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-              <button type="submit" className="btn btn-primary" disabled={readOnly || busy}>
-                <GitBranch size={14} />
-                <span>{hasApprovedScenario ? "Fork Scenario & Re-Evaluate" : "Create Scenario & Re-Evaluate"}</span>
-              </button>
-            </div>
+              <div className="form-actions">
+                <button type="submit" className="btn btn-primary" disabled={readOnly || createStatus.kind === "busy"}>
+                  <GitBranch size={14} />
+                  <span>{scenarios.length ? "Save as new version" : "Create scenario"}</span>
+                </button>
+              </div>
+            </fieldset>
+            <InlineStatus state={createStatus} />
           </form>
         </div>
 
         <BindingConstraintsCard dealId={dealId} refreshKey={summary?.active_scenario?.scenario_id} />
-
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Active Scenario Impact Summary</h2>
-            <span className="pill">{activeScenario ? `v${activeScenario.scenario_ver} (${activeScenario.status})` : "NONE"}</span>
-          </div>
-          {activeScenario ? (
-            <div style={{ fontSize: "0.8125rem" }}>
-              <div className="mono" style={{ marginBottom: 10 }}>
-                Proposed Shares: <strong>{activeScenario.proposed_shares_calc}</strong> @ INR{" "}
-                <strong>{activeScenario.assumed_price_inr}</strong>
-                <br />
-                Quantized Allotment: <strong>INR {activeScenario.proposed_allotment_cr} Cr</strong>
-                <br />
-                Overall Clearance Gate: <strong title={summary?.overall_clearance_status}>{humanLabel(summary?.overall_clearance_status)}</strong>
-              </div>
-              <div style={{ borderTop: "1px solid #e4e4e7", paddingTop: 10 }}>
-                <div className="form-label" style={{ marginBottom: 6 }}>
-                  Human Approval Sign-Off Controls
-                </div>
-                <div className="form-grid" style={{ gap: 8 }}>
-                  <input
-                    className="input"
-                    placeholder="Approval Rationale *"
-                    value={approveReason}
-                    onChange={(e) => setApproveReason(e.target.value)}
-                  />
-                </div>
-                <label className="checkbox-row" style={{ marginTop: 8, fontSize: "0.75rem" }}>
-                  <input
-                    type="checkbox"
-                    checked={ackProvisional}
-                    onChange={(e) => setAckProvisional(e.target.checked)}
-                  />
-                  <span>Sandbox override: acknowledge provisional Day-1 clauses during approval test</span>
-                </label>
-              </div>
-            </div>
-          ) : (
-            <div className="banner" style={{ marginBottom: 0 }}>
-              Create an initial bid scenario on the left to compute ticket allotment, bank holding %, group exposure headroom, and stop-loss trigger.
-            </div>
-          )}
-        </div>
       </div>
 
       <div className="card">
         <div className="card-header">
-          <h2 className="card-title">Side-by-Side Scenario Comparison Matrix ({scenarios.length} Versions)</h2>
-          <span className="pill">Share-Quantized Deterministic Comparison</span>
+          <h2 className="card-title">Scenario versions ({scenarios.length})</h2>
+          {activeScenario && <span className="stat-detail">Current: v{activeScenario.scenario_ver} · gate: {humanLabel(summary?.overall_clearance_status)}</span>}
         </div>
         {scenarios.length === 0 ? (
           <div className="banner" style={{ marginBottom: 0 }}>
-            No scenario versions created yet.
+            No scenario yet. Create one above to compute the allotment, bank holding, exposure headroom and stop-loss trigger.
           </div>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Ver</th>
-                  <th>Input Spec</th>
-                  <th>Quantized Bid Shares</th>
-                  <th>Assumed Price</th>
-                  <th>Allotment (INR Cr)</th>
-                  <th>Observed Price</th>
-                  <th>Stop-Loss Trigger</th>
-                  <th>Cutoff Mvmt</th>
-                  <th>Status</th>
-                  <th>Notes &amp; Author</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {scenarios.map((s) => {
-                  const stopLoss = s.stop_loss_trigger_inr ? Number(s.stop_loss_trigger_inr).toFixed(2) : "—";
-                  return (
-                    <tr key={s.scenario_id}>
-                      <td className="mono">
-                        <strong>v{s.scenario_ver}</strong>
-                      </td>
-                      <td className="mono" style={{ fontSize: "0.75rem" }}>
-                        {s.input_mode}: {s.lots_or_shares}
-                      </td>
-                      <td className="mono tabular">{s.proposed_shares_calc ?? "—"}</td>
-                      <td className="mono tabular">INR {s.assumed_price_inr ?? "—"}</td>
-                      <td className="mono tabular">
-                        <strong>{s.proposed_allotment_cr ?? "—"}</strong>
-                      </td>
-                      <td className="mono tabular">{s.observed_price_inr == null ? "—" : `INR ${s.observed_price_inr}`}</td>
-                      <td className="mono tabular">INR {stopLoss}</td>
-                      <td className="mono" style={{ fontSize: "0.75rem" }}>
-                        {s.post_cutoff_mvmt}
-                        {s.post_cutoff_mvmt_cr ? ` (${s.post_cutoff_mvmt_cr} Cr)` : ""}
-                      </td>
-                      <td>
-                        <span
-                          className={`pill ${
-                            s.status === "APPROVED"
-                              ? "pill-dark"
-                              : s.status === "AWAITING_ASSESSMENT"
-                                ? "pill-warn"
-                                : ""
-                          }`}
-                        >
-                          {s.status}
-                        </span>
-                        {s.approved_by && (
-                          <div style={{ fontSize: "0.6875rem", color: "#52525b" }}>by {s.approved_by}</div>
-                        )}
-                      </td>
-                      <td style={{ fontSize: "0.75rem" }}>
-                        <div className="mono">{s.author}</div>
-                        <div style={{ color: "#52525b" }}>{s.notes ?? "—"}</div>
-                      </td>
-                      <td style={{ textAlign: "right" }}>
-                        {(s.status === "ACTIVE" || s.status === "AWAITING_ASSESSMENT") && (
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={readOnly || busy}
-                            onClick={() => void handleApproveScenario(s.scenario_id)}
-                          >
-                            <CheckCircle2 size={13} />
-                            <span>Approve</span>
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Version</th>
+                    <th>Input</th>
+                    <th className="num">Shares</th>
+                    <th className="num">Bid price</th>
+                    <th className="num">Allotment</th>
+                    <th className="num">Stop-loss trigger</th>
+                    <th>Exposure change</th>
+                    <th>Status</th>
+                    <th>Prepared by</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {scenarios.map((s) => {
+                    const stopLoss = s.stop_loss_trigger_inr ? `₹${Number(s.stop_loss_trigger_inr).toFixed(2)}` : "—";
+                    const canApprove = s.status === "ACTIVE" || s.status === "AWAITING_ASSESSMENT";
+                    return (
+                      <tr key={s.scenario_id}>
+                        <td className="mono"><strong>v{s.scenario_ver}</strong></td>
+                        <td style={{ fontSize: "0.75rem" }}>{humanLabel(s.input_mode)}: <span className="mono">{s.lots_or_shares}</span></td>
+                        <td className="num mono">{formatCount(s.proposed_shares_calc)}</td>
+                        <td className="num mono">{s.assumed_price_inr ? `₹${s.assumed_price_inr}` : "—"}</td>
+                        <td className="num mono"><strong>{s.proposed_allotment_cr ? `₹${Number(s.proposed_allotment_cr).toFixed(2)} Cr` : "—"}</strong></td>
+                        <td className="num mono">{stopLoss}</td>
+                        <td style={{ fontSize: "0.75rem" }}>
+                          {humanLabel(s.post_cutoff_mvmt)}
+                          {s.post_cutoff_mvmt_cr ? ` (₹${s.post_cutoff_mvmt_cr} Cr)` : ""}
+                        </td>
+                        <td>
+                          <StatusPill code={s.status} />
+                          {s.approved_by && <div className="subtle-id">by {s.approved_by}</div>}
+                        </td>
+                        <td style={{ fontSize: "0.75rem" }}>
+                          <div className="mono">{s.author}</div>
+                          {s.notes && <div className="subtle-id">{s.notes}</div>}
+                        </td>
+                        <td style={{ textAlign: "right", minWidth: 120 }}>
+                          {canApprove && !readOnly && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={approveStatus?.id === s.scenario_id && approveStatus.state.kind === "busy"}
+                              title={reviewBlock ?? "Approve after every gate is re-checked"}
+                              onClick={() => void handleApproveScenario(s.scenario_id)}
+                            >
+                              <CheckCircle2 size={13} />
+                              <span>Approve</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {approveStatus && <InlineStatus state={approveStatus.state} />}
+            {!readOnly && activeScenario && (
+              <div className="subpanel">
+                <div className="form-label">Approval (reviewer only)</div>
+                <input
+                  className="input"
+                  aria-label="Approval rationale"
+                  placeholder="Approval rationale *"
+                  value={approveReason}
+                  onChange={(e) => setApproveReason(e.target.value)}
+                />
+                <label className="checkbox-row" style={{ marginTop: 8, fontSize: "0.75rem" }}>
+                  <input type="checkbox" checked={ackProvisional} onChange={(e) => setAckProvisional(e.target.checked)} />
+                  <span>Test only: allow approval while policy clauses are still pending verification</span>
+                </label>
+                {reviewBlock && <div className="reviewer-hint">{reviewBlock}</div>}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

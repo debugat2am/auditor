@@ -1164,6 +1164,7 @@ def run_deal_extraction(
             confidence=sel.confidence,
             confidence_basis=sel.confidence_basis,
             val_status=dec.val_status,
+            corroborating_sources_json=json.dumps(sel.corroborating) if sel.corroborating else None,
         )
         db.add(row)
         stored_fields.append(row)
@@ -1272,8 +1273,7 @@ def run_deal_extraction(
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     run_row.duration_ms = duration_ms
-    db.add(
-        AuditEvent(
+    run_event = AuditEvent(
             event_id=f"evt-{uuid4().hex[:12]}",
             deal_id=deal.deal_id,
             actor_id=actor_id,
@@ -1289,10 +1289,10 @@ def run_deal_extraction(
                     "local_only_docs": len(local_only_docs),
                 }
             ),
-            reason="Completed Phase 2 cited extraction and conflict detection",
+            reason="Cited extraction and source-conflict detection completed",
             version_tag=deal.active_ver,
-        )
     )
+    db.add(run_event)
     # The caller commits after refreshing dependent metrics and policy checks.
     db.flush()
 
@@ -1330,7 +1330,7 @@ def build_coverage_summary(
     populated_names = {
         f.field_name
         for f in stored_fields
-        if f.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"} and f.raw_value is not None
+        if f.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"} and f.raw_value is not None
     }
     cited_names = {
         f.field_name
@@ -1363,3 +1363,46 @@ def build_coverage_summary(
         "local_isolated_docs_count": local_isolated_docs_count,
         "external_llm_calls_made": external_llm_calls_made,
     }
+
+
+_OFFER_TYPES = {"FRESH", "OFS", "MIXED"}
+
+
+def sync_offer_type_from_fields(db: Session, deal: Deal, actor_id: str = "system_extraction") -> str | None:
+    """Fill an UNKNOWN case offer structure from the cited (or reviewer-overridden) issue mode.
+
+    An analyst-chosen structure is never overwritten; only UNKNOWN is filled, and the change is
+    audit-logged with the evidence it came from.
+    """
+    if deal.offer_type in _OFFER_TYPES:
+        return None
+    from app.services.financial_engine import build_effective_field_map  # local: avoid import cycle
+
+    _by_key, by_name = build_effective_field_map(db, deal.deal_id)
+    chosen = None
+    for ev in by_name.get("issue_mode", []):
+        if ev.val_status in {"EXTRACTED", "OVERRIDDEN"} and (ev.value_text or "").strip().upper() in _OFFER_TYPES:
+            chosen = ev
+            if ev.val_status == "OVERRIDDEN":
+                break
+    if chosen is None:
+        return None
+    new_type = chosen.value_text.strip().upper()
+    before = deal.offer_type
+    deal.offer_type = new_type
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal.deal_id,
+            actor_id=actor_id,
+            role="SYSTEM",
+            action_type="OFFER_STRUCTURE_SET_FROM_EVIDENCE",
+            source_ref=chosen.field_id,
+            before_json=json.dumps({"offer_type": before}),
+            after_json=json.dumps({"offer_type": new_type, "issue_mode_status": chosen.val_status}),
+            reason="Case offer structure filled from the cited issue mode (was not set at case creation).",
+            version_tag=deal.active_ver,
+        )
+    )
+    db.flush()
+    return new_type

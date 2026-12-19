@@ -24,8 +24,11 @@ from app.db.models import (
     Deal,
     ExceptionRecord,
     ExposureSnapshot,
+    ExtractedField,
+    FieldOverride,
     PolicyRule,
 )
+from app.services.display_labels import field_label, label as code_label
 from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.services.financial_engine import (
     ONE_CRORE,
@@ -80,7 +83,7 @@ def _pick_usable(by_name: dict[str, list[Any]], fname: str):
         if c.val_status == "OVERRIDDEN":
             return c
     for c in cands:
-        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return c
     return cands[0] if cands else None
 
@@ -105,9 +108,15 @@ def evaluate_policy_compliance(
     deal: Deal,
     scenario: Any | None = None,
     *,
-    strict_clause_verification: bool = False,
+    strict_clause_verification: bool | None = None,
 ) -> list[ComplianceTest]:
-    """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario."""
+    """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario.
+
+    `strict_clause_verification=None` (every caller except an explicit override) uses the case's stored
+    `policy_strict_mode`, so re-runs, exports, approvals and reassessments evaluate the same way.
+    """
+    if strict_clause_verification is None:
+        strict_clause_verification = bool(getattr(deal, "policy_strict_mode", False))
     _by_key, by_name = build_effective_field_map(db, deal.deal_id)
     rules = list(db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10").order_by(PolicyRule.rule_id.asc())).scalars().all())
     yaml_pack = get_policy_rules_yaml()
@@ -296,7 +305,7 @@ def evaluate_policy_compliance(
             series = _pick_latest_fy_series(by_name, "pat")[-years:]
             lineage["pat_series"] = [v.lineage_dict() for v in series]
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
-            actual_val = ", ".join(f"{p.period}={p.dec_val}" for p in series)
+            actual_val = " · ".join(_fy_amount_label(p) for p in series)
             dates = [int(v.period[2:]) for v in series]
             if (len(series) < years or dates[-1] - dates[0] != years - 1
                     or not all(v.is_usable_numeric for v in series)
@@ -434,7 +443,7 @@ def evaluate_policy_compliance(
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
                 explanation = (
-                    "Stage B post-listing rule held in MANUAL_REVIEW while Day-1 policy trigger mode/owner remain unverified."
+                    "Post-listing rule held for manual review while the policy trigger mode and owner remain unverified."
                 )
             elif sc_price is None:
                 status_4state = "MANUAL_REVIEW"
@@ -537,6 +546,36 @@ def evaluate_policy_compliance(
     return out_rows
 
 
+def _fy_amount_label(ev) -> str:
+    """'FY24: INR 68.54 Cr' — same unit and 2-dp rounding as every other rupee figure."""
+    if ev.dec_val is None:
+        return f"{ev.period}: [DATA UNAVAILABLE]"
+    if ev.unit == "INR_CRORE":
+        return f"{ev.period}: INR {format_decimal_display(ev.dec_val, 'INR_CRORE')} Cr"
+    return f"{ev.period}: {format_decimal_display(ev.dec_val, ev.unit)} {ev.unit}"
+
+
+def missing_critical_mandatory_fields(db: Session, deal_id: str) -> list[ExtractedField]:
+    """Critical mandatory fields with no extracted value and no reviewer-supplied value (DERIVED excluded)."""
+    rows = db.execute(
+        select(ExtractedField).where(
+            ExtractedField.deal_id == deal_id,
+            ExtractedField.is_mandatory.is_(True),
+            ExtractedField.val_status == "MISSING_CRITICAL",
+        )
+    ).scalars().all()
+    if not rows:
+        return []
+    overridden = set(
+        db.execute(
+            select(FieldOverride.field_id).where(
+                FieldOverride.deal_id == deal_id, FieldOverride.field_id.in_([r.field_id for r in rows])
+            )
+        ).scalars()
+    )
+    return [r for r in rows if r.field_id not in overridden]
+
+
 def compute_clearance_summary(
     db: Session,
     deal_id: str,
@@ -544,6 +583,9 @@ def compute_clearance_summary(
 ) -> tuple[str, list[str]]:
     """Aggregate overall IC approval clearance & explicit blocking reasons."""
     blockers: list[str] = []
+    if not compliance_tests:
+        # Fail closed: a case with no evaluated policy checks (e.g. no documents yet) is never "ready".
+        return "NOT_EVALUATED", ["Policy checks have not been evaluated for this case yet."]
 
     open_crit = (
         db.execute(
@@ -561,6 +603,28 @@ def compute_clearance_summary(
             f"{len(open_crit)} open CRITICAL exception(s) (missing mandatory fields or unresolved source conflicts)."
         )
 
+    # Missing mandatory data stays a blocker even after a reviewer acknowledges the exception:
+    # an acknowledgement discloses the gap, it does not supply the fact.
+    missing = missing_critical_mandatory_fields(db, deal_id)
+    if missing:
+        accepted = {
+            e.linked_entity_id
+            for e in db.execute(
+                select(ExceptionRecord).where(
+                    ExceptionRecord.deal_id == deal_id,
+                    ExceptionRecord.category == "MISSING_MANDATORY_FIELD",
+                    ExceptionRecord.resolution_status != "OPEN",
+                )
+            ).scalars()
+        }
+        names = sorted({f.field_name for f in missing})
+        shown = ", ".join(field_label(n) for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+        n_accepted = len({f.field_id for f in missing} & accepted)
+        blockers.append(
+            f"Mandatory data missing for {len(names)} critical field(s): {shown}"
+            + (f" ({n_accepted} accepted by a reviewer as disclosed gaps)." if n_accepted else ".")
+        )
+
     fails = [t.rule_id for t in compliance_tests if t.status_4state == "FAIL"]
     if fails:
         blockers.append(f"Policy breach (FAIL) on: {', '.join(fails)}.")
@@ -571,7 +635,7 @@ def compute_clearance_summary(
         if t.status_4state == "MANUAL_REVIEW" and t.lifecycle_stage == "PRE_IC"
     ]
     if manual_pre:
-        blockers.append(f"Pre-IC checks held in MANUAL_REVIEW: {', '.join(manual_pre)}.")
+        blockers.append(f"Pre-IC checks awaiting manual review: {', '.join(manual_pre)}.")
 
     unverified = [t.rule_id for t in compliance_tests if t.is_provisional_rule]
     if unverified:
@@ -581,7 +645,7 @@ def compute_clearance_summary(
 
     if fails:
         return "BLOCKED_POLICY_FAIL", blockers
-    if open_crit or manual_pre:
+    if open_crit or missing or manual_pre:
         return "BLOCKED_EXCEPTIONS_OR_MANUAL_REVIEW", blockers
     if unverified:
         return "BLOCKED_PROVISIONAL_CLAUSES", blockers

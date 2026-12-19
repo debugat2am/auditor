@@ -151,7 +151,7 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)) -> Deal:
                 "is_synthetic_demo": deal.is_synthetic_demo,
             }
         ),
-        reason="Initial Phase 1 IPO appraisal deal creation",
+        reason="IPO appraisal case created",
         version_tag="v0.1",
     )
     db.add(audit)
@@ -235,6 +235,9 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
     )
     if fld_cnt == 0:
         run_deal_extraction(db, demo_deal, use_llm_if_configured=False, actor_id="synthetic_demo")
+        # Recalculate for the extraction first (records its post-recalculation exception count), then
+        # create the benchmark scenario, which recalculates again with the bid applied.
+        reassess_after_input_change(db, demo_deal)
         if get_latest_scenario(db, demo_deal.deal_id) is None:
             create_or_fork_scenario(
                 db,
@@ -248,9 +251,7 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
                     notes="Initial synthetic benchmark bid scenario (INR 5.00 Cr @ INR 220).",
                 ),
             )
-        else:
-            reassess_after_input_change(db, demo_deal)
-            db.commit()
+        db.commit()
 
     return get_case(demo_deal.deal_id, db)
 

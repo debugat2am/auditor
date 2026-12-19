@@ -13,6 +13,7 @@ Strictly implements the submitted Phase 3 proposal Section 6, 8, and Requirement
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -48,8 +49,11 @@ from app.services.number_lock import (
     build_number_lock_registry,
     resolve_number_lock_template,
 )
-from app.services.office_bridge import get_office_bridge
+from app.services.office_bridge import get_office_bridge, office_backend_label
+from app.services.display_labels import label as code_label
 from app.services.policy_engine import policy_clause_summary
+
+MAX_PREVIEW_PAGES = 60
 
 _INK_BLACK = RGBColor(15, 23, 42)
 _INK_MUTED = RGBColor(71, 85, 105)
@@ -116,6 +120,74 @@ def _add_word_field(paragraph, field_instr: str, placeholder_text: str = "") -> 
     run_end._r.append(fld_end)
 
 
+TOC_HEADING = "TABLE OF CONTENTS"
+_TOC_PENDING = "–"
+
+
+def _add_static_toc(doc: docx.Document, titles: list[str]) -> list:
+    """Write one TOC line per section inside a single Word TOC field; return the page-number runs."""
+    from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+
+    page_runs = []
+    usable_width = doc.sections[0].page_width - doc.sections[0].left_margin - doc.sections[0].right_margin
+    for idx, title in enumerate(titles):
+        para = doc.add_paragraph()
+        para.paragraph_format.tab_stops.add_tab_stop(usable_width, WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        para.paragraph_format.space_after = Pt(4)
+        if idx == 0:
+            for kind, text in (("begin", None), ("instr", ' TOC \\o "1-1" \\h \\z \\u '), ("separate", None)):
+                run = para.add_run()
+                if kind == "instr":
+                    el = OxmlElement("w:instrText")
+                    el.set(qn("xml:space"), "preserve")
+                    el.text = text
+                else:
+                    el = OxmlElement("w:fldChar")
+                    el.set(qn("w:fldCharType"), kind)
+                run._r.append(el)
+        r_title = para.add_run(f"{title}\t")
+        r_title.font.name = "Calibri"
+        r_title.font.size = Pt(10)
+        r_title.font.color.rgb = _INK_BLACK
+        r_page = para.add_run(_TOC_PENDING)
+        r_page.font.name = "Calibri"
+        r_page.font.size = Pt(10)
+        r_page.font.color.rgb = _INK_BLACK
+        page_runs.append(r_page)
+        if idx == len(titles) - 1:
+            run_end = para.add_run()
+            fld_end = OxmlElement("w:fldChar")
+            fld_end.set(qn("w:fldCharType"), "end")
+            run_end._r.append(fld_end)
+    return page_runs
+
+
+def _norm_text(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _locate_section_pages(pdf_path: Path, titles: list[str]) -> tuple[int | None, dict[str, int]]:
+    """Return (1-based TOC page, {title: 1-based page}) by reading the rendered PDF after the TOC page."""
+    found: dict[str, int] = {}
+    toc_page: int | None = None
+    pdf_doc = pymupdf.open(str(pdf_path))
+    try:
+        pages = [_norm_text(pdf_doc.load_page(i).get_text("text")) for i in range(pdf_doc.page_count)]
+    finally:
+        pdf_doc.close()
+    for i, text in enumerate(pages):
+        if TOC_HEADING in text:
+            toc_page = i + 1
+            break
+    start = toc_page or 0
+    for title in titles:
+        for i in range(start, len(pages)):
+            if title in pages[i]:
+                found[title] = i + 1
+                break
+    return toc_page, found
+
+
 def _enable_update_fields_on_open(doc: docx.Document) -> None:
     settings_el = doc.settings.element
     upd = OxmlElement("w:updateFields")
@@ -159,6 +231,13 @@ def _add_styled_table(
             for idx, width_in in enumerate(col_widths):
                 if idx < len(row.cells):
                     row.cells[idx].width = Inches(width_in)
+    # A row never breaks across pages (a split row puts the page footer/header inside a value),
+    # and the header row repeats on continuation pages.
+    for r_idx, row in enumerate(tbl.rows):
+        tr_pr = row._tr.get_or_add_trPr()
+        tr_pr.append(OxmlElement("w:cantSplit"))
+        if r_idx == 0:
+            tr_pr.append(OxmlElement("w:tblHeader"))
     doc.add_paragraph("")
 
 
@@ -253,8 +332,8 @@ def export_ic_note_docx_and_pdf(
         e: NumberLockEntry | None = registry.get(token)
         if not e:
             all_missing_tokens.append(token)
-            return [label, "[DATA UNAVAILABLE]", "DATA_UNAVAILABLE", "Missing across SOT"]
-        return [label, e.display_text, e.badge, e.citation]
+            return [label, "[DATA UNAVAILABLE]", "Unavailable", "Missing across sources"]
+        return [label, e.display_text, code_label(e.badge), e.citation]
 
     def _disclosure_rows(label, name):
         entries = sorted({v.period for v in by_name.get(name, [])})
@@ -317,7 +396,7 @@ def export_ic_note_docx_and_pdf(
     r_t.font.color.rgb = _INK_BLACK
 
     p_sub = doc.add_paragraph()
-    r_sub = p_sub.add_run(f"{deal.issuer_name} ({deal.segment} · {deal.offer_type})")
+    r_sub = p_sub.add_run(f"{deal.issuer_name} ({code_label(deal.segment)} · {code_label(deal.offer_type)})")
     r_sub.bold = True
     r_sub.font.size = Pt(12)
     r_sub.font.color.rgb = _INK_MUTED
@@ -340,30 +419,61 @@ def export_ic_note_docx_and_pdf(
         [
             ["Deal Workspace ID", deal.deal_id],
             ["Issuer Legal Name", deal.issuer_name],
-            ["Segment / Offer Structure", f"{deal.segment} / {deal.offer_type}"],
+            ["Segment / Offer Structure", f"{code_label(deal.segment)} / {code_label(deal.offer_type)}"],
             ["Appraisal As-Of Cut-Off Date", deal.appraisal_as_of_date],
-            ["Active Scenario Version", f"v{active_scenario.scenario_ver} ({active_scenario.status})" if active_scenario else "None Created"],
-            ["System IC Clearance Status", clearance_status],
+            ["Active Scenario Version", f"v{active_scenario.scenario_ver} ({code_label(active_scenario.status)})" if active_scenario else "None created"],
+            ["System IC Clearance Status", code_label(clearance_status)],
             ["Export Run ID & Generated UTC", f"{export_run_id} · {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"],
             ["Calculation Method", "Deterministic Python Decimal (0 LLM math/policy calls)"],
         ],
         [2.6, 4.2],
     )
 
-    # Page 2: Native Word Table of Contents (updated cleanly by Word COM before PDF save)
+    # Page 2: populated Table of Contents. The entries are the cached result of a real Word TOC field,
+    # so Word can still refresh it, while LibreOffice (which does not update TOC fields headlessly)
+    # prints the deterministic entries. Page numbers are filled from the rendered PDF (second pass).
     doc.add_page_break()
     p_toc_h = doc.add_paragraph()
-    r_th = p_toc_h.add_run("TABLE OF CONTENTS")
+    r_th = p_toc_h.add_run(TOC_HEADING)
     r_th.bold = True
     r_th.font.size = Pt(11)
     r_th.font.color.rgb = _INK_BLACK
-    p_toc_field = doc.add_paragraph()
-    _add_word_field(p_toc_field, 'TOC \\o "1-2" \\h \\z \\u', "Table of Contents updated on Word export.")
+    toc_page_runs = _add_static_toc(doc, SECTION_TITLES)
     doc.add_page_break()
 
     # Persist ICNoteSection records cleanly for UC2 Object 4
     db.execute(delete(ICNoteSection).where(ICNoteSection.deal_id == deal.deal_id))
     section_rows_to_save: list[ICNoteSection] = []
+
+    metric_by_code = {m.metric_code: m for m in metrics}
+    section_token_start = [0]
+
+    def _section_calculated_facts() -> dict[str, dict]:
+        """Calculated figures this section actually cites, with value, unit, workbook cell and input lineage."""
+        tokens = all_tokens_referenced[section_token_start[0]:]
+        section_token_start[0] = len(all_tokens_referenced)
+        facts: dict[str, dict] = {}
+        for token in tokens:
+            if not token.startswith("calc.") or token in facts:
+                continue
+            entry = registry.get(token)
+            m = metric_by_code.get(token.removeprefix("calc."))
+            try:
+                lineage = json.loads(m.input_lineage_json or "{}") if m else {}
+            except ValueError:
+                lineage = {}
+            facts[token] = {
+                "metric_code": token.removeprefix("calc."),
+                "display_text": entry.display_text if entry else "[DATA UNAVAILABLE]",
+                "unrounded_value": m.unrounded_dec_str if m else None,
+                "unit": m.unit if m else None,
+                "period": m.period if m else None,
+                "formula": m.formula if m else None,
+                "excel_cell": m.excel_cell if m else None,
+                "status": m.exc_status if m else "MISSING",
+                "input_lineage": lineage,
+            }
+        return facts
 
     def _record_section(idx: int, title: str, narrative_txt: str, facts_rows: list[list[str]]) -> None:
         section_rows_to_save.append(
@@ -373,7 +483,7 @@ def export_ic_note_docx_and_pdf(
                 section_name=title,
                 order_idx=idx,
                 verified_facts_json=json.dumps(facts_rows, ensure_ascii=False),
-                calculated_facts_json="{}",
+                calculated_facts_json=json.dumps(_section_calculated_facts(), ensure_ascii=False),
                 narrative_placeholders=narrative_txt,
                 sources_json=json.dumps([r[3] for r in facts_rows if len(r) > 3], ensure_ascii=False),
                 rev_status="DRAFT",
@@ -387,7 +497,7 @@ def export_ic_note_docx_and_pdf(
         f"{deal.appraisal_as_of_date}. Under Scenario {{{{scenario.version}}}} proposing "
         "{{scenario.proposed_allotment_cr}}, implied post-issue market capitalization at the cap price is "
         "{{calc.post_issue_mcap_cap_cr}} and issue size is {{calc.issue_size_cap_cr}}. "
-        f"Automated system gate status is {clearance_status}; human Investment Committee sign-off is required."
+        f"Automated system gate status: {code_label(clearance_status)}. Human Investment Committee sign-off is required."
     )
     doc.add_paragraph(s1_text)
     if blockers:
@@ -547,7 +657,7 @@ def export_ic_note_docx_and_pdf(
         "(original extracted citations preserved)."
     )
     exc_rows = [
-        [e.category, e.severity, e.resolution_status, e.trigger_detail]
+        [code_label(e.category), code_label(e.severity), code_label(e.resolution_status), " ".join((e.trigger_detail or "").split())]
         for e in non_missing_exc[:20]
     ] or [["NONE", "—", "—", "No non-missing exceptions recorded."]]
     _add_styled_table(doc, ["Category", "Severity", "Status", "Detail"], exc_rows, [1.6, 0.9, 1.0, 3.3])
@@ -573,12 +683,12 @@ def export_ic_note_docx_and_pdf(
     pol_rows = [
         [
             t.rule_id,
-            t.lifecycle_stage,
+            code_label(t.lifecycle_stage),
             "Pending manual review" if t.is_provisional_rule else t.policy_clause,
             t.threshold,
             t.actual_val or "—",
             t.headroom or "—",
-            t.status_4state,
+            code_label(t.status_4state),
         ]
         for t in compliance_tests
     ]
@@ -586,7 +696,7 @@ def export_ic_note_docx_and_pdf(
         doc,
         ["Rule", "Stage", "Clause Flag", "Threshold", "Actual", "Headroom", "Verdict"],
         pol_rows,
-        [0.7, 0.85, 1.15, 1.25, 1.15, 0.9, 0.8],
+        [0.6, 0.7, 1.15, 1.15, 1.25, 0.85, 1.0],
     )
     _record_section(9, SECTION_TITLES[8], "Deterministic Policy Compliance Matrix.", pol_rows)
 
@@ -596,6 +706,12 @@ def export_ic_note_docx_and_pdf(
         "Section 10 renders 100% deterministically from internal exposure records and versioned scenarios with ZERO LLM prose. "
         "Final investment authority rests solely with AU Small Finance Bank's Investment Committee."
     )
+    def _fmt_shares(raw_str: str | None) -> str:
+        try:
+            return f"{int(Decimal(raw_str)):,}" if raw_str else "—"
+        except Exception:
+            return raw_str or "—"
+
     def _fmt_sc_allot(raw_str: str | None) -> str:
         if not raw_str:
             return "—"
@@ -609,12 +725,12 @@ def export_ic_note_docx_and_pdf(
     sc_rows = [
         [
             f"v{s.scenario_ver}",
-            s.input_mode,
-            s.proposed_shares_calc or "—",
+            code_label(s.input_mode),
+            _fmt_shares(s.proposed_shares_calc),
             s.assumed_price_inr or "—",
             _fmt_sc_allot(s.proposed_allotment_cr),
-            s.post_cutoff_mvmt,
-            s.status,
+            code_label(s.post_cutoff_mvmt),
+            code_label(s.status),
             s.approved_by or "Pending",
         ]
         for s in scenarios
@@ -640,10 +756,10 @@ def export_ic_note_docx_and_pdf(
         ["Investment Committee Decision Field", "Manual Committee Entry / Sign-Off"],
         [
             ["Committee Decision", "[  ] APPROVE    [  ] APPROVE WITH CONDITIONS    [  ] DEFER    [  ] REJECT"],
-            ["Approved Bid Cap / Ticket Limit", "INR ________________ Crore   |   Max Shares: ________________"],
-            ["Conditions / Post-Listing Triggers", "____________________________________________________________"],
-            ["Authorised Signatory Name & Role", "____________________________________________________________"],
-            ["Signature & Timestamp", "____________________________________________________________"],
+            ["Approved Bid Cap / Ticket Limit", "INR ____________ Cr   |   Max shares: ____________"],
+            ["Conditions / Post-Listing Triggers", "_" * 44],
+            ["Authorised Signatory Name & Role", "_" * 44],
+            ["Signature & Timestamp", "_" * 44],
         ],
         [2.5, 4.3],
     )
@@ -655,9 +771,11 @@ def export_ic_note_docx_and_pdf(
 
     doc.save(docx_path)
 
-    # Convert saved DOCX directly to PDF via Windows Word COM (updating TOC & header/footer fields!)
+    # Convert the saved DOCX to PDF with the configured Office engine, then fill the contents page
+    # with the real page numbers read from that PDF and convert once more (layout is unchanged:
+    # only the right-aligned page numbers differ between the passes).
     bridge = get_office_bridge(settings.OFFICE_BACKEND)
-    sync_result = synchronize_docx_and_pdf(
+    sync_kwargs = dict(
         docx_path=docx_path,
         pdf_path=pdf_path,
         preview_dir=preview_dir,
@@ -665,6 +783,14 @@ def export_ic_note_docx_and_pdf(
         deal_id=deal.deal_id,
         bridge=bridge,
     )
+    sync_result = synchronize_docx_and_pdf(**sync_kwargs)
+    if sync_result.pdf_page_count > 0 and pdf_path.exists():
+        _toc_page, section_pages = _locate_section_pages(pdf_path, SECTION_TITLES)
+        if len(section_pages) == len(SECTION_TITLES):
+            for title, run in zip(SECTION_TITLES, toc_page_runs):
+                run.text = str(section_pages[title])
+            doc.save(docx_path)
+            sync_result = synchronize_docx_and_pdf(**sync_kwargs)
 
     unique_refs = list(dict.fromkeys(all_tokens_referenced))
     unique_missing = list(dict.fromkeys(all_missing_tokens))
@@ -690,7 +816,7 @@ def export_ic_note_docx_and_pdf(
                 "number_lock_passed": nl_result.number_lock_passed,
                 "backend": sync_result.conversion_backend,
             }),
-            reason="Word COM field/TOC update + PDF export & structural verification",
+            reason=f"IC Note PDF exported from the final DOCX in {office_backend_label(sync_result.conversion_backend)}; headings, contents page and deal ID verified in both files",
             version_tag=deal.active_ver,
         )
     )
@@ -750,9 +876,21 @@ def synchronize_docx_and_pdf(
             if err_marker in pdf_full_norm:
                 issues.append(f"Unresolved Word field error in PDF: '{err_marker}'")
 
+        # Headings must appear in the body, not merely in the contents page.
+        norm_pages = [_norm_text(t) for t in pdf_pages_text]
+        toc_idx = next((i for i, t in enumerate(norm_pages) if TOC_HEADING in t), None)
+        body_norm = " ".join(norm_pages[(toc_idx + 1) if toc_idx is not None else 0:])
+        toc_norm = norm_pages[toc_idx] if toc_idx is not None else ""
+        toc_populated = toc_idx is not None and all(
+            re.search(re.escape(title) + r"[ .…]*\d+", toc_norm) for title in SECTION_TITLES
+        )
+        footers_rendered = page_cnt > 0 and all(
+            f"Page {i + 1} of {page_cnt}" in norm_pages[i] for i in range(page_cnt)
+        )
+
         matched_headings = 0
         for sec_title in SECTION_TITLES:
-            if sec_title in pdf_full_norm and sec_title in docx_full_norm:
+            if sec_title in body_norm and sec_title in docx_full_norm:
                 matched_headings += 1
             else:
                 issues.append(f"Heading mismatch/missing across DOCX/PDF: '{sec_title}'")
@@ -760,8 +898,8 @@ def synchronize_docx_and_pdf(
         if deal_id not in pdf_full_norm:
             issues.append(f"Deal ID '{deal_id}' missing from exported PDF text.")
 
-        # Render up to 10 pages as PNG previews for instant browser viewing & verification
-        for p_idx in range(min(10, page_cnt)):
+        # Render every page (bounded for safety) so the sign-off page is always previewable
+        for p_idx in range(min(MAX_PREVIEW_PAGES, page_cnt)):
             pix = pdf_doc.load_page(p_idx).get_pixmap(matrix=pymupdf.Matrix(1.6, 1.6), alpha=False)
             prev_name = f"ic_note_preview_p{p_idx + 1}.png"
             (preview_dir / prev_name).write_bytes(pix.tobytes("png"))
@@ -774,8 +912,8 @@ def synchronize_docx_and_pdf(
         )
         return DocxPdfSyncResult(
             conversion_backend=bridge.name,
-            toc_updated=(bridge.name == "com"),
-            headers_footers_updated=(bridge.name == "com"),
+            toc_updated=bool(toc_populated),
+            headers_footers_updated=bool(footers_rendered),
             bookmarks_exported=len(toc_entries) > 0,
             docx_sections_count=len(SECTION_TITLES),
             pdf_page_count=page_cnt,

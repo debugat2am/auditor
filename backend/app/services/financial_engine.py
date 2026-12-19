@@ -55,14 +55,14 @@ class EffectiveValue:
     def is_usable_numeric(self) -> bool:
         return (
             self.dec_val is not None
-            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL"}
+            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
         )
 
     @property
     def is_usable_text(self) -> bool:
         return (
             bool(self.value_text)
-            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL"}
+            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
         )
 
     def lineage_dict(self) -> dict[str, Any]:
@@ -265,7 +265,7 @@ def _pick_single(
         if c.val_status == "OVERRIDDEN":
             return c
     for c in candidates:
-        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return c
     return candidates[0]
 
@@ -278,7 +278,7 @@ def _pick_latest_fy_series(
     cands = by_name.get(field_name, [])
     fy_items: list[tuple[int, EffectiveValue]] = []
     for c in cands:
-        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             continue
         m = re.fullmatch(r"FY(\d{2,4})", c.period.upper())
         if m:
@@ -312,7 +312,7 @@ def _pick_stub_periods(by_name: dict[str, list[EffectiveValue]], field_name: str
         c
         for c in cands
         if re.match(r"^(?:9M|6M|3M|Q[1-4])FY\d{2,4}$", c.period.upper())
-        and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}
+        and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
     ]
 
 
@@ -338,7 +338,7 @@ def _guard_binary(
         lineage[b.field_name if not a or a.field_name != b.field_name else "prior"] = b.lineage_dict()
 
     for label, item in (("primary", a), ("secondary", b)):
-        if item is None or item.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if item is None or item.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return {
                 "metric_code": metric_code,
                 "scenario_id": scenario_id,
@@ -439,7 +439,7 @@ def _by_period(by_name: dict[str, list[EffectiveValue]], name: str, require_tabl
     rank = {"CONSOLIDATED": 0, "STANDALONE": 1}
     out: dict[str, EffectiveValue] = {}
     for c in by_name.get(name, []):
-        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"} or not c.is_usable_numeric:
+        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"} or not c.is_usable_numeric:
             continue
         if require_table and not (c.method.startswith("RESTATED_TABLE") or c.method.startswith("PDFPLUMBER_TABLE") or c.is_overridden):
             continue  # printed value without an explicit period column cannot be matched per period
@@ -534,9 +534,11 @@ def _sync_derived_requirements(
     for spec in get_field_catalog():
         if not (spec.mandatory and spec.derived_metric):
             continue
+        missing_status = "MISSING_CRITICAL" if spec.severity == "CRITICAL" else "MISSING_NON_CRITICAL"
         for field in by_name.get(spec.name, []):
-            if field.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+            if field.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
                 continue
+            row = db.get(ExtractedField, field.field_id)
             issues = db.scalars(select(ExceptionRecord).where(
                 ExceptionRecord.deal_id == deal_id,
                 ExceptionRecord.category == "MISSING_MANDATORY_FIELD",
@@ -544,10 +546,19 @@ def _sync_derived_requirements(
                 ExceptionRecord.linked_entity_id == field.field_id,
             )).all()
             if (spec.derived_metric, spec.unit) in successful:
+                # Satisfied by a clean Decimal calculation: the field is DERIVED, not missing, on every
+                # screen and report (keeps "Missing Critical" equal to open critical exceptions).
+                if row is not None and row.val_status != "DERIVED":
+                    row.val_status = "DERIVED"
+                    row.confidence_basis = f"Not printed; satisfied by calculated metric {spec.derived_metric}."
                 for issue in issues:
                     if issue.resolution_status == "OPEN":
                         db.delete(issue)
-            elif not issues:
+                continue
+            if row is not None and row.val_status == "DERIVED":
+                row.val_status = missing_status
+                row.confidence_basis = "No verified evidence found across active deal documents."
+            if not issues:
                 # An override can invalidate a previously successful calculation.
                 db.add(ExceptionRecord(
                     exception_id=f"exc-{uuid4().hex[:10]}", deal_id=deal_id,

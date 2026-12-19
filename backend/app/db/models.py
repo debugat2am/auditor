@@ -21,6 +21,9 @@ class Deal(Base):
     active_ver: Mapped[str] = mapped_column(String(32), default="v0.1")
     status: Mapped[str] = mapped_column(String(64), default="DRAFT")
     is_synthetic_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Case-level policy setting: hold passes on unverified clauses in MANUAL_REVIEW. Every evaluation
+    # (explicit re-run, export, approval, reassessment) reads it, so they cannot disagree.
+    policy_strict_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     prepared_by: Mapped[str] = mapped_column(String(128), default="analyst_default")
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -129,6 +132,8 @@ class ExtractedField(Base):
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
     confidence_basis: Mapped[str | None] = mapped_column(String(255), nullable=True)
     val_status: Mapped[str] = mapped_column(String(64), default="PENDING")
+    # Same-value readings from other pages/bases folded into this row (JSON list); evidence only.
+    corroborating_sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 # 7. CALCULATED_METRICS (UC2 Object 2)

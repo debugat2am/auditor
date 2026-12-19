@@ -193,6 +193,21 @@ export interface ExtractedFieldView {
   override_unit?: string | null;
   override_by?: string | null;
   override_reason?: string | null;
+  /** Same-value readings on other pages or bases, folded into this row as evidence. */
+  corroborating_sources?: CorroboratingSource[];
+}
+
+export interface CorroboratingSource {
+  doc_id: string;
+  doc_name: string;
+  page_id?: string | null;
+  pdf_page_index: number;
+  printed_page_label?: string | null;
+  section_ref?: string | null;
+  acct_basis: string;
+  raw_value: string;
+  verbatim_quote?: string | null;
+  extraction_method?: string | null;
 }
 
 export interface ExceptionView {
@@ -360,6 +375,8 @@ export interface Phase3EvaluationSummary {
   comments: ReviewCommentView[];
   overall_clearance_status: string;
   clearance_blockers: string[];
+  /** Case-level setting used by every policy evaluation (re-run, export, approval). */
+  strict_clause_verification?: boolean;
   provisional_policy_notice: string;
   llm_calls_made: number;
 }
@@ -405,6 +422,8 @@ export interface NumberLockResult {
 }
 
 export interface ExportBundleSummary {
+  stale_since?: string | null;
+  stale_reason?: string | null;
   export_run_id: string;
   deal_id: string;
   generated_at: string;

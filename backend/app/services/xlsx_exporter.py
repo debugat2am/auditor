@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.schemas.export import ExcelParityCheckResult
 from app.services.financial_engine import exposure_amount, concentration_base, exposure_movement, build_effective_field_map, parse_decimal_safe, _pick_latest_fy_series, _pick_single, fiscal_window
-from app.services.office_bridge import get_office_bridge
+from app.services.office_bridge import office_backend_label, get_office_bridge
 from app.services.policy_engine import compute_clearance_summary, policy_clause_summary
 
 _THIN = Side(border_style="thin", color="CBD5E1")
@@ -67,6 +67,25 @@ def _style_header_row(ws, row_idx: int, col_count: int) -> None:
         cell.fill = _FILL_HDR
         cell.border = _BORDER
         cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+
+def _corroborating_text(raw: str | None) -> str:
+    """Same-value readings on other pages/bases, one per line: document, page, basis and quote."""
+    if not raw:
+        return "—"
+    try:
+        refs = json.loads(raw)
+    except (TypeError, ValueError):
+        return "—"
+    lines = []
+    for r in refs if isinstance(refs, list) else []:
+        if not isinstance(r, dict):
+            continue
+        page = f"PDF p.{r.get('pdf_page_index') or '?'}" + (f" / Pr.{r['printed_page_label']}" if r.get("printed_page_label") else "")
+        basis = "basis not stated" if r.get("acct_basis") in (None, "NOT_APPLICABLE") else str(r["acct_basis"]).title()
+        quote = " ".join(str(r.get("verbatim_quote") or "").split())
+        lines.append(f"{r.get('doc_name') or 'Source'} ({page}, {basis}): {r.get('raw_value') or ''}" + (f" — \"{quote[:160]}\"" if quote else ""))
+    return "\n".join(lines) or "—"
 
 
 def _style_title_block(ws, deal: Deal, title: str, col_count: int, clause_summary: str) -> int:
@@ -176,6 +195,8 @@ def export_ipo_working_xlsx(
     def _display_value(ev) -> str | float:
         if not ev or ev.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
             return "[DATA UNAVAILABLE]"
+        if ev.val_status == "DERIVED":
+            return "[DERIVED — see calculated metric]"
         if ev.val_status == "CONFLICTING":
             return "[CONFLICT — REQUIRES OVERRIDE]"
         if ev.is_usable_numeric and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO", "COUNT"}:
@@ -223,7 +244,7 @@ def export_ipo_working_xlsx(
         ["Active Bid Scenario", f"v{active_scenario.scenario_ver} ({active_scenario.status})" if active_scenario else "None", active_scenario.status if active_scenario else "MISSING", "Calculated in Python Decimal (0 LLM calls)"],
         ["Reviewer Overrides (Fields / Events)", f"{unique_override_fields} field(s) / {total_override_events} event(s)", "IMMUTABLE", f"Unique overridden fields={unique_override_fields}; total override ledger events={total_override_events}; original citations preserved"],
         ["Open Exceptions Count", sum(1 for e in exceptions if e.resolution_status == "OPEN"), "MONITOR", "See 09_Exceptions tab"],
-        ["Excel COM Recalculation Parity", "PENDING_CHECK", "PENDING", "Populated below after Windows Excel COM CalculateFullRebuild"],
+        ["Formula Recalculation Parity", "PENDING_CHECK", "PENDING", f"Stamped after full recalculation in {office_backend_label(get_office_bridge(settings.OFFICE_BACKEND).name)}"],
     ]
     for offset, row_vals in enumerate(ctrl_rows, start=1):
         _write_table_row(ws0, r + offset, row_vals)
@@ -637,9 +658,10 @@ def export_ipo_working_xlsx(
             parity_cells["scenario_post_deal_group_exposure_cr"] = ("07_Policy_Compliance", f"E{idx_t}")
 
     # ---------------- 08_Lineage_&_Sources ----------------
-    _style_title_block(ws8, deal, "08 · Field Extraction, Overrides & Source Provenance Ledger", 8, clause_summary)
-    _write_table_row(ws8, 5, ["Field Name", "Domain", "Period / Basis", "Original Extracted Value", "Effective Value", "Status", "Document & Page Citation", "Verbatim Quote"])
-    _style_header_row(ws8, 5, 8)
+    _style_title_block(ws8, deal, "08 · Field Extraction, Overrides & Source Provenance Ledger", 9, clause_summary)
+    _write_table_row(ws8, 5, ["Field Name", "Domain", "Period / Basis", "Original Extracted Value", "Effective Value", "Status", "Document & Page Citation", "Verbatim Quote", "Additional Source References"])
+    _style_header_row(ws8, 5, 9)
+    ws8.column_dimensions["I"].width = 60
     ov_by_fid = {o.field_id: o for o in overrides}
     for idx_f, f in enumerate(raw_fields, start=6):
         doc = docs_by_id.get(f.doc_id) if f.doc_id else None
@@ -661,6 +683,7 @@ def export_ipo_working_xlsx(
             f.val_status,
             doc_pg,
             f.verbatim_quote or "—",
+            _corroborating_text(f.corroborating_sources_json),
         ], is_override=bool(ov), text_only=True)
 
     # ---------------- 09_Exceptions ----------------
@@ -886,7 +909,7 @@ def verify_workbook_recalculation(
         # Stamp PASS status back into 00_Control and recalculate cleanly once so saved workbook shows PASS
         wb_stamp = openpyxl.load_workbook(xlsx_path)
         ws0 = wb_stamp["00_Control"]
-        ws0.cell(parity_stamp_row, 2, value=f"PASS ({len(parity_checks)} cells verified via {bridge.name})")
+        ws0.cell(parity_stamp_row, 2, value=f"PASS ({len(parity_checks)} cells verified in {office_backend_label(bridge.name)})")
         ws0.cell(parity_stamp_row, 3, value="VERIFIED_ZERO_ERRORS")
         wb_stamp.save(xlsx_path)
         wb_stamp.close()
@@ -905,7 +928,7 @@ def verify_workbook_recalculation(
                 "formula_errors": len(error_cells),
                 "all_parity_passed": all_ok,
             }),
-            reason="Windows Excel COM recalculation & Decimal read-back check",
+            reason=f"Workbook recalculated in {office_backend_label(bridge.name)}; every formula cell read back and compared with the Python Decimal value",
             version_tag=deal.active_ver,
         )
     )

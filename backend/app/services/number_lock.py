@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.display_labels import label, with_unit
 from app.db.models import (
     CalculatedMetric,
     ComplianceTest,
@@ -141,13 +142,17 @@ def build_number_lock_registry(
                 disp = "[DATA UNAVAILABLE]"
                 badge = "DATA_UNAVAILABLE"
                 cit = "[DATA UNAVAILABLE — Absent across SOT]"
+            elif ev.val_status == "DERIVED":
+                disp = "[DERIVED — see calculated metric]"
+                badge = "DERIVED"
+                cit = "Not printed in filings; satisfied by a deterministic Decimal calculation"
             elif ev.val_status == "CONFLICTING":
                 disp = "[CONFLICT — REQUIRES OVERRIDE]"
                 badge = "CONFLICT"
                 cit = f"[Unresolved conflict involving {doc.file_name if doc else 'multiple docs'}]"
             else:
                 if ev.dec_val is not None and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO"}:
-                    disp = f"{format_decimal_display(ev.dec_val, ev.unit)} {ev.unit}"
+                    disp = with_unit(format_decimal_display(ev.dec_val, ev.unit), ev.unit)
                 else:
                     disp = str(ev.value_text or "[DATA UNAVAILABLE]")
                 badge = "OVERRIDDEN" if ov else "EXTRACTED"
@@ -188,7 +193,7 @@ def build_number_lock_registry(
 
     for m in metrics:
         if m.exc_status == "OK" and m.rounded_display_str is not None:
-            disp = f"{m.rounded_display_str} {m.unit}"
+            disp = with_unit(m.rounded_display_str, m.unit)
             badge = "CALCULATED"
         else:
             disp = m.rounded_display_str or f"[N/A — {m.exc_status}]"
@@ -199,7 +204,8 @@ def build_number_lock_registry(
             unrounded_value=m.unrounded_dec_str,
             unit=m.unit,
             badge=badge,
-            citation=f"[Calc Engine: {m.metric_code} | {m.excel_cell or 'N/A'} | {m.formula}]",
+            # Concise cell reference; the full guarded =IF(...) formula lives in the workbook and lineage view.
+            citation=(f"Calculated · workbook {m.excel_cell}" if m.excel_cell else "Calculated · Python Decimal engine"),
         )
 
     for t in compliance_tests:
@@ -240,7 +246,7 @@ def build_number_lock_registry(
     )
     registry["exposure.existing_exposure_cr"] = NumberLockEntry(
         token="exposure.existing_exposure_cr",
-        display_text=f"{exp_snap.existing_exposure_cr} INR_CRORE" if (exp_snap and exp_snap.existing_exposure_cr) else "[DATA UNAVAILABLE]",
+        display_text=with_unit(str(exp_snap.existing_exposure_cr), "INR_CRORE") if (exp_snap and exp_snap.existing_exposure_cr) else "[DATA UNAVAILABLE]",
         unrounded_value=exp_snap.existing_exposure_cr if exp_snap else None,
         unit="INR_CRORE",
         badge="RESTRICTED_LOCAL",
@@ -250,7 +256,7 @@ def build_number_lock_registry(
     if active_scenario:
         registry["scenario.version"] = NumberLockEntry(
             token="scenario.version",
-            display_text=f"v{active_scenario.scenario_ver} ({active_scenario.status})",
+            display_text=f"v{active_scenario.scenario_ver} ({label(active_scenario.status)})",
             unrounded_value=str(active_scenario.scenario_ver),
             unit="VERSION",
             badge="SCENARIO",
@@ -259,9 +265,9 @@ def build_number_lock_registry(
         sc_allot_disp = "[DATA UNAVAILABLE]"
         if active_scenario.proposed_allotment_cr:
             try:
-                sc_allot_disp = f"{format_decimal_display(Decimal(active_scenario.proposed_allotment_cr), 'INR_CRORE')} INR_CRORE"
+                sc_allot_disp = with_unit(format_decimal_display(Decimal(active_scenario.proposed_allotment_cr), 'INR_CRORE'), 'INR_CRORE')
             except Exception:
-                sc_allot_disp = f"{active_scenario.proposed_allotment_cr} INR_CRORE"
+                sc_allot_disp = with_unit(str(active_scenario.proposed_allotment_cr), "INR_CRORE")
         registry["scenario.proposed_allotment_cr"] = NumberLockEntry(
             token="scenario.proposed_allotment_cr",
             display_text=sc_allot_disp,
@@ -317,6 +323,8 @@ def resolve_number_lock_template(
             return "[DATA UNAVAILABLE]"
         if entry.citation and entry.citation not in citations:
             citations.append(entry.citation)
+        if entry.badge == "DATA_UNAVAILABLE" and entry.display_text.startswith("["):
+            return entry.display_text  # the placeholder already says so; no duplicate tag
         return f"{entry.display_text} [{entry.badge}]"
 
     resolved = _PLACEHOLDER_RE.sub(_replace, template)

@@ -312,7 +312,7 @@ def test_export_reconciliation_ordering_latest_override_citations_and_integrity(
             assert "225 -> 223 (INR)" in ic_txt and "225 -> 220 (INR)" in ic_txt
             assert "SYNTHETIC BBB+" in ic_txt
             assert "+2 notch(es) above BBB-" in ic_txt
-            assert "PC-02" in ic_txt and "BLOCKED_POLICY_FAIL" in ic_txt
+            assert "PC-02" in ic_txt and "Blocked — policy check failed" in ic_txt  # human label, no raw enum in the PDF
 
             # 4. Verify Audit Trail CSV & JSON preserve BOTH override events cleanly
             csv_rows = list(csv.DictReader(arts["audit_trail_csv"].read_text(encoding="utf-8").splitlines()))

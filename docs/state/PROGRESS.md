@@ -17,6 +17,40 @@ The note and workbook preserve page citations for individual risks and litigatio
 
 Confirm the mandatory catalog and validate the local results against independent annotations before reporting benchmark accuracy. Keep source documents, raw outputs and comparison reports outside Git.
 
+## Pre-freeze overhaul (16 Dec 2026, branch `fix/pre-freeze-overhaul`)
+
+Verified on Linux with LibreOffice, offline (`LLM_PROVIDER=offline`), 16 Dec 2026:
+
+- Backend `pytest -q`: **159 passed**. Frontend: `npx tsc --noEmit`, `npm run build` and `npm test` (`tests/case-read-only.test.mjs`, 2 tests) pass.
+- Real nine-document Tonbo reconciliation (604 pages, fresh ingest, run separately on `main` `83f04b1` and this branch, same scripts, outside Git):
+
+| Check | `main` | Branch |
+|---|---|---|
+| Eligible mandatory fields matching review | 59/59 | **59/59** |
+| Python–Excel parity (LibreOffice) | 31/31, 0 formula errors | **31/31, 0 formula errors** |
+| Number-Lock | passed, 0 unbound literals | passed, 0 unbound literals |
+| Field rows | 249 (18 same-value rows without accounting basis) | 231 canonical rows; all 18 secondary readings kept as corroborating references (document, page, quote, basis), 27 references in total including 9 further pages `main` discarded; also listed in workbook `08_Lineage_&_Sources` column I (18 rows, 27 lines, no formulas) |
+| `debt_to_equity` | missing critical | `DERIVED`, no open missing-field exception |
+| Open exceptions (DB / workbook / IC Note critical) | 13 / 13 / 5 | 13 / 13 / 5; extraction event keeps 14 raised, appended `EXTRACTION_EXCEPTIONS_RECOUNTED` records 14 raised / 13 open / 5 critical, also for direct script callers |
+| IC Note contents page | empty | 10/10 entries point at the real heading page |
+| IC Note previews | 10 of 11 pages | 11 of 11 pages |
+| Raw codes in IC Note PDF | gate, verdict, stage and unit codes | none except a source file name and one document type in an exception detail |
+| PC-09 | manual review | manual review (unchanged) |
+
+- Fixes: policy gate no longer reports ready with zero evaluated checks (`NOT_EVALUATED`); derived ratios get status `DERIVED`; extraction audit counts reflect the post-recalculation state; IC Note contents page populated under LibreOffice, all pages previewed, table rows never split across pages, readable units (INR 852.18 Cr); audit reasons name the actual Office engine; reviewer token verification (`GET /api/reviewer/session`); UTC timestamps shown in IST; refresh-safe hash routing; read-only locks the whole upload form and the scenario submit button.
+
+## Phase 1 review fixes (17 Dec 2026, branch `fix/pre-freeze-overhaul`)
+
+Verified on Linux with LibreOffice, offline, 17 Dec 2026: backend `pytest -q` **166 passed**; frontend `npx tsc --noEmit`, `vite build` and `npm test` (**4 tests**) pass. Synthetic end-to-end smoke (demo case, throwaway storage): parity 20/20 with 0 formula errors, Number-Lock passed, DOCX/PDF sync passed, PC-09 manual review. The real nine-document reconciliation was **not** re-run for this round (supplied files are used only with permission); no extractor, parser or workbook formula code changed.
+
+- **F1** Missing mandatory data stays an approval blocker after every exception is acknowledged (smoke: 31 acknowledged, gate still blocked, "Mandatory data missing for 12 critical field(s) … 12 accepted by a reviewer as disclosed gaps"). `RESOLVED` on a still-empty field returns 400.
+- **F2** Every `POST /evaluate` appends `POLICY_RE_EVALUATED` with the strict setting and verdicts before and after.
+- **F6** Strict clause mode is stored per case (`deals.policy_strict_mode`); export, scenario creation and approval, reassessment and exception resolution evaluate with it. Before the fix these paths silently ran non-strict.
+- **F4** Export freshness fails closed: any later event marks the pack outdated unless `app/services/audit_actions.py` lists it as unable to change pack content.
+- **F3** IC Note section records hold the calculated figures each section cites (value, unit, formula, workbook cell, input lineage); `GET /api/cases/{id}/exports/ic-note/sections` returns them with the stored `DRAFT` status and the latest scenario's real approval fields.
+- Review drill-down history uses the router's exact case hash (bare `#/case/<id>` URLs broke Back).
+- **F5** Reproduced: concurrent recounts of one run raised `UNIQUE constraint failed: audit_events.event_id`. Fixed with `INSERT … ON CONFLICT DO NOTHING` for that event only.
+
 ## Historical synthetic baseline
 
 The following section records the earlier synthetic evaluation and its original action items.

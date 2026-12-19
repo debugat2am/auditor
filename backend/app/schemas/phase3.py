@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from app.schemas.common import UtcDateTime
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from app.services.config_loader import stop_loss_factor
@@ -110,9 +111,9 @@ class ScenarioView(BaseModel):
     author: str
     status: str
     approved_by: str | None = None
-    approved_at: datetime | None = None
+    approved_at: UtcDateTime | None = None
     notes: str | None = None
-    created_at: datetime
+    created_at: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -148,7 +149,7 @@ class FieldOverrideView(BaseModel):
     normalized_revised_dec: str | None = None
     selected_src: str | None = None
     reason: str
-    created_at: datetime
+    created_at: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -181,14 +182,15 @@ class ReviewCommentView(BaseModel):
     target_type: str
     target_id: str
     comment_text: str
-    created_at: datetime
+    created_at: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class EvaluateRequest(BaseModel):
     scenario_id: str | None = None
-    strict_clause_verification: bool = False
+    # None keeps the case's stored strict-mode setting; True/False changes it for every later evaluation.
+    strict_clause_verification: bool | None = None
     actor_id: str = "analyst_default"
 
 
@@ -202,5 +204,6 @@ class Phase3EvaluationSummary(BaseModel):
     comments: list[ReviewCommentView] = Field(default_factory=list)
     overall_clearance_status: str
     clearance_blockers: list[str] = Field(default_factory=list)
+    strict_clause_verification: bool = False
     provisional_policy_notice: str
     llm_calls_made: int = 0
