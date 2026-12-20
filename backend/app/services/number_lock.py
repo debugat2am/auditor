@@ -142,6 +142,14 @@ def build_number_lock_registry(
                 disp = "[DATA UNAVAILABLE]"
                 badge = "DATA_UNAVAILABLE"
                 cit = "[DATA UNAVAILABLE — Absent across SOT]"
+            elif ev.val_status == "NOT_APPLICABLE":
+                disp = "[NOT APPLICABLE]"
+                badge = "NOT_APPLICABLE"
+                cit = (
+                    f"{doc.file_name if doc else 'Offer document'} PDF p.{orig.pdf_page_index}: "
+                    f"{orig.confidence_basis}"
+                    if orig and orig.pdf_page_index else "[NOT APPLICABLE — basis not recorded]"
+                )
             elif ev.val_status == "DERIVED":
                 disp = "[DERIVED — see calculated metric]"
                 badge = "DERIVED"

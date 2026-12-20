@@ -1,5 +1,13 @@
 # Review and decision questions: Atomberg and Govindah real-filing runs (20 Dec 2026)
 
+> **Status, 20 Dec 2026 (later).** One reviewer's answers were adopted:
+> - not applicable with a citation for anchor, OFS and equity-issue rating fields (issuer rating kept for PC-01);
+> - N/A fields excluded from the completeness denominator;
+> - snapshot-only subscription kept provisional;
+> - PC-08..PC-10 left in manual review.
+>
+> See `docs/GOVINDAH_RUN_REPORT.md` §4. Q-A1 (net-worth definition) and the remaining questions are still open.
+
 **Purpose.** This file is written for a second reviewer, such as Gemini or Codex, who has not seen the
 repository. Each question gives the facts it needs.
 

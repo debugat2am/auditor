@@ -78,7 +78,9 @@ def _fy_of(month: int, year: int) -> int:
 
 
 def _find_date(text: str) -> tuple[int, int] | None:
-    for m in re.finditer(r"([A-Za-z]{3,9})\.?\s+\d{1,2},?\s*(\d{4})|\d{1,2}\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})", text):
+    # Day may carry an ordinal suffix: "As at March 31st 2025", "31st March, 2025".
+    for m in re.finditer(r"([A-Za-z]{3,9})\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*(\d{4})"
+                         r"|\d{1,2}(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})", text):
         mon = m.group(1) or m.group(3)
         yr = int(m.group(2) or m.group(4))
         mn = _month_no(mon)
@@ -379,6 +381,11 @@ def _dist(h: Cell, n: Cell) -> float:
     return min(abs(h.x1 - n.x1), abs(h.x0 - n.x0), abs(h.xc - n.xc))
 
 
+def _bare_year_line(line: Line) -> bool:
+    """A header row of bare years under a spanning date ("As at March 31st" / "2025 2024 2023")."""
+    return len(line.cells) >= 2 and all(_BARE_YEAR.fullmatch(c.text.strip()) for c in line.cells)
+
+
 def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit: tuple[str, Decimal] | None = None) -> list[ParsedCellValue]:
     """Return one `ParsedCellValue` per mapped (row label, period column)."""
     # 1) header groups
@@ -388,7 +395,7 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
         ln = lines[i]
         if _numeric_row(ln) is None and len(ln.cells) >= 2 and _PERIOD_VOCAB.search(ln.text):
             j = i
-            while j + 1 < len(lines) and _numeric_row(lines[j + 1]) is None  \
+            while j + 1 < len(lines) and (_numeric_row(lines[j + 1]) is None or _bare_year_line(lines[j + 1])) \
                     and lines[j + 1].y - lines[j].y < 16 and (_PERIOD_VOCAB.search(lines[j + 1].text)
                     or re.fullmatch(r"(?:June|March|September|December)\s+\d+,?", lines[j + 1].text, re.I)):
                 j += 1
@@ -432,6 +439,20 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
                 if d <= max(pitch * 0.62, 8.0):
                     col_text.setdefault(k, []).append(hc.text)
         periods = {k: normalise_period(" ".join(v)) for k, v in col_text.items()}
+        for k, parts in col_text.items():
+            # A column headed by its own bare year must not take a period from a dated heading with another year
+            # ("2024" under a stray "September 30, 2026"): the label is ambiguous, so the column is not read.
+            bare = {p.strip() for p in parts if _BARE_YEAR.fullmatch(p.strip())}
+            dated = {y for p in parts if not _BARE_YEAR.fullmatch(p.strip()) for y in re.findall(r"\b(?:19|20)\d{2}\b", p)}
+            if bare and dated and not dated <= bare:
+                periods[k] = None
+        n_bare = sum(1 for hl in g.lines for c in hl.cells if _BARE_YEAR.fullmatch(c.text.strip()))
+        if n_bare == len(anchor_row):
+            # One bare year per column: a column that did not receive its year is misaligned; never label it from
+            # a neighbouring dated heading.
+            for k in range(len(anchor_row)):
+                if not any(_BARE_YEAR.fullmatch(p.strip()) for p in col_text.get(k, [])):
+                    periods[k] = None
         # A merged "Fiscal" or March year-end heading spans multiple bare years; never applied to a column that sits
         # under its own (for example "As at September 30,") heading, which would mislabel an interim column as a year.
         header = " ".join(line.text for line in g.lines)

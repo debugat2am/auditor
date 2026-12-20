@@ -74,7 +74,9 @@ class CoverageSummary(BaseModel):
     total_catalog_fields: int
     critical_catalog_fields: int
     populated_catalog_fields: int
-    populated_pct: float
+    not_applicable_fields: int = 0
+    applicable_catalog_fields: int | None = None
+    populated_pct: float  # of applicable fields
     cited_populated_fields: int
     cited_pct: float
     missing_critical_count: int

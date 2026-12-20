@@ -108,3 +108,20 @@ Metrics:
 All ten policy rules are `MANUAL_REVIEW`; SME thresholds are not set for PC-01, PC-02 and PC-06.
 
 No ground truth was labelled. Backend tests: 190 passed. Details: [Govindah run report](../GOVINDAH_RUN_REPORT.md).
+
+## 20 Dec 2026 · Govindah review-round re-run (coverage, not accuracy)
+
+Documents: Prospectus (rebuilt from text), RHP corrigendum (OCR), allotment article (tier 5), BSE listing notice 20261217-3 (original PDF), BSE issue page (screenshot, OCR).
+
+| | Baseline | Now |
+|---|---|---|
+| Populated / applicable catalog fields | 36 / 89 | 37 / 78 (47.4%) |
+| Not applicable, cited | 0 | 12 |
+| Mandatory coverage (raw / eligible) | — | 28/72 / 28/63 |
+| Missing critical | 25 | 18 |
+| Provisional | 0 | 4 (subscription from the article) |
+| Re-check | 66/66, 21/21 | 79/79, 21/21 |
+| Conflicts | 0 | 0 |
+
+Policy: all ten rules `MANUAL_REVIEW`. Backend tests: 201 passed (21 files). Frontend: `node --test` and build pass.
+

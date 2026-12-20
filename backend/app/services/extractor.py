@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.services.filing_disclosures import ProspectusDisclosures, basic_cap_multiple, exchange_status
+from app.services.applicability import ApplicabilityScanner
 from app.services.filing_terms import peer_terms, terms
 from app.services.financial_engine import ACCOUNTING_NUMBER, parse_decimal_safe
 from app.db.models import (
@@ -46,6 +47,7 @@ from app.services.config_loader import (
     load_field_catalog_raw,
 )
 from app.services.conflict_detector import (
+    INDICATIVE_DOC_TYPES,
     CandidateObservation,
     detect_stale_and_cutoff_docs,
     is_sot_primary_for_field,
@@ -437,6 +439,13 @@ def _extract_from_tables(
     return observations
 
 
+_REFERENCE_NUMBER_RE = re.compile(
+    r"\b(?:Accounting Standard|Ind AS|AS|Section|Sec\.|Rule|Regulation|Reg\.|Note|Annexure|Schedule|Clause)"
+    r"\s*(?:No\.?\s*)?[-–]?\s*\d+[A-Z]?\b",
+    re.IGNORECASE,
+)
+
+
 def _extract_from_lines(
     doc: DocumentRecord,
     page: DocumentPage,
@@ -519,6 +528,10 @@ def _extract_from_lines(
                 if not m:
                     continue
                 val_segment = m.group(1).strip()
+                if kind not in {"text", "date"}:
+                    # "Cash and Cash Equivalents: (as per Accounting Standard 3: Cash flow Statements)": a numbered
+                    # standard, section, note or annexure is a reference, never the amount.
+                    val_segment = _REFERENCE_NUMBER_RE.sub(" ", val_segment)
                 parsed = _parse_number_and_unit(val_segment, kind, page_text)
                 if not parsed:
                     break
@@ -758,6 +771,10 @@ def _valid_label_value(c):
         return False
     if c.field_name in invalid and re.search(invalid[c.field_name], c.raw_value or "", re.I):
         return False
+    # An issuer offering equity to the public is a company limited by shares; a value without "Limited"/"Ltd"
+    # is a neighbouring label or table header (e.g. "Scrip Code | Symbol | ISIN No."), not the name.
+    if c.field_name == "issuer_legal_name" and not re.search(r"\b(?:Limited|Ltd)\b", c.raw_value or "", re.I):
+        return False
     if c.field_name == "debt_to_equity" and re.search(r"\bnet\s+debt|\bgearing\b", c.verbatim_quote, re.I):
         return False
     if c.field_name == "net_worth" and re.search(r"debt\s*/|times|\bratio\b", c.verbatim_quote, re.I):
@@ -948,6 +965,7 @@ def run_deal_extraction(
     if doc_ids:
         stmt = stmt.where(DocumentRecord.doc_id.in_(doc_ids))
     active_docs = list(db.execute(stmt.order_by(DocumentRecord.source_tier.asc())).scalars().all())
+    applicability = ApplicabilityScanner()
     docs_by_id = {d.doc_id: d for d in active_docs}
 
     catalog_specs = get_field_catalog()
@@ -1094,6 +1112,7 @@ def run_deal_extraction(
                         sec_ref,
                     )
 
+                applicability.scan(doc, page, page_text)
                 page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables, disclosures, anchor_state))
                 tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
                 page_cands.extend(tbl_cands)
@@ -1147,6 +1166,11 @@ def run_deal_extraction(
         ratio_tol_pct=ratio_tol,
     )
     stale_flags = detect_stale_and_cutoff_docs(deal, active_docs)
+    # Fields an offer document shows cannot exist (pure fresh issue, no anchor book possible, no issue
+    # rating required) are recorded as NOT_APPLICABLE with their citation instead of MISSING.
+    not_applicable = applicability.decide({
+        d.selected.field_name: d.selected for d in resolved_list if d.selected is not None
+    })
 
     stored_fields: list[ExtractedField] = list(preserved_fields)
     stored_exceptions: list[ExceptionRecord] = []
@@ -1216,7 +1240,11 @@ def run_deal_extraction(
                 linked_entity_id=fid,
                 conflict_candidates_json=json.dumps([sel.to_candidate_dict()], ensure_ascii=False),
                 trigger_detail=(
-                    f"{sel.field_name} confidence {sel.confidence:.2f} < {threshold:.2f} provisional threshold."
+                    f"{sel.field_name} = {sel.raw_value}: provisional. Only source is an indicative public snapshot "
+                    f"({sel.doc_name}, PDF p.{sel.pdf_page_index}); confirm against the exchange's final bid details "
+                    "or a filed document."
+                    if sel.doc_type in INDICATIVE_DOC_TYPES
+                    else f"{sel.field_name} confidence {sel.confidence:.2f} < {threshold:.2f} provisional threshold."
                 ),
                 resolution_status="OPEN",
             )
@@ -1227,6 +1255,26 @@ def run_deal_extraction(
         spec = mdec.spec
         assert spec is not None
         if any(f.field_name == spec.name for f in preserved_fields):
+            continue
+        fid = f"fld-{uuid4().hex[:10]}"
+        if (na := not_applicable.get(spec.name)) is not None:
+            c = na.citation
+            row = ExtractedField(
+                field_id=fid, deal_id=deal.deal_id, doc_id=c.doc_id, page_id=c.page_id, run_id=run_id,
+                field_name=spec.name, domain=spec.domain, sot_domain=get_domain_to_sot_route(spec.domain),
+                is_mandatory=spec.mandatory, missing_severity=spec.severity, raw_value=None, raw_unit=spec.unit,
+                norm_dec=None, norm_unit=spec.unit, period="IPO_OFFER", acct_basis="NOT_APPLICABLE",
+                section_ref=spec.target_chapter, pdf_page_index=c.pdf_page_index,
+                printed_page_label=c.printed_page_label, verbatim_quote=c.quote, crop_uri=None,
+                extraction_method="APPLICABILITY_RULE", confidence=1.0, confidence_basis=na.reason,
+                val_status="NOT_APPLICABLE",
+                corroborating_sources_json=json.dumps([
+                    {"doc_id": s.doc_id, "doc_name": s.doc_name, "pdf_page_index": s.pdf_page_index,
+                     "verbatim_quote": s.quote} for s in na.supporting
+                ]) if na.supporting else None,
+            )
+            db.add(row)
+            stored_fields.append(row)
             continue
         fid = f"fld-{uuid4().hex[:10]}"
         row = ExtractedField(
@@ -1359,6 +1407,11 @@ def build_coverage_summary(
     }
     populated_count = len(populated_names)
     cited_count = len(cited_names)
+    # Fields an offer document shows cannot exist leave the denominator; they are not counted as populated.
+    not_applicable_names = {
+        f.field_name for f in stored_fields if f.val_status == "NOT_APPLICABLE"
+    } - populated_names
+    applicable_total = total_catalog - len(not_applicable_names)
 
     return {
         "catalog_version": str(catalog_raw.get("catalog_version", "0.1-initial-target")),
@@ -1372,7 +1425,9 @@ def build_coverage_summary(
         "total_catalog_fields": total_catalog,
         "critical_catalog_fields": critical_catalog,
         "populated_catalog_fields": populated_count,
-        "populated_pct": round((populated_count / total_catalog) * 100, 1) if total_catalog else 0.0,
+        "not_applicable_fields": len(not_applicable_names),
+        "applicable_catalog_fields": applicable_total,
+        "populated_pct": round((populated_count / applicable_total) * 100, 1) if applicable_total else 0.0,
         "cited_populated_fields": cited_count,
         "cited_pct": round((cited_count / populated_count) * 100, 1) if populated_count else 100.0,
         "missing_critical_count": sum(1 for f in stored_fields if f.val_status == "MISSING_CRITICAL"),

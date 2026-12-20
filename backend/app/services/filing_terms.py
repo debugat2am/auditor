@@ -20,7 +20,8 @@ def terms(kind: str, text: str):
         return name, raw, m[0], norm
 
     if kind in {"EXCHANGE_NSE_BSE", "ANCHOR_LETTER", "PRICE_BAND_AD"}:
-        if m := match(rf"Price (?:Range|Band)\s*:?\s*{RUPEES}({NUMBER})\s*(?:to|[-–])\s*(?:{RUPEES})?({NUMBER})"):
+        # BSE issue pages print the band without a currency sign: "Price Band 169.00-178.00".
+        if m := match(rf"Price (?:Range|Band)\s*:?\s*(?:{RUPEES})?({NUMBER})\s*(?:to|[-–])\s*(?:{RUPEES})?({NUMBER})"):
             yield item("price_band_floor", m, 1, 1)
             yield item("price_band_cap", m, 2, 1)
         if m := match(rf"Discount\s*:?\s*{RUPEES}({NUMBER}) per equity share [^.]*?eligible employees"):
@@ -36,9 +37,18 @@ def terms(kind: str, text: str):
             yield item("ipo_segment", m)
         elif m := match(r"\bEXCHANGE_PLATFORM\s*:?\s*(Main ?Board|SME)\b"):
             yield item("ipo_segment", m)
-        # BSE issue page: "Market Lot 118 Minimum Bid Quantity 118" (both must agree).
-        if (m := match(r"Market Lot\s*:?\s*([\d,]+) Minimum Bid Quantity\s*:?\s*([\d,]+)")) and m[1] == m[2]:
-            yield item("lot_size_shares", m, 1, 1)
+        # BSE issue page: "Market Lot 118 Minimum Bid Quantity 118" (main board: one lot). The SME platform's
+        # minimum application is two lots ("Market Lot 800 Minimum Bid Quantity 1600"). Any other pairing is
+        # inconsistent and no lot is read.
+        if (m := match(r"Market Lot\s*:?\s*([\d,]+) Minimum Bid Quantity\s*:?\s*([\d,]+)")):
+            lot, min_bid = int(m[1].replace(",", "")), int(m[2].replace(",", ""))
+            lots_in_min_bid = {1, 2} if match(r"\bEXCHANGE_PLATFORM\s*:?\s*SME\b") else {1}
+            if lot and min_bid % lot == 0 and min_bid // lot in lots_in_min_bid:
+                yield item("lot_size_shares", m, 1, 1)
+        if m := match(r"Issue\s*Size\s*[-–]\s*No\.?\s*of\s*Shares\s*:?\s*([\d,]{4,})"):
+            yield item("total_offer_shares", m, 1, 1)
+        if m := match(rf"Face\s*Value\s*:?\s*(?:{RUPEES})?(\d{{1,4}}(?:\.\d+)?) Tick\s*Size"):
+            yield item("face_value_per_share", m, 1, 1)
         # Exchange notice on the anchor portion: "4,69,61,517 Equity Shares have been subscribed today at Rs. 127/-".
         if m := match(rf"Anchor Investors \(AIs\) portion in the Public Issue of .{{3,120}}? ([\d,]+) Equity Shares have been "
                       rf"subscribed today at {RUPEES}({NUMBER})/?-? per equity share"):
@@ -209,9 +219,12 @@ def sme_offer_document_terms(t: str):
     if m := m_(rf"FRESH ISSUE OF UP TO [\d,]+ EQUITY SHARES OF FACE VALUE OF {RUPEES}[\d.]+ EACH AGGREGATING UP TO "
                rf"{RUPEES}({NUMBER}) LAKHS BY OUR COMPANY"):
         yield "fresh_issue_amount_cr", m[1], m[0], str(Decimal(m[1].replace(",", "")) * LAKH_TO_CRORE)
-    if m := m_(r"OFFER FOR SALE SIZE TOTAL ISSUE SIZE .{0,140}?Fresh Issue of [\d,]+ Equity Shares aggregating up to "
-               rf"{RUPEES}{NUMBER} lakhs (NA|Nil|Not applicable) Up to ([\d,]+) Equity Shares"):
-        yield "pure_ofs_na_flag", m[1], m[0], None
+    # The draft (DRHP) prints the amount as "[●]" and may write "upto"; the OFS cell still reads NA.
+    if m := m_(r"OFFER FOR SALE SIZE TOTAL ISSUE SIZE .{0,140}?Fresh Issue of (?:up ?to )?[\d,]+ Equity Shares aggregating "
+               rf"up ?to {RUPEES}(?:{NUMBER}|\[●\]) lakhs (NA|Nil|Not applicable) Up ?to ([\d,]+) Equity Shares"):
+        # A fresh issue only: the offer is not a pure OFS, so the flag records the offer type, not the
+        # OFS cell ("NA" there means no shares are offered for sale, not that the objects are not applicable).
+        yield "pure_ofs_na_flag", "Fresh Issue", m[0], None
         yield "issue_mode", "Fresh Issue", m[0], None
         yield "total_offer_shares", m[2], m[0], m[2].replace(",", "")
     if m := m_(r"BID\s*/\s*ISSUE OPENS ON:? (?:[A-Za-z]+[.,]? )?([A-Za-z]+ \d{1,2}, \d{4})"):

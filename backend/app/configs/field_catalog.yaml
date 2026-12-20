@@ -173,6 +173,7 @@ domains:
       - { name: "material_litigations", severity: "CRITICAL", unit: "TEXT" }
       - { name: "statutory_regulatory_flags", severity: "CRITICAL", unit: "TEXT" }
       - { name: "rating_scope", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
+      - { name: "issue_credit_rating", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }  # rating of the equity issue itself; never the issuer rating used by PC-01
       - { name: "credit_rating_grade", severity: "CRITICAL", unit: "TEXT" }
       - { name: "credit_rating_agency_outlook", severity: "CRITICAL", unit: "TEXT" }
       - { name: "promoter_selling_rationale", severity: "NON-CRITICAL", unit: "TEXT" }

@@ -20,13 +20,31 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 | Medium | Scanned tables lack the word geometry used for wrapped headers. Multi-line OCR headers and multi-row Objects tables remain coverage gaps. | `backend/app/services/restated_table_parser.py`, `backend/app/services/extractor.py` |
 | Medium | Separate issuer, annual and overall checks use one existing exposure value. Confirm distinct utilization bases and instrument scope before relying on headroom. | `backend/app/services/policy_engine.py`, `backend/app/db/models.py` |
 | Medium | Net worth is read from "Total Equity", which includes non-controlling interest. Atomberg FY26: AUditor 1,861.46 against the RHP's "Net worth" 2,220.37, so reconciled RoNW is −79.98% against the printed (67.05%). Decide which definition the IC Note uses. | `backend/app/services/restated_table_parser.py` (label map), `backend/app/services/financial_engine.py` |
-| Medium | Peer metrics stay missing-critical when the RHP states there are no listed peers, and `pure_ofs_na_flag` stays missing-critical for a mixed offer. Both should be "not applicable" with a citation. | `backend/app/services/filing_terms.py`, `backend/app/services/conflict_detector.py` |
+| Medium | Peer metrics stay missing-critical when the RHP states there are no listed peers, and `pure_ofs_na_flag` stays missing-critical for a mixed offer. Both should get a cited "not applicable" rule in `applicability.py` (anchor, OFS and issue-rating rules exist since 20 Dec). | `backend/app/services/filing_terms.py`, `backend/app/services/conflict_detector.py` |
 | Medium | RHP narrative patterns (promoters, sector, registered office, objects, litigation, auditor, subsidiaries, contingent liabilities) are tuned to one layout and missed Atomberg's wording. | `backend/app/services/filing_terms.py` |
-| Medium | SME filings: anchor fields (no anchor portion when the QIB portion is below the ₹2 cr minimum anchor bid), credit rating ("not required for an equity-only issue") and OFS fields (pure fresh issue) stay missing-critical instead of "not applicable" with a citation. | `backend/app/services/filing_terms.py`, `backend/app/services/extractor.py` |
 | Medium | Restated statements of issuers without subsidiaries rarely say "standalone", so the basis stays `NOT_APPLICABLE` and revenue growth is blocked. Decide whether a cited "no subsidiary" sentence may set STANDALONE (see `docs/REVIEW_QUESTIONS.md` Q-D1). | `backend/app/services/restated_table_parser.py`, `backend/app/services/financial_engine.py` |
 | Medium | Self-reconciled EPS divides by the current share count, not weighted bonus-adjusted shares (Govindah FY25: ₹7.12 against ₹8.07). | `backend/app/services/financial_engine.py` |
+| Medium | Citations for Atomberg and Govindah prospectuses point at PDFs rebuilt from pasted text, not the filed PDFs. The page text re-checks pass, but printed-page labels and table geometry are the rebuild's, and one Atomberg page (451) only parses safely because of the misaligned-header guard. Re-run on the filed PDFs before relying on page numbers. | `GOVINDAH_RUN_REPORT.md` §4 |
+| Low | `NOT_APPLICABLE` rows raise no exception, so a reviewer confirms them from the field list, not the exception queue. An override still works on them. | `backend/app/services/extractor.py` |
 | Low | No `PROSPECTUS` doc type: a final Prospectus is uploaded as `RHP`. SME objects table, face value, registered office and peer table are not matched. | `backend/app/services/document_classifier.py`, `backend/app/services/filing_terms.py` |
 | Low | The scorecard labels successful ad extraction RapidOCR on Python 3.12 without checking the actual engine. The label can become stale after configuration changes. | `backend/scripts/run_phase5_evaluation.py` |
+
+## Fixed in the review round on the Govindah re-run (20 Dec 2026)
+
+- **Not applicable, cited (new `backend/app/services/applicability.py`).** A field becomes `NOT_APPLICABLE` only when a tier-1 offer document states or arithmetically implies it cannot exist. The row keeps the page and quote, has no value (never zero) and raises no missing-field exception:
+  - OFS fields when the cited offer type is a fresh issue only;
+  - all anchor-book fields when the document says there is no anchor portion, or when its stated maximum anchor share of the QIB portion (valued as printed) is below the minimum anchor bid it defines;
+  - the new non-mandatory `issue_credit_rating` field when the document says no rating is required for an equity-only issue. `credit_rating_grade` (issuer, PC-01) is never touched.
+- **Completeness:** `applicable_catalog_fields` and `not_applicable_fields` added to the run summary; `populated_pct` now uses the applicable denominator. Coverage report counts `PROVISIONAL` separately from `UNCITED`.
+- **Tier-5 values provisional:** a value whose best source is a `PUBLIC_SNAPSHOT` is `NEEDS_REVIEW` with an exception that names the snapshot and asks for exchange bid details.
+- **Traceability:** each not-applicable basis quote is re-checked on its page (`NOT_APPLICABLE_BASIS` rows).
+- **Bug I introduced in c2dff89:** `pure_ofs_na_flag` stored "NA" for a fresh issue, reading as pure OFS; now "Fresh Issue".
+- **False value:** issuer name read as "Scrip Code | Symbol | ISIN No." from a BSE notice table header; names must contain Limited/Ltd.
+- **False value:** cash and equivalents "3" from "Accounting Standard 3"; numbered standards, sections, notes and annexures are stripped before an amount is parsed.
+- **False value (pre-existing):** Atomberg revenue 7,969.76 (FY24) labelled six months to Sep 2026 on a page whose bare-year header row was not under the columns; columns that do not receive their own bare year, or whose header carries two different years, are no longer read.
+- **Missed on SME exchange pages:** BSE issue page lot read only when minimum bid equalled one lot; SME minimum bid is two lots. Price band without a rupee sign, "Issue Size – No. of Shares" and face value now read.
+- **Missed in drafts:** cover offer-type row with "upto" and "₹ [●] lakhs"; summary statements headed "As at March 31st" over bare years; ordinal day suffixes.
+- **UI:** field table shows "Not applicable to this offer (cited)" instead of `[DATA UNAVAILABLE]`; domain counts and the coverage card exclude not-applicable fields; `NOT_APPLICABLE` added to the status filter; Number-Lock and workbook show `[NOT APPLICABLE]`.
 
 ## Fixed in the Govindah (SME) real-filing run (20 Dec 2026)
 

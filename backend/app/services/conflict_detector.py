@@ -115,6 +115,10 @@ def _norm_cmp_text(val: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-zA-Z0-9.%/-]+", " ", val)).strip().lower()
 
 
+# Tier-5 sources the SOT matrix labels "indicative": never final on their own.
+INDICATIVE_DOC_TYPES = frozenset({"PUBLIC_SNAPSHOT"})
+
+
 def is_sot_primary_for_field(field_name: str, domain: str, doc_type: str) -> bool:
     """Return True if `doc_type` matches the primary Field-SOT route in `sot_matrix.yaml`."""
     if field_name in {"price_band_floor", "price_band_cap", "lot_size_shares", "bid_open_date", "bid_close_date"}:
@@ -412,7 +416,13 @@ def reconcile_candidates(
             # Other documents that agree (for example the exchange anchor notice and the issuer's anchor letter)
             # stay visible as corroborating evidence instead of being dropped.
             add_corroboration(top, [o.to_reference() for o in unique_doc_cands if o.doc_id != top.doc_id])
-            val_status = "EXTRACTED" if top.confidence >= confidence_threshold else "NEEDS_REVIEW"
+            # A value whose best source is an indicative public snapshot (tier 5, e.g. a news article) is
+            # provisional: it stays usable but is flagged for a reviewer until an exchange or filing confirms it.
+            val_status = (
+                "EXTRACTED"
+                if top.confidence >= confidence_threshold and top.doc_type not in INDICATIVE_DOC_TYPES
+                else "NEEDS_REVIEW"
+            )
             decisions.append(
                 ResolvedFieldDecision(
                     selected=top,

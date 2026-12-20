@@ -56,6 +56,7 @@ function WalkStep({ s }: { s: WalkthroughStep }) {
 const STATE_LABEL: Record<string, string> = {
   CONFLICT: "Conflict open",
   UNCITED: "Value without citation",
+  PROVISIONAL: "Cited, provisional (needs reviewer)",
   MISSING: "Not found",
   NOT_APPLICABLE: "Not applicable",
 };
@@ -126,9 +127,12 @@ export function JudgingEvidence({ dealId, readOnly, refreshKey }: { dealId: stri
             <div className="stat-detail">Same, excluding fields recorded as not applicable</div>
           </div>
           <div>
-            <div className="stat-value tabular">{cov.counts.MISSING + cov.counts.UNCITED + cov.counts.CONFLICT}</div>
+            <div className="stat-value tabular">
+              {cov.counts.MISSING + cov.counts.UNCITED + cov.counts.CONFLICT + (cov.counts.PROVISIONAL ?? 0)}
+            </div>
             <div className="stat-detail">
               Gaps: {cov.counts.MISSING} not found · {cov.counts.CONFLICT} conflict · {cov.counts.UNCITED} uncited
+              {(cov.counts.PROVISIONAL ?? 0) > 0 ? ` · ${cov.counts.PROVISIONAL} provisional` : ""}
             </div>
           </div>
         </div>

@@ -185,3 +185,25 @@ Full write-up: [Govindah run report](../GOVINDAH_RUN_REPORT.md). Questions for a
   - weighted-share EPS reconciliation;
   - re-run on original PDFs.
 - **Checks:** backend 190 passed (8 new synthetic regressions in `backend/tests/test_sme_prospectus_regressions.py`). Frontend unchanged.
+
+## 20 Dec 2026 · Govindah review-round re-run (branch `claude/sleepy-mayer-xx3hcm`)
+
+The outside review's decisions (see `docs/REVIEW_QUESTIONS.md`) were implemented as generic rules and the case was re-run with two new original documents: the BSE listing notice 20261217-3 (PDF) and a screenshot of the BSE issue page. The DRHP (26 Sep 2025, pasted text) was run as a separate case, since it is a superseded draft. Report: [Govindah run report §4](../GOVINDAH_RUN_REPORT.md).
+
+| Final-document case | Baseline (c2dff89) | Now |
+|---|---|---|
+| Catalog fields | 89 | 90 (one optional field: `issue_credit_rating`) |
+| Not applicable (cited) | 0 | 12 (8 anchor, 3 OFS, 1 issue rating) |
+| Populated / applicable | 36 / 89 | 37 / 78 (47.4%) |
+| Values extracted | 66 | 67 |
+| Missing critical | 25 | 18 |
+| Provisional (tier-5 only) | 0 | 4 subscription fields |
+| False values | 1 (`pure_ofs_na_flag` = "NA") | 0 |
+| Citation re-check | 66/66 values, 21/21 metrics | 79/79 rows (67 values + 12 N/A bases), 21/21 metrics |
+| Backend tests | 190 | 201 |
+
+- Atomberg re-run: no regressions; +1 value (offer shares 5,77,36,392 from the BSE issue page); a false value that c2dff89 would have produced (FY24 revenue labelled as the Sep-2026 half year, rebuilt page 451) is now blocked; 167/167 values and 9/9 metrics re-check.
+- DRHP-only case: 21 fields populated, no "[●]" placeholder read as a value, anchor rule correctly not applied (QIB size is "[●]").
+- PC-01..PC-10 all `MANUAL_REVIEW`; PC-08..PC-10 still lack internal bank inputs, which stay local and were not supplied.
+- **Open:** original filed Prospectus PDF; BSE final bid details (to confirm the 2.18x subscription); objects table; basis inference; weighted EPS.
+

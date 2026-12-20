@@ -22,6 +22,7 @@ _LABELS: dict[str, str] = {
     "SHARES": "Shares",
     "LOTS": "Lots",
     "CONFIRMED_ZERO": "Confirmed nil",
+    "NOT_APPLICABLE": "Not applicable",
     "QUANTIFIED": "Quantified",
     "UNKNOWN": "Not confirmed",
     "ACTIVE": "Active",

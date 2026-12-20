@@ -49,7 +49,7 @@ def test_sme_cover_and_definitions_terms():
     assert got["fresh_issue_shares"][1] == "1234000"
     assert got["fresh_issue_amount_cr"] == ("1,111.11", "11.1111")  # lakhs -> crore
     assert got["total_offer_shares"][1] == "1234000"
-    assert got["pure_ofs_na_flag"][0] == "NA"
+    assert got["pure_ofs_na_flag"][0] == "Fresh Issue"  # not pure OFS; the OFS cell "NA" means no shares for sale
     assert got["bid_open_date"][0] == "March 1, 2027" and got["bid_close_date"][0] == "March 3, 2027"
     assert got["ipo_segment"][0] == "SME"
     assert got["brlm_names"][0] == "Example Capital Private Limited"
