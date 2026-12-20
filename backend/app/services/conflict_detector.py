@@ -383,6 +383,9 @@ def reconcile_candidates(
                 )
             )
         else:
+            # Other documents that agree (for example the exchange anchor notice and the issuer's anchor letter)
+            # stay visible as corroborating evidence instead of being dropped.
+            add_corroboration(top, [o.to_reference() for o in unique_doc_cands if o.doc_id != top.doc_id])
             val_status = "EXTRACTED" if top.confidence >= confidence_threshold else "NEEDS_REVIEW"
             decisions.append(
                 ResolvedFieldDecision(

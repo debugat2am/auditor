@@ -19,7 +19,31 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 | Medium | All 72 fields are flagged mandatory, including 19 noncritical ones. All 29 missing fields entered the mandatory category. Confirm the required set before scoring accuracy. | `backend/app/services/extractor.py`, `backend/app/configs/field_catalog.yaml` |
 | Medium | Scanned tables lack the word geometry used for wrapped headers. Multi-line OCR headers and multi-row Objects tables remain coverage gaps. | `backend/app/services/restated_table_parser.py`, `backend/app/services/extractor.py` |
 | Medium | Separate issuer, annual and overall checks use one existing exposure value. Confirm distinct utilization bases and instrument scope before relying on headroom. | `backend/app/services/policy_engine.py`, `backend/app/db/models.py` |
+| Medium | Net worth is read from "Total Equity", which includes non-controlling interest. Atomberg FY26: AUditor 1,861.46 against the RHP's "Net worth" 2,220.37, so reconciled RoNW is −79.98% against the printed (67.05%). Decide which definition the IC Note uses. | `backend/app/services/restated_table_parser.py` (label map), `backend/app/services/financial_engine.py` |
+| Medium | Peer metrics stay missing-critical when the RHP states there are no listed peers, and `pure_ofs_na_flag` stays missing-critical for a mixed offer. Both should be "not applicable" with a citation. | `backend/app/services/filing_terms.py`, `backend/app/services/conflict_detector.py` |
+| Medium | RHP narrative patterns (promoters, sector, registered office, objects, litigation, auditor, subsidiaries, contingent liabilities) are tuned to one layout and missed Atomberg's wording. | `backend/app/services/filing_terms.py` |
 | Low | The scorecard labels successful ad extraction RapidOCR on Python 3.12 without checking the actual engine. The label can become stale after configuration changes. | `backend/scripts/run_phase5_evaluation.py` |
+
+## Fixed in the Atomberg real-filing run (20 Dec 2026)
+
+Found by running the pipeline on public Atomberg filings ([report](../ATOMBERG_RUN_REPORT.md)). Regressions are in `backend/tests/test_real_layout_regressions.py` (synthetic values).
+
+- `restated_table_parser.py`:
+  - Spanning headers over bare years ("As at September 30, | As at March 31," over "2026 2025 2026 2025 2024") no longer label interim columns as fiscal years. Before the fix, Sep-2025 revenue was stored as FY25.
+  - "As of" and "Six month period ended / Financial Year" headers are parsed.
+  - "Total equity and liabilities" is no longer net worth.
+- `extractor.py`:
+  - The anchor allocation table is followed across pages by serial number up to its Total row. Mutual-fund and insurer sub-tables are not read as allocations. Before the fix, 12 of 53 rows were captured.
+- `filing_terms.py`:
+  - Anchor-letter wording without "in aggregate" or "the" is matched.
+  - The mutual-fund scheme count is captured.
+  - The exchange anchor notice is read.
+  - BSE lot size and segment are read.
+  - Demand-schedule multiples are accepted only if within 0.01 of bid ÷ offered.
+  - The mixed-offer cover table is read: issue mode, OFS shares and fresh-issue amount. Fresh-issue shares are never inferred.
+  - Pre-offer shares are read.
+- `pdf_parser.py`: a bare number that repeats on the page is not a page label (it was "127", the anchor price). "PGIM" is no longer read as page "IM".
+- `conflict_detector.py`: when documents agree, the lower-ranked readings are kept as corroborating references instead of being dropped.
 
 ## Fixed on `fix/pre-freeze-overhaul` (16 Dec 2026)
 
@@ -70,3 +94,10 @@ Decision: all shipped rules except PC-09 are human-verified, so strict mode chan
 **No Tonbo document quirks have been verified.** Only the problem statement, design proposal and an incomplete benchmark are available for context. The real RHP, ads, anchor data, policy, exposure source and bank templates remain outstanding.
 
 The synthetic ad says ₹220 and the exchange notice ₹225. A logged override selects ₹220. The September exposure snapshot predates the October appraisal. Negative numbers in parentheses, stub periods and dual accounting bases belong to the separate test fixture. None of these observations should be attributed to Tonbo.
+
+**Atomberg (public filings, 20 Dec 2026):**
+- Restated losses in FY24, FY25 and FY26, so PC-03 FAIL is genuine. H1 FY27 PAT of 158.96 rests on +930.42 of exceptional income, which EBITDA of 902.08 includes.
+- The RHP computes RoNW as total PAT over owners' net worth, which mixes bases.
+- Page cross-references for Objects (181/182) and Basis for Offer Price (195/196) are inconsistent.
+- The total offer (104,697,909 shares) is only derivable as anchor plus the BSE issue size, which is about ₹1,329.7 crore at ₹127. It would fail PC-02 if a reviewer enters it.
+- The ₹9 employee discount is inferred (₹40 million ÷ 338,983), not read from a document.

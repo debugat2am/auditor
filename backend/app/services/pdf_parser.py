@@ -43,7 +43,8 @@ class ParsedPage:
 
 
 _PRINTED_PAGE_PATTERNS = (
-    re.compile(r"(?:^|\s)(?:Page|Pg\.?|P\.?)\s*([A-Za-z]-?\d+|\d+|[ivxlcdm]+)\b", re.IGNORECASE),
+    # "Page"/"Pg" must end the word ("PGIM INDIA" is a fund name, not page "IM").
+    re.compile(r"(?:^|\s)(?:(?:Page|Pg)(?:\.|\b|(?=\d))|P\.)\s*([A-Za-z]-?\d+|\d+|[ivxlcdm]+)\b", re.IGNORECASE),
     re.compile(r"^\s*[-–|]?\s*([A-Z]-\d+|\d{1,4})\s*[-–|]?\s*$"),
 )
 
@@ -60,6 +61,10 @@ def detect_printed_page_label(text: str) -> str | None:
         for pat in _PRINTED_PAGE_PATTERNS:
             m = pat.search(line)
             if m:
+                # A bare number that recurs as its own line is a table cell (for example the anchor price
+                # "127" repeated in every allocation row), never a page footer.
+                if pat is _PRINTED_PAGE_PATTERNS[1] and sum(1 for ln in lines if ln == line) > 1:
+                    continue
                 return m.group(1).strip()
     return None
 

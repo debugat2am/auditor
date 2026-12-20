@@ -34,6 +34,16 @@ def terms(kind: str, text: str):
             yield item("issuer_legal_name", m)
         if m := match(r"\((Mainboard|SME)\) IPO"):
             yield item("ipo_segment", m)
+        elif m := match(r"\bEXCHANGE_PLATFORM\s*:?\s*(Main ?Board|SME)\b"):
+            yield item("ipo_segment", m)
+        # BSE issue page: "Market Lot 118 Minimum Bid Quantity 118" (both must agree).
+        if (m := match(r"Market Lot\s*:?\s*([\d,]+) Minimum Bid Quantity\s*:?\s*([\d,]+)")) and m[1] == m[2]:
+            yield item("lot_size_shares", m, 1, 1)
+        # Exchange notice on the anchor portion: "4,69,61,517 Equity Shares have been subscribed today at Rs. 127/-".
+        if m := match(rf"Anchor Investors \(AIs\) portion in the Public Issue of .{{3,120}}? ([\d,]+) Equity Shares have been "
+                      rf"subscribed today at {RUPEES}({NUMBER})/?-? per equity share"):
+            yield item("anchor_total_shares", m, 1, 1)
+            yield item("anchor_issue_price", m, 2, 1)
         if m := match(r"Issue size Initial Public Offer comprising of (Offer for Sale) of up to ([\d,]+) Equity Shares(.{0,500}?) Face Value"):
             yield item("ofs_shares", m, 2, 1)
             if not re.search(r"fresh|new issue|and (?:an? )?issue", m[3], re.I):
@@ -67,6 +77,17 @@ def terms(kind: str, text: str):
             yield "fresh_issue_shares", m[1], m[0], "0"
             yield "fresh_issue_amount_cr", m[1], m[0], "0"
             yield item("pure_ofs_na_flag", m)
+        # Cover table of a mixed offer: "TYPE FRESH ISSUE SIZE SIZE OF THE OFFER FOR SALE TOTAL OFFER SIZE ...
+        # Fresh Issue and Offer for Sale Up to [●] Equity Shares ... aggregating up to ₹4,250.00 million Up to
+        # 71,225,656 Equity Shares". Fresh-issue shares stay [●] until pricing and are never inferred.
+        if m := match(rf"TYPE FRESH ISSUE SIZE SIZE OF THE OFFER FOR SALE TOTAL OFFER SIZE .{{0,80}}?"
+                      rf"(Fresh Issue and Offer for Sale) Up to (?:\[●\]|[\d,]+) Equity Shares of face value of {RUPEES}\d+ each "
+                      rf"aggregating up to {RUPEES}({NUMBER}) (million|crore) Up to ([\d,]+) Equity Shares"):
+            yield item("issue_mode", m)
+            yield item("ofs_shares", m, 4, 1)
+            yield item("fresh_issue_amount_cr", m, 2, Decimal("0.1") if m[3].lower() == "million" else Decimal(1))
+        if m := match(r"Equity Shares outstanding prior to the Offer (?:\([^)]*\) )?([\d,]+) Equity Shares"):
+            yield item("pre_post_issue_share_count", m, 1, 1)
         if m := match(r"Equity Shares outstanding prior to and after the Offer (?:\([^)]*\) )?([\d,]+) Equity Shares"):
             yield item("pre_post_issue_share_count", m, 1, 1)
             yield item("post_issue_total_shares", m, 1, 1)
@@ -76,14 +97,17 @@ def terms(kind: str, text: str):
                 yield "object_amounts_inr", m[1], m[0], "0"
         if m := match(r"((?:BSE Limited|BSE) and (?:National Stock Exchange of India Limited|NSE))\s*\("):
             yield item("listing_exchange", m)
+    if kind == "EXCHANGE_NSE_BSE":
+        yield from demand_schedule_terms(t)
     if kind == "ANCHOR_LETTER":
-        if m := match(rf"allocation of ([\d,]+) Equity Shares in aggregate,? to Anchor Investors at the Anchor Investor Allocation Price of {RUPEES}({NUMBER})"):
+        if m := match(rf"allocation of ([\d,]+) Equity Shares(?: in aggregate)?,? to (?:the )?Anchor Investors at (?:the )?"
+                      rf"Anchor Investor Allocation Price of {RUPEES}({NUMBER})"):
             yield item("anchor_total_shares", m, 1, 1)
             yield item("anchor_issue_price", m, 2, 1)
         if m := match(rf"TOTAL ([\d,]+) 100(?:\.0+)?% ({NUMBER}) Out of the total allocation of [\d,]+ Equity Shares to the Anchor Investors"):
             yield item("anchor_total_shares", m, 1, 1)
             yield item("anchor_amount_inr", m, 2, Decimal("0.0000001"))
-        if m := match(r"domestic Mutual Funds applied through a total of (\d+) schemes"):
+        if m := match(r"domestic Mutual Funds,? (?:which have )?applied through a total of (\d+) schemes"):
             yield item("anchor_scheme_count", m, 1, 1)
         if m := match(r"Out of the total allocation of [\d,]+ Equity Shares to the Anchor Investors, (.{1,180}?domestic Mutual Funds)"):
             yield item("anchor_category_split", m)
@@ -93,6 +117,38 @@ def terms(kind: str, text: str):
             yield item("credit_rating_agency_outlook", m)
             if scope := match(r"(assigned to Bank Debt|Total Bank Loan Facilities Rated|Issuer Long[ -]Term Rating)"):
                 yield item("rating_scope", scope)
+
+
+_DEMAND_ROWS = (
+    ("qib_subscription_times", r"Qualified Institutional Buyers \(QIBs\)"),
+    ("nii_subscription_times", r"Non Institutional Investors \(NIIs\)"),
+    ("rii_subscription_times", r"Retail Individual Investors \(RIIs\)"),
+    ("total_subscription_times", r"\bTotal"),
+)
+
+
+def demand_schedule_terms(t: str):
+    """Exchange demand schedule rows "<category> <offered> <bid for> <times>".
+
+    A multiple is yielded only when it is within 0.01 of bid / offered, so a shifted or wrapped
+    column can never be reported as a subscription figure.
+    """
+    if not re.search(r"\bDemand Schedule\b", t, re.I):
+        return
+    row = r" ([\d,]+) ([\d,]+) (\d+(?:\.\d+)?)(?= |$)"
+    for name, label in _DEMAND_ROWS:
+        m = re.search(label + row, t)
+        if not m:
+            continue
+        offered, bid = Decimal(m[1].replace(",", "")), Decimal(m[2].replace(",", ""))
+        if offered <= 0:
+            continue
+        # Exchanges print two decimals, rounded or truncated: the exact ratio must lie within one hundredth.
+        if abs(bid / offered - Decimal(m[3])) >= Decimal("0.01"):
+            continue
+        yield name, m[3], m[0], m[3]
+    if m := re.search(r"Last updated on (\d{1,2} [A-Za-z]{3} \d{4} \| \d{1,2}:\d{2}:\d{2} [AP]M)", t):
+        yield "subscription_timestamp", m[1], m[0], None
 
 
 def peer_terms(text):

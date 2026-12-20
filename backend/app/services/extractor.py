@@ -685,7 +685,7 @@ def _extract_from_financial_statements(
     return observations
 
 
-def _filing_terms(doc, page, text, specs, section, tables, disclosures):
+def _filing_terms(doc, page, text, specs, section, tables, disclosures, anchor_state=None):
     observations = [(name, raw, quote, norm, "IPO_OFFER") for name, raw, quote, norm in terms(doc.doc_type, text)]
     if doc.doc_type in {"RHP", "RHP_ADDENDUM"}:
         observations.extend(peer_terms(text))
@@ -695,13 +695,27 @@ def _filing_terms(doc, page, text, specs, section, tables, disclosures):
     if doc.doc_type == "PRICE_BAND_AD":
         observations.extend(basic_cap_multiple(text))
     if doc.doc_type == "ANCHOR_LETTER":
+        # The allocation table runs across pages without repeating its header; follow it by its serial numbers
+        # until its Total row, and never read the later mutual-fund or insurer sub-tables as allocations.
+        state = anchor_state if anchor_state is not None else {}
         for table in tables:
-            header = " ".join(" ".join(row) for row in table[:10]).lower()
-            if "name of the anchor investor" not in header or "scheme" in header:
+            header = " ".join(" ".join(c or "" for c in row) for row in table[:10]).lower()
+            if "name of the anchor investor" in header and "scheme" not in header:
+                state.update(open=True, last=0)
+            elif "name of" in header or not state.get("open"):
+                state["open"] = False
                 continue
             for row in table:
+                row = [c or "" for c in row]
+                if any(c.strip().lower() == "total" for c in row):
+                    state["open"] = False
+                    break
                 if len(row) < 4 or not re.fullmatch(r"\d+\.?", row[0]) or not re.fullmatch(r"[\d,]+", row[2]):
                     continue
+                if int(row[0].rstrip(".")) != state.get("last", 0) + 1:
+                    state["open"] = False
+                    break
+                state["last"] = int(row[0].rstrip("."))
                 key = "ALLOCATION_" + row[0].rstrip(".").zfill(4)
                 quote = " | ".join(row)
                 observations.extend([
@@ -1064,6 +1078,7 @@ def run_deal_extraction(
                 pdf_handle = None
 
         disclosures = ProspectusDisclosures()
+        anchor_state: dict = {}
         try:
             for page, page_text in pages_with_text:
                 tables = json.loads(page.tables_json) if page.tables_json else []
@@ -1079,7 +1094,7 @@ def run_deal_extraction(
                         sec_ref,
                     )
 
-                page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables, disclosures))
+                page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables, disclosures, anchor_state))
                 tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
                 page_cands.extend(tbl_cands)
 

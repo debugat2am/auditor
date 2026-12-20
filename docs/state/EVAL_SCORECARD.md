@@ -81,3 +81,7 @@ IDs follow proposal Table 11.2. A provisional implementation does not resolve a 
 | OQ-16 | Open | Approved India API, local or VPC hosting |
 | OQ-17 | Open | Comparable timed manual first draft |
 | OQ-18 | Open | Confirm stub annualization and EPS basis |
+
+## 20 Dec 2026 · Atomberg real-filing coverage (not accuracy)
+
+Five public filings were used: BSE issue page, demand schedule, exchange anchor notice, anchor letter, and the RHP rebuilt from text. **Extracted rows:** 40 before fixes, 166 after. **Mandatory coverage:** 30/72. **Missing critical:** 26 of 53. **Citation re-check:** 166/166 values and 7/7 metrics. No ground truth was labelled, so this measures coverage and citation integrity, not accuracy. Backend tests: 182 passed. Details: [Atomberg run report](../ATOMBERG_RUN_REPORT.md).

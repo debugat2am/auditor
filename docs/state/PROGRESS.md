@@ -130,3 +130,27 @@ New on the Audit Trail page, all read from stored data with no LLM:
 Browser walk (Chromium, 1440 px, local build): every sidebar view opened with no page errors; reviewer sign-in, conflict override, pack generation (7 files, integrity checks passed), blocked approval (expected HTTP 409 with blockers listed) and timing entry all worked. Raw backend codes removed from exception details, audit notes, the override unit list and the financial period column. Checks: backend 171 passed, frontend 6 passed, production build passed.
 
 - **Independent citation re-check** (`GET /api/cases/{id}/traceability-audit`): re-reads the page text stored at ingestion and re-verifies the quote and value of every value the IC Note can use, ignoring stored citation flags; reviewer-set values need a reviewer and a reason; a metric passes only if all its inputs pass. Synthetic demo: 55/55 values and 13/13 computable metrics pass. A test tampers with a stored value and confirms the re-check fails it. Backend 172 passed.
+
+## 20 Dec 2026 · Atomberg real-filing run (branch `claude/sleepy-mayer-xx3hcm`)
+
+The pipeline was run end to end on the public Atomberg Technologies filings in a temporary database with offline LLM. The filings were the BSE issue page, the BSE demand schedule, exchange notice 20261210-57, the anchor intimation letter, and the RHP. The RHP was rebuilt from text because the original PDF was not supplied. Full write-up: [Atomberg run report](../ATOMBERG_RUN_REPORT.md).
+
+- **Extracted field rows:** 40 before fixes, 166 after. **Missing critical:** 42 before, 26 after. **Anchor rows:** 12/53 before, 53/53 after, with a sum equal to the letter's total. **Independent citation re-check:** 166/166 values and 7/7 metrics pass. No source conflicts.
+- **Fixed:**
+  - interim columns labelled as fiscal years under spanning headers
+  - "As of" and "Six month period ended / Financial Year" headers
+  - "Total equity and liabilities" read as net worth
+  - anchor table continuation across pages
+  - anchor-letter and exchange-notice wording
+  - false printed page labels ("127", "IM")
+  - BSE lot size and segment
+  - demand-schedule multiples, arithmetic-checked
+  - mixed-offer cover table (OFS shares, fresh-issue amount, pre-offer shares)
+  - agreeing documents now kept as corroboration
+- **Cross-document reconciliation:** anchor 60.00% of QIB; QIB/NII/RII split 75/15/10; demand-schedule rows; price band, lot, dates and intermediaries. All reconcile.
+- **Open:**
+  - the net-worth definition decision (Total Equity including NCI against the RHP's owners' net worth; RoNW −79.98% against the printed (67.05%))
+  - peer metrics and `pure_ofs_na_flag` should be "not applicable" rather than missing-critical when the RHP says so or the offer is mixed
+  - RHP narrative patterns for promoters, sector, objects, litigation and auditor do not match this layout
+  - re-run on the original RHP PDF
+- **Checks:** backend 182 passed (10 new synthetic-layout regressions in `backend/tests/test_real_layout_regressions.py`). Frontend unchanged. Govindah run deferred.
