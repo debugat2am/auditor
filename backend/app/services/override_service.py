@@ -30,12 +30,8 @@ from app.schemas.phase3 import (
     PolicyRuleVerifyRequest,
     ReviewCommentCreate,
 )
-from app.services.financial_engine import (
-    compute_and_store_financial_metrics,
-    normalize_override_decimal,
-)
-from app.services.policy_engine import evaluate_policy_compliance
-from app.services.scenario_service import get_latest_scenario
+from app.services.financial_engine import normalize_override_decimal
+from app.services.scenario_service import reassess_after_input_change
 
 
 def apply_field_override(
@@ -121,14 +117,19 @@ def apply_field_override(
         )
     )
 
-    # Deterministically recompute financial metrics & policy gates with zero LLM calls
-    active_sc = get_latest_scenario(db, deal.deal_id)
-    compute_and_store_financial_metrics(db, deal, scenario=active_sc)
-    evaluate_policy_compliance(db, deal, scenario=active_sc)
-
+    reassess_after_input_change(db, deal)
     db.commit()
     db.refresh(override)
     return override
+
+
+def _field_has_value(db: Session, field_id: str) -> bool:
+    field = db.get(ExtractedField, field_id)
+    if field is None:
+        return False
+    if field.val_status == "DERIVED" or field.raw_value or field.norm_dec is not None:
+        return True
+    return db.execute(select(FieldOverride.override_id).where(FieldOverride.field_id == field_id).limit(1)).first() is not None
 
 
 def resolve_exception_record(
@@ -141,6 +142,20 @@ def resolve_exception_record(
     exc = db.get(ExceptionRecord, exception_id)
     if exc is None or exc.deal_id != deal.deal_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exception not found.")
+
+    if (
+        req.resolution_status == "RESOLVED"
+        and exc.category == "MISSING_MANDATORY_FIELD"
+        and exc.linked_entity_type == "FIELD"
+        and not _field_has_value(db, exc.linked_entity_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "This mandatory field still has no value, so it cannot be marked resolved. "
+                "Record a reviewer override with its source, or acknowledge the gap to disclose it."
+            ),
+        )
 
     before = {"resolution_status": exc.resolution_status}
     exc.resolution_status = req.resolution_status
@@ -207,6 +222,8 @@ def verify_policy_rule_clause(
     if rule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"PolicyRule '{rule_id}' not found.")
 
+    if rule_id == "PC-09" and req.verified:
+        raise HTTPException(status_code=409, detail="Annual envelope requires a policy pack update.")
     before = {"verified": rule.verified, "clause_ref": rule.clause_ref}
     rule.verified = req.verified
     rule.clause_ref = req.clause_ref.strip()

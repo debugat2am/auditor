@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-ALLOWED_EXTENSIONS = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".csv", ".txt", ".xlsx"})
+ALLOWED_EXTENSIONS = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".csv", ".txt", ".xlsx", ".pptx"})
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB safety cap per uploaded document
 
 DOC_TYPE_TO_TIER_AND_CONF: dict[str, tuple[int, str]] = {
@@ -56,7 +56,15 @@ def classify_document(
     lower_text = (sample_text or "")[:6000].lower()
     req_type = (requested_doc_type or "AUTO").upper().strip()
 
-    if req_type in DOC_TYPE_TO_TIER_AND_CONF:
+    # The internal policy scan has no text layer and its filename omits "policy".
+    normalized = re.sub(r"[^a-z0-9]+", "_", lower_name)
+    if "equity_investments_ipo_extract" in normalized:
+        inferred_type = "INVESTMENT_POLICY"
+        basis = "restricted_policy_filename"
+    elif lower_name.endswith(".pptx") or "capital_market_exposure" in normalized:
+        inferred_type = "EXPOSURE_SUMMARY"
+        basis = "restricted_exposure_input"
+    elif req_type in DOC_TYPE_TO_TIER_AND_CONF:
         inferred_type = req_type
         basis = "explicit_upload_tag"
     else:

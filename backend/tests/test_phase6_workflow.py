@@ -94,11 +94,11 @@ def test_dashboard_summary_counts_and_demo_ensure_idempotent(
 
 
 def test_end_to_end_phase6_workflow_evidence_scenarios_exports_and_parity_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     app, eng, session_factory = _isolated_client(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             # 1. Create deal explicitly labeled synthetic
             created = client.post(
                 "/api/cases",
@@ -213,7 +213,8 @@ def test_end_to_end_phase6_workflow_evidence_scenarios_exports_and_parity_cleanu
             ).json()
             assert len(sc2["scenarios"]) == 2
             pc8 = next(t for t in sc2["compliance_tests"] if t["rule_id"] == "PC-08")
-            assert pc8["status_4state"] == "FAIL"
+            assert pc8["status_4state"] == "MANUAL_REVIEW"
+            assert "subscription" in pc8["explanation"]
 
             # 5. Simulate an earlier OPEN workbook parity exception, then export & verify auto-resolution on COM PASS + readable outputs
             with session_factory() as db:

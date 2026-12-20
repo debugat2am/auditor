@@ -1,14 +1,69 @@
 # AUditor project status
 
+**14 Dec 2026 · tested revision `2b2a28f`** · [Evaluation](EVAL_SCORECARD.md) · [Policy configuration](../../backend/app/configs/policy_rules.yaml)
+
+The backend passed **126/126 tests** with `pytest -q` on Linux with LibreOffice. The offline run covered nine documents and 604 pages. Python and Excel agreed on **31/31 checks**. The local review matched **59/59 eligible mandatory fields**. Raw mandatory coverage was **59/72**. The [scorecard](EVAL_SCORECARD.md) explains the exclusions.
+
+The note and workbook preserve page citations for individual risks and litigation entries. Four subscription multiples and peer EV/EBITDA remain `[DATA UNAVAILABLE]`. Gross debt-to-equity is calculated from borrowings and net worth. The policy gate remains blocked pending review.
+
+## Current behavior
+
+- The 89-field catalog includes optional fields. Extraction keeps fiscal periods, accounting bases and share denominators separate. Missing annual amounts remain blank. Offer totals show gross and employee-adjusted amounts.
+- Mainboard rules PC-01 through PC-08 and PC-10 have reviewed clause references. PC-01 requires an issuer rating. PC-04 needs eligible float after exclusions. PC-08 and PC-10 evaluate subscriptions against prior audited net worth. PC-07 remains a post-listing condition before acquisition.
+- The SME configuration uses two profitable years, a two-year track record, at least 20% eligible float, ownership below 5% and 1.5% single and aggregate subscription limits. Legal checks, default history, conflicts and approvals still need human evidence.
+- PC-09 stays in manual review until an annual envelope is documented. Missing exposure balances remain unknown. Approval remains blocked if a pre-committee check requires review.
+
+## Remaining work
+
+Confirm the mandatory catalog and validate the local results against independent annotations before reporting benchmark accuracy. Keep source documents, raw outputs and comparison reports outside Git.
+
+## Pre-freeze overhaul (16 Dec 2026, branch `fix/pre-freeze-overhaul`)
+
+Verified on Linux with LibreOffice, offline (`LLM_PROVIDER=offline`), 16 Dec 2026:
+
+- Backend `pytest -q`: **159 passed**. Frontend: `npx tsc --noEmit`, `npm run build` and `npm test` (`tests/case-read-only.test.mjs`, 2 tests) pass.
+- Real nine-document Tonbo reconciliation (604 pages, fresh ingest, run separately on `main` `83f04b1` and this branch, same scripts, outside Git):
+
+| Check | `main` | Branch |
+|---|---|---|
+| Eligible mandatory fields matching review | 59/59 | **59/59** |
+| Python–Excel parity (LibreOffice) | 31/31, 0 formula errors | **31/31, 0 formula errors** |
+| Number-Lock | passed, 0 unbound literals | passed, 0 unbound literals |
+| Field rows | 249 (18 same-value rows without accounting basis) | 231 canonical rows; all 18 secondary readings kept as corroborating references (document, page, quote, basis), 27 references in total including 9 further pages `main` discarded; also listed in workbook `08_Lineage_&_Sources` column I (18 rows, 27 lines, no formulas) |
+| `debt_to_equity` | missing critical | `DERIVED`, no open missing-field exception |
+| Open exceptions (DB / workbook / IC Note critical) | 13 / 13 / 5 | 13 / 13 / 5; extraction event keeps 14 raised, appended `EXTRACTION_EXCEPTIONS_RECOUNTED` records 14 raised / 13 open / 5 critical, also for direct script callers |
+| IC Note contents page | empty | 10/10 entries point at the real heading page |
+| IC Note previews | 10 of 11 pages | 11 of 11 pages |
+| Raw codes in IC Note PDF | gate, verdict, stage and unit codes | none except a source file name and one document type in an exception detail |
+| PC-09 | manual review | manual review (unchanged) |
+
+- Fixes: policy gate no longer reports ready with zero evaluated checks (`NOT_EVALUATED`); derived ratios get status `DERIVED`; extraction audit counts reflect the post-recalculation state; IC Note contents page populated under LibreOffice, all pages previewed, table rows never split across pages, readable units (INR 852.18 Cr); audit reasons name the actual Office engine; reviewer token verification (`GET /api/reviewer/session`); UTC timestamps shown in IST; refresh-safe hash routing; read-only locks the whole upload form and the scenario submit button.
+
+## Phase 1 review fixes (17 Dec 2026, branch `fix/pre-freeze-overhaul`)
+
+Verified on Linux with LibreOffice, offline, 17 Dec 2026: backend `pytest -q` **166 passed**; frontend `npx tsc --noEmit`, `vite build` and `npm test` (**4 tests**) pass. Synthetic end-to-end smoke (demo case, throwaway storage): parity 20/20 with 0 formula errors, Number-Lock passed, DOCX/PDF sync passed, PC-09 manual review. The real nine-document reconciliation was **not** re-run for this round (supplied files are used only with permission); no extractor, parser or workbook formula code changed.
+
+- **F1** Missing mandatory data stays an approval blocker after every exception is acknowledged (smoke: 31 acknowledged, gate still blocked, "Mandatory data missing for 12 critical field(s) … 12 accepted by a reviewer as disclosed gaps"). `RESOLVED` on a still-empty field returns 400.
+- **F2** Every `POST /evaluate` appends `POLICY_RE_EVALUATED` with the strict setting and verdicts before and after.
+- **F6** Strict clause mode is stored per case (`deals.policy_strict_mode`); export, scenario creation and approval, reassessment and exception resolution evaluate with it. Before the fix these paths silently ran non-strict.
+- **F4** Export freshness fails closed: any later event marks the pack outdated unless `app/services/audit_actions.py` lists it as unable to change pack content.
+- **F3** IC Note section records hold the calculated figures each section cites (value, unit, formula, workbook cell, input lineage); `GET /api/cases/{id}/exports/ic-note/sections` returns them with the stored `DRAFT` status and the latest scenario's real approval fields.
+- Review drill-down history uses the router's exact case hash (bare `#/case/<id>` URLs broke Back).
+- **F5** Reproduced: concurrent recounts of one run raised `UNIQUE constraint failed: audit_events.event_id`. Fixed with `INSERT … ON CONFLICT DO NOTHING` for that event only.
+
+## Historical synthetic baseline
+
+The following section records the earlier synthetic evaluation and its original action items.
+
 **13 Dec 2026 UTC** · branch `isourxbh/auditor-proposal-fixes` · base `eca53eba2fc8b9338201797a07be59edb5a4dd89` + `0de8d6d` (`PUBLIC_DEMO_MODE`) · [PR #2](https://github.com/debugat2am/auditor/pull/2)
 
 The branch includes the merged PR #1. These results describe this checkout, not the deployed site. All financial evidence is synthetic. The reference deal remains **BLOCKED_POLICY_FAIL**.
 
 [Architecture](ARCHITECTURE_ACTUAL.md) · [Evaluation](EVAL_SCORECARD.md) · [Defects and decisions](BUGS_AND_DECISIONS.md) · [Outputs](OUTPUT_SNAPSHOTS.md)
 
-## Gates
+### Gates
 
-Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timeline transcription](../context/timeline.svg) shows Phase 4 on 11–20 Dec, while the proposal starts planning on 10 Dec. Both end on 20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
+Gate definitions follow proposal §10. The [timeline transcription](../context/timeline.svg) shows Phase 4 on 10–20 Dec. Virtual presentations are scheduled for 22 Dec for shortlisted teams.
 
 | Gate | Status | Evidence and remaining requirement |
 |---|---|---|
@@ -16,7 +71,7 @@ Gate definitions follow [proposal §10](../context/document_12_.pdf). The [timel
 | G2 · Freeze · 18 Dec | Open | Coverage and parity run. No verified freeze or clean Tonbo run. Synthetic deal still has 12 open critical exceptions. |
 | G3 · Verification · 19 Dec | Blocked | Tests include SME and six-step demo workflows. Real L1–L6, token costs and timed baseline are absent. |
 
-## Implementation
+### Implementation
 
 Done means exercised for the stated synthetic scope. Partial means a concrete gap remains. Mocked denotes a test double. Todo denotes no working implementation.
 
@@ -31,13 +86,13 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 | M7 policy and scenarios | Partial | Ten provisional checks, scenario forks and binding limits. Clause verification outstanding. |
 | M8 exceptions | Partial | Six report categories. This run exercised three. Mandatory labeling needs review. |
 | M9 exports | Partial | XLSX, DOCX/PDF, exceptions and audit exports generated. Bank templates unavailable. |
-| M10 review | Partial | Overrides, comments, audit and approval checks. Role enforcement and viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
+| M10 review | Partial | Overrides, comments, audit and approval checks. Per-reviewer credentials enforced, viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
 | Public demo mode (`0de8d6d`) | Done | Server-side `403` write guard (`PublicDemoWriteGuard`), synthetic-only case scoping (`404`), redacted `/api/health`, disabled OpenAPI docs, `scripts/seed_public_demo.py`, and read-only UI mode. |
 | UI workbench | Partial | AU-inspired palette, single sidebar navigation, shape-coded status pills, human enum labels, real workflow state, deal-status hero, lineage drawer and binding-constraint card (before/after shots in `docs/screenshots/`). React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
 | UI Vision success path | Mocked | Test adapter supplies transcription. Offline requests report unavailable configuration. |
 | Real Tonbo benchmark | Todo | Only an incomplete annotation scaffold and schema are present. |
 
-## Latest checks
+### Latest checks
 
 - Linux, Python 3.12.14, `backend/.venv`. From `backend/` run `.venv/bin/python -m pytest -q`. **59 passed** in 255.05 seconds, zero failed or skipped (pre-`0de8d6d` headless LibreOffice run; Word COM TOC/bookmark sync is not available on Linux).
 - Windows, Python 3.13.3 venv (`0de8d6d`): `.venv\Scripts\python.exe -m pytest tests/test_public_demo_mode.py -q` -> **50 passed** in `12.54s` (`109` tests collected across `11` files); pre-`0de8d6d` `eca53eb` full suite passed `59/59` in `231.14s` with Windows Office COM (`com` backend).
@@ -45,15 +100,21 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 - From `backend/` run `.venv/bin/python scripts/run_phase5_evaluation.py` and `.venv/bin/python scripts/measure_rhp_extraction.py --json`. Both completed (Linux LibreOffice: `50.14s`; Windows COM: `56.55s` in-memory `run_synthetic_scorecard()`). Results use different synthetic fixtures.
 - For snapshots retain the scorecard's temporary directory until excerpts are captured. Read `phase5_eval.db` and `storage/exports/<deal>/<run>/` from that same run. Never check in a real deal database or restricted source.
 
-- Merged `claude/admiring-gates-n2ncvq` with `main` (Linux, Python 3.12): **109 passed** in 70s; `npm run build` passed.
-
-## Next 24 hours
+### Next 24 hours
 
 1. Confirm authorized access to the RHP, ads, anchor files, bank templates and redacted inputs. Keep confidential files outside Git.
 2. Agree the mandatory-field denominator and compare cited values with verified golden annotations when available. Preserve missing vs zero.
-3. Restrict Vision to actual crops and test the missing-crop path. Review access controls before introducing sensitive inputs.
+3. Test Vision with real public ad crops after authorization. Missing and full-page crops now trigger audited refusals.
 4. Rehearse the correction and blocked-approval flow in the browser. Record a comparable manual baseline for productivity.
 
-## Reference materials
+### Reference materials
 
-[UC2 problem statement](../context/ps_aureka.pdf) · [Phase 3 submission](../context/document_12_.pdf) · [Timeline, redrawn from the supplied image](../context/timeline.svg)
+UC2 problem statement · Phase 3 submission · [Timeline, redrawn from the supplied image](../context/timeline.svg)
+
+## 20 Dec 2026 · local submission review
+
+[Submission review](../SUBMISSION_REVIEW.md) records the evidence for Tonbo and the absence of verified Atomberg or Govindah runs. On top of `main` at `2fc8909`, the local dashboard patch disables an unseeded public demo and separates launch errors from API health. Five frontend tests, the production build and 33 targeted backend tests passed. Chromium checks covered 390 and 1440 pixel widths with simulated public mode. Production was not changed.
+
+### Submission patch validation
+
+The scenario form now defaults to unknown movement. Confirm nil explicitly or supply a signed amount in crore. The API rejects ambiguous movement such as `3%`, which previously created a scenario. Audit events retain the prior status before supersession and the movement amount. Validation errors show the message without echoing the rejected request. Local checks passed for 9 scenario tests, 6 frontend tests and the production build. See [submission review](../SUBMISSION_REVIEW.md).

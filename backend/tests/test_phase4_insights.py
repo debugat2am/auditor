@@ -22,15 +22,14 @@ def test_binding_constraint_matches_policy_engine_boundary(tmp_path: Path, monke
             assert bc["provisional"] is True
             by = {c["rule_id"]: c for c in bc["constraints"]}
             assert by["PC-06"]["max_ticket_cr"] == "40.00" or float(by["PC-06"]["max_ticket_cr"]) == 40.0
-            assert float(by["PC-08"]["max_ticket_cr"]) == 10.0
-            assert bc["binding_rule_id"] in {"PC-08", "PC-05"}
-            cap = float(bc["max_ticket_cr"])
-            assert cap <= 10.0
-            # The engine agrees at the boundary: the cap passes PC-08, a tick above fails it.
-            ok = {t["rule_id"]: t for t in _post_scenario(client, deal_id, "10.00")["compliance_tests"]}
-            assert ok["PC-08"]["status_4state"] != "FAIL"
-            bad = {t["rule_id"]: t for t in _post_scenario(client, deal_id, "10.01")["compliance_tests"]}
-            assert bad["PC-08"]["status_4state"] == "FAIL"
+            assert by["PC-08"]["max_ticket_cr"] is None
+            assert bc["binding_rule_id"] == "PC-05"
+            assert float(bc["max_ticket_cr"]) < 25
+            # An allotment revision cannot change the separately supplied subscription.
+            for amount in ("10.00", "10.01"):
+                rules = {t["rule_id"]: t for t in _post_scenario(client, deal_id, amount)["compliance_tests"]}
+                assert rules["PC-08"]["status_4state"] == "FAIL"
+                assert rules["PC-09"]["status_4state"] == "MANUAL_REVIEW"
     finally:
         eng.dispose()
 
@@ -49,6 +48,9 @@ def test_metric_lineage_chain_and_404(tmp_path: Path, monkeypatch: pytest.Monkey
             assert res.status_code == 200
             body = res.json()
             assert body["llm_used"] is False
+            assert "injected" not in body["ic_note_sentence"]
+            assert "IC Note sentence" not in body["chain"]
+            assert body["metric_code"] in body["ic_note_sentence"]
             assert body["formula"] and body["chain"][0] == "source crop"
             assert client.get(f"/api/cases/{deal_id}/metrics/nope/lineage").status_code == 404
     finally:

@@ -86,7 +86,7 @@ def test_sqlite_wal_and_16_tables_seeded(tmp_path: Path) -> None:
         assert fk == 1
         assert tables == EXPECTED_TABLES
         assert len(rules) == 10
-        assert all(not r.verified for r in rules)
+        assert {r.rule_id for r in rules if not r.verified} == {"PC-09"}
         assert {r.role for r in roles} == {"ANALYST", "REVIEWER", "MASKED_VIEWER"}
     finally:
         eng.dispose()
@@ -166,7 +166,7 @@ def test_fastapi_health_config_and_cases_roundtrip(tmp_path: Path, monkeypatch: 
             assert h["database"]["table_count"] == 16
             assert h["database"]["journal_mode"] == "wal"
             assert h["configs"]["field_catalog_count"] >= 60
-            assert h["configs"]["field_catalog_reconciled"] is False
+            assert h["configs"]["field_catalog_reconciled"] is True
 
             rules_resp = client.get("/api/config/policy-rules")
             assert rules_resp.status_code == 200
@@ -207,3 +207,15 @@ def test_fastapi_health_config_and_cases_roundtrip(tmp_path: Path, monkeypatch: 
             assert len(list_after.json()) == 1
     finally:
         eng.dispose()
+
+
+def test_storage_root_selects_database_and_preserves_legacy(tmp_path, monkeypatch):
+    from app.config import Settings
+
+    for key in ("DATABASE_URL", "DB_FILENAME", "RAILWAY_VOLUME_MOUNT_PATH"):
+        monkeypatch.delenv(key, raising=False)
+    kwargs = {"STORAGE_ROOT": tmp_path, "_env_file": None}
+    assert Settings(**kwargs).DATABASE_URL == f"sqlite:///{tmp_path}/auditor.db"
+    (tmp_path / "tracenote.db").touch()
+    assert Settings(**kwargs).DATABASE_URL == f"sqlite:///{tmp_path}/tracenote.db"
+    assert Settings(**kwargs, DATABASE_URL="sqlite://").DATABASE_URL == "sqlite://"

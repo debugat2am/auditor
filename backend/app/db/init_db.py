@@ -20,8 +20,8 @@ def seed_policy_rules(db: Session) -> None:
     db.query(PolicyRule).filter(PolicyRule.rule_id == "PC-08_10").delete()
     for r in data.get("rules", []):
         existing = db.get(PolicyRule, r["rule_id"])
-        if existing is None:
-            db.add(
+        if existing is None or existing.rule_version == "0.1-provisional":
+            db.merge(
                 PolicyRule(
                     rule_id=r["rule_id"],
                     rule_version=version,
@@ -71,9 +71,12 @@ _PHASE2_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("scenarios", "notes", "TEXT"),
     ("scenarios", "observed_price_inr", "VARCHAR(64)"),
     ("field_overrides", "field_name", "VARCHAR(128) DEFAULT ''"),
+    ("exposure_snapshots", "policy_inputs_json", "TEXT"),
     ("field_overrides", "reviewer_role", "VARCHAR(32) DEFAULT 'REVIEWER'"),
     ("field_overrides", "original_unit", "VARCHAR(64)"),
     ("field_overrides", "normalized_revised_dec", "VARCHAR(128)"),
+    ("extracted_fields", "corroborating_sources_json", "TEXT"),
+    ("deals", "policy_strict_mode", "BOOLEAN DEFAULT 0"),
 ]
 
 

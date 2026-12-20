@@ -27,6 +27,7 @@ from app.services.financial_engine import (
     parse_decimal_safe,
 )
 from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
+from app.services.extraction_audit import finalize_extraction_audit
 
 
 def get_latest_scenario(db: Session, deal_id: str, scenario_id: str | None = None) -> InvestmentScenario | None:
@@ -48,6 +49,22 @@ def get_latest_scenario(db: Session, deal_id: str, scenario_id: str | None = Non
         .scalars()
         .first()
     )
+
+
+def reassess_after_input_change(db: Session, deal: Deal) -> None:
+    """Invalidate current approvals and refresh checks in the caller's transaction."""
+    active_sc = get_latest_scenario(db, deal.deal_id)
+    if deal.status == "APPROVED":
+        deal.status = "AWAITING_REASSESSMENT"
+        deal.approved_by = None
+    if active_sc and active_sc.status == "APPROVED":
+        active_sc.status = "AWAITING_ASSESSMENT"
+        active_sc.approved_by = None
+        active_sc.approved_at = None
+    compute_and_store_financial_metrics(db, deal, scenario=active_sc)
+    evaluate_policy_compliance(db, deal, scenario=active_sc)
+    # Record post-recalculation exception counts for any extraction run in this session (append-only).
+    finalize_extraction_audit(db, deal)
 
 
 def _compute_bid_quantities(
@@ -73,9 +90,10 @@ def _compute_bid_quantities(
     with localcontext() as ctx:
         ctx.prec = settings.DECIMAL_PRECISION
         mode = input_mode.upper().strip()
+        if mode in {"SHARES", "LOTS"} and qty != qty.to_integral_value():
+            raise HTTPException(400, "Shares and lots must be whole numbers.")
         if mode == "SHARES":
             shares = qty
-            allot_cr = (shares * price) / ONE_CRORE
         elif mode == "LOTS":
             _by_k, by_name = build_effective_field_map(db, deal_id)
             lot_ev = next(
@@ -88,17 +106,22 @@ def _compute_bid_quantities(
                     detail="Cannot convert LOTS to shares: lot_size_shares is missing or unresolved.",
                 )
             shares = qty * lot_ev.dec_val
-            allot_cr = (shares * price) / ONE_CRORE
         elif mode == "ALLOTMENT_CR":
             raw_shares = (qty * ONE_CRORE) / price
-            shares = raw_shares.quantize(Decimal("1"))
-            allot_cr = (shares * price) / ONE_CRORE
+            if raw_shares < 1:
+                raise HTTPException(400, "The allotment must cover at least one share.")
+            shares = raw_shares.to_integral_value()
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unsupported input_mode '{input_mode}'.",
             )
-    return shares, allot_cr
+        if shares != shares.to_integral_value():
+            raise HTTPException(400, "The lot size must yield whole shares.")
+        amount = (shares * price) / ONE_CRORE
+        if amount.adjusted() >= settings.DECIMAL_PRECISION - 4:
+            raise HTTPException(400, "The bid exceeds the supported amount precision.")
+        return shares, amount
 
 
 def create_or_fork_scenario(
@@ -116,13 +139,7 @@ def create_or_fork_scenario(
     )
     mvmt_cr_clean: str | None = None
     if payload.post_cutoff_mvmt == "QUANTIFIED":
-        mv_dec = parse_decimal_safe(payload.post_cutoff_mvmt_cr)
-        if mv_dec is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="post_cutoff_mvmt_cr is required when post_cutoff_mvmt == 'QUANTIFIED'.",
-            )
-        mvmt_cr_clean = str(mv_dec)
+        mvmt_cr_clean = payload.post_cutoff_mvmt_cr
     elif payload.post_cutoff_mvmt == "CONFIRMED_ZERO":
         mvmt_cr_clean = "0"
 
@@ -136,6 +153,7 @@ def create_or_fork_scenario(
         .all()
     )
     prev = existing[0] if existing else None
+    prev_status = prev.status if prev else None
     next_ver = (prev.scenario_ver + 1) if prev else 1
 
     had_approved = any(s.status == "APPROVED" for s in existing)
@@ -149,7 +167,7 @@ def create_or_fork_scenario(
         deal.status = "AWAITING_REASSESSMENT"
 
     q4 = prop_cr.quantize(Decimal("0.0001"))
-    prop_cr_str = str(q4) if prop_cr == q4 else str(prop_cr.normalize())
+    prop_cr_str = str(q4) if prop_cr == q4 else format(prop_cr.normalize(), "f")
 
     new_sc = InvestmentScenario(
         scenario_id=f"sc-{uuid4().hex[:10]}",
@@ -157,7 +175,7 @@ def create_or_fork_scenario(
         input_mode=payload.input_mode,
         lots_or_shares=payload.lots_or_shares.strip(),
         assumed_price_inr=payload.assumed_price_inr.strip(),
-        proposed_shares_calc=str(prop_shares.quantize(Decimal("1"))),
+        proposed_shares_calc=format(prop_shares.to_integral_value(), "f"),
         proposed_allotment_cr=prop_cr_str,
         observed_price_inr=format(payload.observed_price_inr, "f") if payload.observed_price_inr is not None else None,
         post_cutoff_mvmt=payload.post_cutoff_mvmt,
@@ -180,7 +198,7 @@ def create_or_fork_scenario(
             role="ANALYST",
             action_type="SCENARIO_FORKED_FROM_APPROVED" if had_approved else "SCENARIO_CREATED",
             source_ref=f"{new_sc.scenario_id} (v{next_ver})",
-            before_json=json.dumps({"prev_scenario_id": prev.scenario_id, "prev_status": prev.status}) if prev else None,
+            before_json=json.dumps({"prev_scenario_id": prev.scenario_id, "prev_status": prev_status}) if prev else None,
             after_json=json.dumps(
                 {
                     "scenario_ver": next_ver,
@@ -190,6 +208,7 @@ def create_or_fork_scenario(
                     "proposed_shares_calc": new_sc.proposed_shares_calc,
                     "proposed_allotment_cr": new_sc.proposed_allotment_cr,
                     "post_cutoff_mvmt": new_sc.post_cutoff_mvmt,
+                    "post_cutoff_mvmt_cr": new_sc.post_cutoff_mvmt_cr,
                 }
             ),
             reason=payload.notes or "Created/updated bid scenario",
@@ -225,6 +244,12 @@ def approve_scenario(
     clearance, blockers = compute_clearance_summary(db, deal.deal_id, tests)
 
     remaining_blockers = list(blockers)
+    # Earlier builds could persist a rounded share count beside an unrounded ticket amount.
+    shares = parse_decimal_safe(sc.proposed_shares_calc)
+    price = parse_decimal_safe(sc.assumed_price_inr)
+    amount = parse_decimal_safe(sc.proposed_allotment_cr)
+    if shares is None or price is None or shares <= 0 or shares * price / ONE_CRORE != amount:
+        remaining_blockers.append("Stored shares and allotment do not reconcile. Create a corrected scenario.")
     if req.acknowledge_provisional_rules:
         remaining_blockers = [
             b for b in remaining_blockers if "Provisional unverified policy clauses" not in b

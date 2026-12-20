@@ -12,7 +12,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db.models import AuditEvent, CalculatedMetric, ExceptionRecord
+from app.db.models import AuditEvent, CalculatedMetric, ExceptionRecord, ExtractedField
 from app.services.number_lock import (
     NumberLockViolationError,
     build_number_lock_registry,
@@ -56,7 +56,7 @@ def test_number_lock_enforces_tokens_and_rejects_unbound_literals(
 
 
 def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     from app.services.config_loader import get_policy_rules_yaml
 
@@ -64,7 +64,7 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
     monkeypatch.setitem(stop_loss, "stop_loss_pct", "6.5")
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             with session_factory() as db:
                 deal, f_map = _seed_deal_and_fields(
                     db,
@@ -76,6 +76,14 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
                 )
                 deal_id = deal.deal_id
                 cap_fid = f_map["price_band_cap:IPO_OFFER"].field_id
+
+                db.add(ExtractedField(
+                    field_id="synthetic-anchor-value", deal_id=deal_id, doc_id=f_map["price_band_cap:IPO_OFFER"].doc_id,
+                    field_name="anchor_amount_inr", domain="anchor_book", sot_domain="anchor_book",
+                    raw_value="1,20,00,000", raw_unit="INR", norm_dec="1.2", norm_unit="INR_CRORE",
+                    pdf_page_index=1, verbatim_quote="Total allocated INR 1,20,00,000", val_status="EXTRACTED",
+                ))
+                db.commit()
 
             # Create bid scenario + reviewer override so lineage, overrides & scenarios populate exports
             sc_resp = client.post(
@@ -156,6 +164,16 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
 
             wb_form = openpyxl.load_workbook(tmp_xlsx, data_only=False)
             assert len(wb_form.sheetnames) == 10
+            summary = "9/10 policy clauses verified · 1 pending manual review"
+            assert all(sheet["A2"].value.startswith(summary) for sheet in wb_form)
+            assert wb_form["00_Control"]["B10"].value == summary
+            assert wb_form["00_Control"]["D10"].value == "PC-09"
+            for sheet, cell in (("01_Offer_Summary", "C14"), ("02_Valuation_&_Peers", "C13"),
+                                ("03_Restated_Financials", "E17"), ("07_Policy_Compliance", "E10")):
+                formula = wb_form[sheet][cell]
+                assert formula.data_type == "f" and formula.number_format == "0.00"
+                assert "ROUND(" not in formula.value
+            assert wb_form["01_Offer_Summary"]["C24"].number_format == "#,##0"
             formula_str = str(wb_form["01_Offer_Summary"]["C14"].value)
             assert formula_str.startswith("=IF(")
             assert "IFERROR" not in formula_str
@@ -166,12 +184,17 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             assert wb_val["02_Valuation_&_Peers"]["C11"].value == pytest.approx(2500.0)  # 250M * 100 / 10^7
             assert "PASS" in str(wb_val["00_Control"]["B14"].value)
             assert wb_val["06_Anchor_&_Exposure"]["C15"].value == pytest.approx(93.5)
+            assert wb_val["06_Anchor_&_Exposure"]["B18"].value == "INR_CRORE"
+            assert wb_val["06_Anchor_&_Exposure"]["C18"].value == pytest.approx(1.2)
+            # The fixture has only one net worth observation. Other years must stay blank.
+            financials = wb_val["03_Restated_Financials"]
+            assert [financials[cell].value for cell in ("C10", "D10", "E10")] == [None, None, 150]
             policy = wb_val["07_Policy_Compliance"]
             headroom = {row[0]: row[4] for row in policy.values if row[0] in {"PC-08", "PC-09", "PC-10"}}
-            assert headroom == {"PC-08": -28, "PC-09": 52, "PC-10": 452}
+            assert headroom == {"PC-08": -5, "PC-09": "N/A - Annual limit unverified", "PC-10": 0}
             wb_val.close()
 
-            # Inspect DOCX & PDF synchronization & provisional disclaimers
+            # Inspect DOCX & PDF synchronization and policy notices
             docx_bytes = client.get(by_key["ic_note_docx"]["download_url"]).content
             pdf_bytes = client.get(by_key["ic_note_pdf"]["download_url"]).content
             tmp_docx = tmp_path / "dl_note.docx"
@@ -186,8 +209,10 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             pdf_obj = pymupdf.open(str(tmp_pdf))
             pdf_text = "\n".join(pdf_obj.load_page(i).get_text("text") for i in range(pdf_obj.page_count))
             assert "{scenario.version}" not in pdf_text
-            assert "v1 (ACTIVE)" in pdf_text
-            assert "PROPOSED 10-SECTION IC NOTE STRUCTURE" in pdf_text
+            assert "v1 (Active)" in pdf_text  # readable scenario status
+            assert "9/10 policy clauses verified" in " ".join(pdf_text.split())
+            assert "SUBJECT TO DAY-1" not in pdf_text
+            assert summary in doc_obj.sections[0].footer.paragraphs[0].text
             assert "SYNTHETIC TEST CASE DISCLOSURE" in pdf_text
             assert "10. Bank Exposure Headroom, Scenarios & IC Sign-Off" in pdf_text
             assert "[  ] APPROVE" in pdf_text or "APPROVE" in pdf_text
@@ -215,6 +240,31 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
             latest_resp = client.get(f"/api/cases/{deal_id}/exports/latest")
             assert latest_resp.status_code == 200
             assert latest_resp.json()["export_run_id"] == bundle["export_run_id"]
+            assert latest_resp.json()["stale_since"] is None
+
+            # F3: section records carry the calculated figures each section cites, with real lineage,
+            # and report review state honestly (drafts; no approval is invented).
+            secs = client.get(f"/api/cases/{deal_id}/exports/ic-note/sections").json()
+            assert [x["order_idx"] for x in secs["sections"]] == list(range(1, 11))
+            assert all(x["rev_status"] == "DRAFT" for x in secs["sections"])
+            assert secs["approved_by"] is None and "no per-section reviewer sign-off" in secs["review_note"]
+            valuation = next(x for x in secs["sections"] if x["order_idx"] == 7)
+            mcap = valuation["calculated_facts"]["calc.post_issue_mcap_cap_cr"]
+            metrics = {m["metric_code"]: m for m in client.get(f"/api/cases/{deal_id}/phase3").json()["metrics"]}
+            assert mcap["unrounded_value"] == metrics["post_issue_mcap_cap_cr"]["unrounded_dec_str"]
+            assert mcap["excel_cell"] and mcap["unit"] and mcap["input_lineage"]
+            assert mcap["display_text"] in "".join(r[1] for r in valuation["verified_facts"])
+            cited = {t for x in secs["sections"] for t in x["calculated_facts"]}
+            assert all(t.startswith("calc.") for t in cited) and len(cited) >= 5
+            revised = client.post(f"/api/cases/{deal_id}/overrides", json={
+                "field_id": cap_fid, "revised_value": "99", "revised_unit": "INR",
+                "reason": "New price after export", "reviewer_id": "reviewer_export_test",
+            })
+            assert revised.status_code == 201
+            older = client.get(f"/api/cases/{deal_id}/exports/latest").json()
+            assert older["stale_reason"] == "FIELD_OVERRIDDEN"
+            assert older["stale_since"] and older["export_run_id"] == bundle["export_run_id"]
+            assert older["artifacts"] == bundle["artifacts"]
     finally:
         eng.dispose()
 
@@ -283,5 +333,56 @@ def test_excel_parity_mismatch_is_flagged_never_silently_accepted(
                 .first()
             )
             assert evt is not None
+    finally:
+        eng.dispose()
+
+
+def test_clause_summary_counts_verification_independently_of_deal_verdict():
+    from app.db.models import ComplianceTest
+    from app.services.policy_engine import policy_clause_summary
+
+    tests = [ComplianceTest(is_provisional_rule=False, status_4state="MANUAL_REVIEW"),
+             ComplianceTest(is_provisional_rule=False, status_4state="FAIL")]
+    assert policy_clause_summary(tests) == "2/2 policy clauses verified · 0 pending manual review"
+    tests[1].is_provisional_rule = True
+    assert policy_clause_summary(tests) == "1/2 policy clauses verified · 1 pending manual review"
+    assert "unavailable" in policy_clause_summary([])
+
+
+def test_missing_ratio_exception_tracks_current_calculation(tmp_path, monkeypatch):
+    from app.services.financial_engine import compute_and_store_financial_metrics
+
+    _, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with sessions() as db:
+            deal, fields = _seed_deal_and_fields(db)
+            source = fields["net_worth:FY26"]
+            common = dict(deal_id=deal.deal_id, domain=source.domain, sot_domain=source.sot_domain)
+            missing = ExtractedField(**common, field_id="missing-ratio", field_name="debt_to_equity",
+                                     is_mandatory=True, val_status="MISSING_CRITICAL", norm_unit="RATIO")
+            db.add(missing)
+            db.add(ExceptionRecord(exception_id="missing-exc", deal_id=deal.deal_id,
+                                   category="MISSING_MANDATORY_FIELD", severity="CRITICAL",
+                                   linked_entity_type="FIELD", linked_entity_id=missing.field_id))
+            db.flush()
+            def recalculate():
+                compute_and_store_financial_metrics(db, deal)
+                return db.query(ExceptionRecord).filter_by(
+                    linked_entity_id=missing.field_id, category="MISSING_MANDATORY_FIELD",
+                    severity="CRITICAL", resolution_status="OPEN").count()
+
+            assert recalculate() == 1
+            db.add(ExtractedField(**common, field_id="debt", field_name="total_debt",
+                                  period=source.period, acct_basis=source.acct_basis, norm_unit="INR_CRORE",
+                                  raw_value="0", norm_dec="0", val_status="EXTRACTED"))
+            db.flush()
+            assert recalculate() == 0
+            # Satisfied by the calculated metric: DERIVED (not missing), and no raw value is invented.
+            assert missing.raw_value is None and missing.val_status == "DERIVED"
+            source.norm_dec = "0"
+            db.flush()
+            assert recalculate() == 1
+            assert missing.val_status == "MISSING_CRITICAL"
+            assert recalculate() == 1
     finally:
         eng.dispose()

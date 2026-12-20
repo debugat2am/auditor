@@ -12,6 +12,7 @@ from typing import Any
 import openpyxl
 import pdfplumber
 import pymupdf
+from pptx import Presentation
 from PIL import Image, ImageDraw
 
 from app.config import settings
@@ -110,6 +111,8 @@ class DocumentParser:
             return self._parse_image(file_name, content, allow_ocr=allow_ocr)
         if ext in {".csv", ".txt"}:
             return self._parse_delimited_or_text(file_name, content, is_csv=(ext == ".csv"))
+        if ext == ".pptx":
+            return self._parse_exposure_slides(file_name, content)
         if ext == ".xlsx":
             return self._parse_xlsx(file_name, content)
         raise CorruptedDocumentError(f"Unsupported file extension '{ext}'.")
@@ -146,6 +149,7 @@ class DocumentParser:
                         if cleaned_rows:
                             cleaned_tables.append(cleaned_rows)
                     plumber_tables_by_page[idx] = cleaned_tables
+                    p_page.close()  # Release per-page layout caches on long prospectuses.
         except Exception as exc:
             fitz_doc.close()
             raise CorruptedDocumentError(f"pdfplumber validation failed: {exc}") from exc
@@ -158,9 +162,12 @@ class DocumentParser:
                 digital_text = (page.get_text("text") or "").strip()
                 tables = plumber_tables_by_page.get(page_num, [])
 
+                # Some scanned adverts carry a corrupt font layer made of control bytes.
+                digital_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", digital_text).strip()
                 is_scanned = len(digital_text) < self.min_digital_chars
                 render_dpi = self.ocr_dpi if is_scanned else self.digital_dpi
-                scale = render_dpi / 72.0
+                # Bound pixel memory for full broadsheet newspaper pages.
+                scale = min(render_dpi / 72.0, 4200 / max(page.rect.width, page.rect.height))
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
                 png_bytes = pix.tobytes("png")
 
@@ -295,6 +302,36 @@ class DocumentParser:
                 page_height=700.0,
             )
         ]
+
+    def _parse_exposure_slides(self, file_name: str, content: bytes) -> list[ParsedPage]:
+        """Index editable slide text and tables locally, retaining original slide numbers."""
+        pages = []
+        try:
+            deck = Presentation(io.BytesIO(content))
+            for index, slide in enumerate(deck.slides, start=1):
+                lines = []
+                tables = []
+                for shape in slide.shapes:
+                    if shape.has_text_frame and shape.text.strip():
+                        lines.append(shape.text.strip())
+                    if shape.has_table:
+                        rows = [[cell.text.strip() for cell in row.cells] for row in shape.table.rows]
+                        tables.append(rows)
+                        lines.extend(" | ".join(row) for row in rows)
+                text = "\n".join(lines)
+                if text.strip():
+                    pages.append(ParsedPage(
+                        pdf_page_index=index, printed_page_label=f"Slide {index}",
+                        digital_text=text, combined_text=text, char_count=len(text),
+                        ocr_text="", ocr_used=False, ocr_conf=None, tables=tables,
+                        png_bytes=_render_text_preview_png(f"Slide {index} - text preview", text),
+                        page_width=1000, page_height=700,
+                    ))
+        except Exception as exc:
+            raise CorruptedDocumentError(f"Could not read exposure slides in {file_name}.") from exc
+        if not pages:
+            raise CorruptedDocumentError("No editable slide text or tables found. Upload a PDF for OCR.")
+        return pages
 
     def _parse_xlsx(self, file_name: str, content: bytes) -> list[ParsedPage]:
         try:

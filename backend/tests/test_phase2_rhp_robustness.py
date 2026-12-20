@@ -101,12 +101,12 @@ def _upload_and_extract(client: TestClient, pdf: bytes):
 
 @pytest.mark.parametrize("with_outline", [True, False])
 def test_long_rhp_extraction_values_scoping_units_and_reconciliation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_outline: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_outline: bool, reviewer_headers,
 ) -> None:
     app, eng, _sf = _make_isolated_client(tmp_path, monkeypatch)
     monkeypatch.setattr("app.services.llm_adapter.get_llm_adapter", lambda *a, **k: (_ for _ in ()).throw(AssertionError("LLM used")))
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             deal_id, body = _upload_and_extract(client, build_synthetic_rhp(with_outline=with_outline))
             doc_id = client.get(f"/api/cases/{deal_id}/documents").json()[0]["doc_id"]
             si = client.get(f"/api/cases/{deal_id}/documents/{doc_id}/section-index")

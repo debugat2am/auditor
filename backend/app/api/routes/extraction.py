@@ -27,8 +27,14 @@ from app.schemas.extraction import (
 )
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
-from app.services.extractor import build_coverage_summary, run_deal_extraction
+from app.services.extractor import (
+    build_coverage_summary,
+    run_deal_extraction,
+    sync_offer_type_from_fields,
+)
+from app.services.extraction_audit import finalize_extraction_audit
 from app.services.ocr_review_service import re_ocr_field, vision_fallback_field
+from app.services.scenario_service import reassess_after_input_change
 
 router = APIRouter(prefix="/api/cases/{deal_id}", tags=["extraction"])
 
@@ -90,7 +96,18 @@ def _field_to_view(
         override_unit=latest_override.revised_unit if latest_override else None,
         override_by=latest_override.user_id if latest_override else None,
         override_reason=latest_override.reason if latest_override else None,
+        corroborating_sources=_corroborating(f.corroborating_sources_json),
     )
+
+
+def _corroborating(raw: str | None) -> list[dict]:
+    if not raw:
+        return []
+    try:
+        refs = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return [r for r in refs if isinstance(r, dict)] if isinstance(refs, list) else []
 
 
 def _exc_to_view(e: ExceptionRecord) -> ExceptionView:
@@ -141,6 +158,12 @@ def execute_extraction(
         confidence_threshold=req.confidence_threshold,
         actor_id=req.actor_id,
     )
+    reassess_after_input_change(db, deal)
+    sync_offer_type_from_fields(db, deal)
+    # Recalculation can clear derived-field exceptions or add policy exceptions.
+    exceptions = db.scalars(select(ExceptionRecord).where(ExceptionRecord.deal_id == deal_id)).all()
+    out["coverage"]["open_exceptions_count"] = finalize_extraction_audit(db, deal)
+    out["coverage"]["missing_critical_count"] = sum(1 for f in out["fields"] if f.val_status == "MISSING_CRITICAL")
     docs_by_id: dict[str, DocumentRecord] = out["docs_by_id"]
     pages = (
         db.execute(
@@ -154,7 +177,7 @@ def execute_extraction(
     pages_by_id = {p.page_id: p for p in pages}
 
     run_obj = out["run"]
-    return ExtractionRunResponse(
+    response = ExtractionRunResponse(
         run_id=run_obj.run_id,
         deal_id=deal.deal_id,
         model_name=run_obj.model_name,
@@ -165,8 +188,10 @@ def execute_extraction(
         local_only_isolated_docs=out["local_only_isolated_docs"],
         coverage=CoverageSummary(**out["coverage"]),
         fields=[_field_to_view(f, docs_by_id, pages_by_id, deal_id) for f in out["fields"]],
-        exceptions=[_exc_to_view(e) for e in out["exceptions"]],
+        exceptions=[_exc_to_view(e) for e in exceptions],
     )
+    db.commit()
+    return response
 
 
 @router.get("/fields")

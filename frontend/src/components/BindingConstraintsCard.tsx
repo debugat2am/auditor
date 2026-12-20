@@ -12,11 +12,11 @@ export function BindingConstraintsCard({ dealId, refreshKey }: { dealId: string;
   return (
     <div className="card">
       <div className="card-header">
-        <h2 className="card-title">How large can this ticket be? (binding constraint)</h2>
-        <StatusPill code="PENDING_POLICY_VERIFICATION" label="Provisional" />
+        <h2 className="card-title">How large can this ticket be?</h2>
+        <StatusPill code="PENDING_POLICY_VERIFICATION" label="Indicative" />
       </div>
       {data.binding_rule_id ? (
-        <p style={{ margin: "0 0 10px", fontSize: 13 }}>
+        <p style={{ margin: "0 0 10px", fontSize: "0.8125rem" }}>
           The tightest rule is <strong className="mono">{data.binding_rule_id}</strong>: the largest allotment that keeps every
           check from failing is <strong className="mono">{data.max_ticket_display}</strong>.
         </p>
@@ -25,7 +25,7 @@ export function BindingConstraintsCard({ dealId, refreshKey }: { dealId: string;
       )}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Rule</th><th>Max ticket</th><th>Working</th></tr></thead>
+          <thead><tr><th>Rule</th><th>Largest ticket</th><th>Working</th></tr></thead>
           <tbody>
             {data.constraints.map((c) => (
               <tr key={c.rule_id}>
@@ -40,7 +40,7 @@ export function BindingConstraintsCard({ dealId, refreshKey }: { dealId: string;
           </tbody>
         </table>
       </div>
-      <div className="stat-detail" style={{ marginTop: 8 }}>{data.notice}</div>
+      {data.binding_rule_id && <div className="stat-detail" style={{ marginTop: 8 }}>{data.notice}</div>}
     </div>
   );
 }

@@ -1,5 +1,7 @@
+import re
 from pathlib import Path
 from typing import List
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,9 +45,24 @@ class Settings(BaseSettings):
     # Public prototype hardening: read-only API, synthetic demo case only, redacted health,
     # API docs disabled. Leave unset/false for local development and tests.
     PUBLIC_DEMO_MODE: bool = False
+    REVIEWER_TOKEN_HASHES: dict[str, str] = Field(default_factory=dict, repr=False)
+
+    @field_validator("REVIEWER_TOKEN_HASHES")
+    @classmethod
+    def validate_reviewer_keys(cls, hashes: dict[str, str]) -> dict[str, str]:
+        # Tolerate copy/paste whitespace and upper-case hex in .env; compare on a canonical form.
+        hashes = {str(k).strip(): str(v).strip().lower() for k, v in hashes.items()}
+        if len(set(hashes.values())) != len(hashes):
+            raise ValueError("Each reviewer needs a distinct credential.")
+        for name, digest in hashes.items():
+            if not re.fullmatch(r"[A-Za-z0-9_.@-]{2,128}", name) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("Expected a reviewer ID and lowercase SHA-256 digest.")
+        return hashes
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Resolve .env independently of the working directory: uvicorn may be started from the repo
+        # root or from backend/. Later files win, so backend/.env overrides a repo-root .env.
+        env_file=(BASE_DIR.parent / ".env", BASE_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -58,7 +75,7 @@ class Settings(BaseSettings):
                 self.STORAGE_ROOT = vol_storage
 
         if "DATABASE_URL" not in self.model_fields_set or not self.DATABASE_URL:
-            target_dir = self.STORAGE_ROOT if mount else DEFAULT_STORAGE
+            target_dir = self.STORAGE_ROOT.resolve()
             db_name = self.DB_FILENAME
             if (
                 "DB_FILENAME" not in self.model_fields_set

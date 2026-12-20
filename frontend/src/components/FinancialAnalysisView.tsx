@@ -1,163 +1,151 @@
 import { LineageChain } from "./LineageChain";
+import { StatusPill } from "./StatusPill";
+import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import { Fragment, useState } from "react";
-import { Calculator, ChevronDown, ChevronRight, Play } from "lucide-react";
+import { Calculator, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/auditor";
+import { metricLabel } from "../lib/labels";
+import { formatWithUnit } from "../lib/format";
+import type { CalculatedMetricView, Phase3EvaluationSummary } from "../types/auditor";
 
 interface FinancialAnalysisViewProps {
+  readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
 }
 
-export function FinancialAnalysisView({ dealId, summary, onReloadAll }: FinancialAnalysisViewProps) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [expandedLineageId, setExpandedLineageId] = useState<string | null>(null);
+/** A guard is the engine refusing to invent a number (missing / conflicting / non-positive input). */
+function metricState(m: CalculatedMetricView): { code: string; label: string } {
+  if (m.exc_status === "OK") return { code: "PASS", label: "Calculated" };
+  if (m.exc_status === "SELF_RECONCILE_MISMATCH") return { code: "FAIL", label: "Mismatch" };
+  return { code: "MANUAL_REVIEW", label: "Guarded (N/A)" };
+}
+
+export function FinancialAnalysisView({ readOnly, dealId, summary, onReloadAll }: FinancialAnalysisViewProps) {
+  const [status, setStatus] = useState<InlineState>(IDLE);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const metrics = summary?.metrics ?? [];
   const okCount = metrics.filter((m) => m.exc_status === "OK").length;
-  const guardedCount = metrics.filter((m) => m.exc_status !== "OK").length;
+  const mismatchCount = metrics.filter((m) => m.exc_status === "SELF_RECONCILE_MISMATCH").length;
+  const guardedCount = metrics.length - okCount - mismatchCount;
 
   const handleRecompute = async () => {
-    setBusy(true);
-    setMsg(null);
-    setErr(null);
+    setStatus({ kind: "busy", text: "Recalculating…" });
     try {
       const res = await apiClient.evaluatePhase3(dealId, false);
-      setMsg(
-        `Deterministic Python Decimal engine executed (${res.metrics.length} metrics calculated, prec=28, 0 LLM calls).`
-      );
+      setStatus({ kind: "ok", text: `${res.metrics.length} metrics recalculated in Python Decimal (no AI involved).` });
       await onReloadAll();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to run deterministic calculations.");
-    } finally {
-      setBusy(false);
+      setStatus({ kind: "error", text: errorText(e, "Recalculation failed.") });
     }
   };
 
   return (
     <div>
-      <div className="banner banner-critical">
-        <strong>Deterministic Calculation Engine (Zero Floating-Point &amp; Zero LLM Math):</strong> All figures calculate in Python <span className="mono">Decimal(prec=28)</span> using unrounded normalized values, rounding strictly at display (<span className="mono">ROUND_HALF_UP</span>). Missing inputs, cross-basis shifts (<span className="mono">STANDALONE</span> vs. <span className="mono">CONSOLIDATED</span>), stub annualisations, and zero/negative denominators are explicitly blocked — never silently invented or coerced to zero.
+      <div className="strip" role="note">
+        <span>
+          Every figure is computed in Python <span className="mono">Decimal</span> (28-digit precision) and rounded only for
+          display. Missing, conflicting or non-positive inputs produce <strong>N/A with a reason</strong>, never a silent zero.
+        </span>
       </div>
-
-      {msg && <div className="banner">{msg}</div>}
-      {err && <div className="banner banner-critical">{err}</div>}
 
       <div className="grid-3">
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <span className="card-title">Calculated Metrics</span>
+            <span className="card-title">Calculated metrics</span>
             <Calculator size={15} />
           </div>
-          <div className="stat-value tabular">{metrics.length} Metrics</div>
+          <div className="stat-value tabular">{metrics.length}</div>
           <div className="stat-detail">
-            OK: <strong className="mono">{okCount}</strong> · Guarded / Mismatch:{" "}
-            <strong className="mono">{guardedCount}</strong>
+            Calculated: <strong className="mono">{okCount}</strong> · Guarded: <strong className="mono">{guardedCount}</strong> ·
+            Mismatches: <strong className="mono">{mismatchCount}</strong>
           </div>
         </div>
 
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <span className="card-title">Arithmetic Precision &amp; Parity</span>
+            <span className="card-title">Precision</span>
           </div>
-          <div className="stat-value mono" style={{ fontSize: 16 }}>
-            Decimal(prec=28)
+          <div className="stat-value" style={{ fontSize: "1rem" }}>
+            Decimal, 28 digits
           </div>
           <div className="stat-detail">
-            Display Rounding: <span className="mono">ROUND_HALF_UP</span> · LLM Calls:{" "}
+            Rounding: half-up, at display only · AI calls in calculations:{" "}
             <strong className="mono">{summary?.llm_calls_made ?? 0}</strong>
           </div>
         </div>
 
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <span className="card-title">Recompute From Verified Inputs</span>
+            <span className="card-title">Recalculate</span>
           </div>
           <div className="stat-detail" style={{ marginBottom: 10 }}>
-            Applies all approved overrides and active scenario parameters deterministically.
+            Applies the latest reviewer overrides and the active scenario. Runs automatically after every change.
           </div>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn"
             onClick={() => void handleRecompute()}
-            disabled={busy}
+            disabled={readOnly || status.kind === "busy" || metrics.length === 0}
+            title={metrics.length === 0 ? "Run extraction first" : undefined}
           >
-            <Play size={14} />
-            <span>{busy ? "Computing..." : "Run Decimal Calculation Engine"}</span>
+            <RefreshCw size={14} />
+            <span>Recalculate now</span>
           </button>
+          <InlineStatus state={status} />
         </div>
       </div>
 
       <div className="card">
         <div className="card-header">
-          <h2 className="card-title">Financial, Valuation &amp; Scenario Calculations with Formula Lineage</h2>
-          <span className="pill">Expand any row to verify input provenance</span>
+          <h2 className="card-title">Financial and valuation metrics</h2>
+          <span className="stat-detail">Open “Why this number?” for inputs, formula and source pages</span>
         </div>
 
         {metrics.length === 0 ? (
           <div className="banner" style={{ marginBottom: 0 }}>
-            No calculated metrics stored yet. Run extraction in Step 03 and click <strong>Run Decimal Calculation Engine</strong>.
+            No metrics yet. They are calculated automatically after cited extraction (step 03).
           </div>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="metrics-table">
               <thead>
                 <tr>
-                  <th>Metric Code &amp; Variant</th>
-                  <th>Display Value</th>
-                  <th>Unrounded Decimal</th>
+                  <th>Metric</th>
+                  <th className="num">Value</th>
                   <th>Period</th>
-                  <th>Excel Cell Target</th>
-                  <th>Formula</th>
-                  <th>Guard Status</th>
+                  <th>Workbook cell</th>
+                  <th>Status</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {metrics.map((m) => {
-                  const isOpen = expandedLineageId === m.calc_id;
+                  const isOpen = expandedId === m.calc_id;
+                  const st = metricState(m);
                   return (
                     <Fragment key={m.calc_id}>
                       <tr>
-                        <td className="mono">
-                          <strong>{m.metric_code}</strong>
-                          <div style={{ fontSize: 11, color: "#52525b" }}>{m.formula_variant}</div>
-                        </td>
-                        <td className="mono tabular">
-                          <strong>{m.rounded_display_str ?? "N/A"}</strong>{" "}
-                          <span style={{ color: "#52525b" }}>{m.unit}</span>
-                        </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
-                          {m.unrounded_dec_str ?? "N/A (Blocked)"}
-                        </td>
-                        <td className="mono">{m.period}</td>
-                        <td className="mono" style={{ fontSize: 12 }}>
-                          {m.excel_cell ?? "—"}
-                        </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
-                          {m.formula}
-                        </td>
                         <td>
-                          <span
-                            className={`pill ${
-                              m.exc_status === "OK"
-                                ? "pill-dark"
-                                : m.exc_status === "SELF_RECONCILE_MISMATCH"
-                                  ? "pill-err"
-                                  : "pill-warn"
-                            }`}
-                          >
-                            {m.exc_status}
-                          </span>
+                          <strong>{metricLabel(m.metric_code)}</strong>
+                          <div className="subtle-id mono">{m.metric_code}</div>
+                        </td>
+                        <td className="num mono">
+                          <strong>{formatWithUnit(m.rounded_display_str, m.unit)}</strong>
+                        </td>
+                        <td>{m.period === "IPO_OFFER" ? "Offer" : m.period}</td>
+                        <td className="mono subtle-id">{m.excel_cell ?? "—"}</td>
+                        <td>
+                          <StatusPill code={st.code} label={st.label} />
                         </td>
                         <td style={{ textAlign: "right" }}>
                           <button
                             type="button"
-                            className="btn"
-                            onClick={() => setExpandedLineageId(isOpen ? null : m.calc_id)}
+                            className="btn btn-sm"
+                            aria-expanded={isOpen}
+                            onClick={() => setExpandedId(isOpen ? null : m.calc_id)}
                           >
                             {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                             <span>Why this number?</span>
@@ -165,11 +153,15 @@ export function FinancialAnalysisView({ dealId, summary, onReloadAll }: Financia
                         </td>
                       </tr>
                       {isOpen && (
-                        <tr>
-                          <td colSpan={8} style={{ background: "#f8fafc", padding: 12 }}>
-                            <div className="form-label" style={{ marginBottom: 6 }}>
-                              Why this number? <span className="mono">{m.metric_code}</span> ({m.period})
-                            </div>
+                        <tr className="detail-row">
+                          <td colSpan={6}>
+                            <dl className="kv">
+                              <dt>Unrounded value</dt>
+                              <dd className="mono wrap-anywhere">{m.unrounded_dec_str ?? "N/A (guarded)"}</dd>
+                              <dt>Workbook formula</dt>
+                              <dd className="mono wrap-anywhere">{m.formula}</dd>
+                              {m.formula_variant && (<><dt>Basis</dt><dd>{m.formula_variant.replace(/_/g, " ").toLowerCase()}</dd></>)}
+                            </dl>
                             <LineageChain dealId={dealId} calcId={m.calc_id} />
                           </td>
                         </tr>

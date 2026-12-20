@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
 from decimal import Decimal, localcontext
 from typing import Any
 from uuid import uuid4
@@ -25,11 +24,16 @@ from app.db.models import (
     Deal,
     ExceptionRecord,
     ExposureSnapshot,
+    ExtractedField,
+    FieldOverride,
     PolicyRule,
 )
+from app.services.display_labels import field_label, label as code_label
 from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
 from app.services.financial_engine import (
     ONE_CRORE,
+    _pick_latest_fy_series,
+    exposure_amount, concentration_base, exposure_movement,
     build_effective_field_map,
     format_decimal_display,
     parse_decimal_safe,
@@ -79,24 +83,18 @@ def _pick_usable(by_name: dict[str, list[Any]], fname: str):
         if c.val_status == "OVERRIDDEN":
             return c
     for c in cands:
-        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return c
     return cands[0] if cands else None
 
 
-def _pick_fy_series(by_name: dict[str, list[Any]], fname: str) -> list[Any]:
-    items: list[tuple[int, Any]] = []
-    for c in by_name.get(fname, []):
-        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
-            continue
-        m = re.fullmatch(r"FY(\d{2,4})", c.period.upper())
-        if m:
-            yr = int(m.group(1))
-            if yr < 100:
-                yr += 2000
-            items.append((yr, c))
-    items.sort(key=lambda x: x[0])
-    return [x[1] for x in items]
+def policy_clause_summary(tests: list[ComplianceTest]) -> str:
+    """Summarize the evaluated clause pack, independently of deal verdicts."""
+    if not tests:
+        return "Policy clause verification unavailable"
+    pending = sum(t.is_provisional_rule for t in tests)
+    return (f"{len(tests) - pending}/{len(tests)} policy clauses verified"
+            f" · {pending} pending manual review")
 
 
 def _clause_label(rule: PolicyRule) -> str:
@@ -110,9 +108,15 @@ def evaluate_policy_compliance(
     deal: Deal,
     scenario: Any | None = None,
     *,
-    strict_clause_verification: bool = False,
+    strict_clause_verification: bool | None = None,
 ) -> list[ComplianceTest]:
-    """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario."""
+    """Deterministically evaluate PC-01..PC-10 against active fields, exposure, and scenario.
+
+    `strict_clause_verification=None` (every caller except an explicit override) uses the case's stored
+    `policy_strict_mode`, so re-runs, exports, approvals and reassessments evaluate the same way.
+    """
+    if strict_clause_verification is None:
+        strict_clause_verification = bool(getattr(deal, "policy_strict_mode", False))
     _by_key, by_name = build_effective_field_map(db, deal.deal_id)
     rules = list(db.execute(select(PolicyRule).where(PolicyRule.rule_id != "PC-08_10").order_by(PolicyRule.rule_id.asc())).scalars().all())
     yaml_pack = get_policy_rules_yaml()
@@ -128,26 +132,18 @@ def evaluate_policy_compliance(
         .first()
     )
 
-    # Check if exposure snapshot precedes deal appraisal_as_of_date
-    exp_date_gap_days: int | None = None
-    if exp_snap and exp_snap.as_of_date:
-        try:
-            d_deal = date.fromisoformat(deal.appraisal_as_of_date[:10])
-            d_exp = date.fromisoformat(exp_snap.as_of_date[:10])
-            if d_exp < d_deal:
-                exp_date_gap_days = (d_deal - d_exp).days
-        except ValueError:
-            pass
+    inputs = json.loads(exp_snap.policy_inputs_json or "{}") if exp_snap else {}
+    sme = deal.segment.upper() == "SME"
+    sme_pack = yaml_pack["sme"]
+
+    def amount(key):
+        return exposure_amount(inputs.get(key))
 
     prop_shares = parse_decimal_safe(scenario.proposed_shares_calc) if scenario else None
     prop_cr = parse_decimal_safe(scenario.proposed_allotment_cr) if scenario else None
     sc_price = parse_decimal_safe(scenario.assumed_price_inr) if scenario else None
     mvmt_status = scenario.post_cutoff_mvmt if scenario else "UNKNOWN"
-    mvmt_cr = (
-        parse_decimal_safe(scenario.post_cutoff_mvmt_cr) or Decimal("0")
-        if scenario and mvmt_status == "QUANTIFIED"
-        else Decimal("0")
-    )
+    mvmt_cr = exposure_movement(scenario)
 
     def _finalize_status(quant_status: str, rule: PolicyRule, notes: str) -> tuple[str, bool, str]:
         """Apply strict verification gating if requested; never downgrade FAIL or MANUAL_REVIEW."""
@@ -173,7 +169,10 @@ def evaluate_policy_compliance(
         rid = rule.rule_id
         stage = rule.lifecycle_stage
         clause_lbl = _clause_label(rule)
-        lineage: dict[str, Any] = {}
+        if sme and rid in sme_pack["rules"]:
+            yr = {**yr, **sme_pack["rules"][rid]}
+            clause_lbl = sme_pack["clause_ref"] + (" [VERIFIED]" if rule.verified else " [UNVERIFIED]")
+        lineage: dict[str, Any] = {"segment": deal.segment}
         threshold_str = rule.uc2_verbatim_rule
         actual_val: str | None = None
         headroom: str | None = None
@@ -183,7 +182,11 @@ def evaluate_policy_compliance(
         breach_exception_detail: str | None = None
 
         # ---------------- PC-01: Credit Rating >= BBB- (Stable) ----------------
-        if rid == "PC-01":
+        if sme and rid in {"PC-01", "PC-02", "PC-06"}:
+            threshold_str = "No corresponding SME threshold established"
+            clause_lbl = sme_pack["clause_ref"]
+            explanation = "Requires SME review. Do not apply the mainboard threshold."
+        elif rid == "PC-01":
             grade_ev = _pick_usable(by_name, "credit_rating_grade")
             outlook_ev = _pick_usable(by_name, "credit_rating_agency_outlook")
             combined_txt = " ".join(
@@ -194,10 +197,19 @@ def evaluate_policy_compliance(
             if outlook_ev:
                 lineage["credit_rating_agency_outlook"] = outlook_ev.lineage_dict()
 
-            threshold_str = ">= BBB- (Stable)"
-            if not grade_ev or not grade_ev.is_usable_text:
+            scope = _pick_usable(by_name, "rating_scope")
+            scope_text = scope.value_text if scope and scope.is_usable_text else ""
+            if scope:
+                lineage["rating_scope"] = scope.lineage_dict()
+            threshold_str = "Issuer long-term >= BBB- (Stable)"
+            if not grade_ev or not grade_ev.is_usable_text or (outlook_ev and outlook_ev.val_status == "CONFLICTING"):
                 status_4state = "MANUAL_REVIEW"
                 explanation = "Credit rating missing or conflicting in active documents."
+            elif re.search(r"bank debt|facilit|bank loan", scope_text + " " + combined_txt, re.I):
+                actual_val = combined_txt
+                explanation = "Facility-only rating. Obtain an issuer long-term rating."
+            elif not re.search(r"\bissuer\b", scope_text + " " + combined_txt, re.I):
+                explanation = "Issuer scope is not established by the rating evidence."
             else:
                 parsed_grade, rank, is_watch = _parse_rating_grade(combined_txt)
                 actual_val = combined_txt[:80]
@@ -216,6 +228,8 @@ def evaluate_policy_compliance(
                         f"Rating {parsed_grade} meets >= BBB- floor but carries Watch/Negative outlook.",
                     )
                     headroom = f"+{bbb_minus_rank - rank} notch(es) (Watch/Negative)"
+                elif not re.search(r"\bstable\b", combined_txt, re.I):
+                    explanation = "Stable outlook not established."
                 else:
                     headroom = f"+{bbb_minus_rank - rank} notch(es) above BBB-"
                     status_4state, auto_blocked, explanation = _finalize_status(
@@ -238,20 +252,20 @@ def evaluate_policy_compliance(
             if cap_px:
                 lineage["price_band_cap"] = cap_px.lineage_dict()
 
-            # Allow scenario assumed_price fallback ONLY if neither price band nor conflict blocks it
+            # Do not substitute a scenario price for missing or disputed band evidence.
             has_shares = post_sh is not None and post_sh.is_usable_numeric and post_sh.dec_val and post_sh.dec_val > 0
             floor_ok = floor_px is not None and floor_px.is_usable_numeric and floor_px.dec_val and floor_px.dec_val > 0
             cap_ok = cap_px is not None and cap_px.is_usable_numeric and cap_px.dec_val and cap_px.dec_val > 0
 
-            if not has_shares or not (cap_ok or floor_ok or (sc_price and sc_price > 0)):
+            if not has_shares or not (cap_ok and floor_ok) or floor_px.dec_val > cap_px.dec_val:
                 status_4state = "MANUAL_REVIEW"
                 explanation = "Missing, non-positive, or unresolved conflicting share count / issue price."
             else:
                 assert post_sh is not None and post_sh.dec_val is not None
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
-                    fl_v = floor_px.dec_val if floor_ok and floor_px and floor_px.dec_val else sc_price
-                    cp_v = cap_px.dec_val if cap_ok and cap_px and cap_px.dec_val else (sc_price or fl_v)
+                    fl_v = floor_px.dec_val
+                    cp_v = cap_px.dec_val
                     assert fl_v is not None and cp_v is not None
                     mcap_floor = (post_sh.dec_val * fl_v) / ONE_CRORE
                     mcap_cap = (post_sh.dec_val * cp_v) / ONE_CRORE
@@ -284,74 +298,59 @@ def evaluate_policy_compliance(
 
         # ---------------- PC-03: Profitable in Preceding 3 Consecutive FYs ----------------
         elif rid == "PC-03":
-            pat_series = _pick_fy_series(by_name, "pat")
-            threshold_str = "3 consecutive comparable FYs > 0 (PAT)"
-            lineage["pat_series"] = [p.lineage_dict() for p in pat_series]
-
-            usable = [p for p in pat_series if p.is_usable_numeric]
-            if len(usable) < 3:
-                status_4state = "MANUAL_REVIEW"
-                actual_val = f"{len(usable)} comparable FYs found"
-                explanation = "Fewer than 3 usable full-FY PAT periods extracted/resolved."
-            else:
-                last3 = usable[-3:]
-                bases = {p.acct_basis for p in last3 if p.acct_basis != "NOT_APPLICABLE"}
-                if len(bases) > 1:
-                    status_4state = "MANUAL_REVIEW"
-                    actual_val = ", ".join(f"{p.period}:{p.acct_basis}" for p in last3)
-                    explanation = f"Accounting basis shift across 3-FY series ({bases}); cannot mix Standalone & Consolidated."
+            years = yr["required_consecutive_years"]
+            if not sme and str(inputs.get("tech_led", "")).lower() in {"true", "yes"}:
+                years = yr["tech_led_years"]
+            threshold_str = f"{years} consecutive profitable FYs"
+            series = _pick_latest_fy_series(by_name, "pat")[-years:]
+            lineage["pat_series"] = [v.lineage_dict() for v in series]
+            lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
+            actual_val = " · ".join(_fy_amount_label(p) for p in series)
+            dates = [int(v.period[2:]) for v in series]
+            if (len(series) < years or dates[-1] - dates[0] != years - 1
+                    or not all(v.is_usable_numeric for v in series)
+                    or len({v.acct_basis for v in series}) != 1):
+                explanation = "Missing, conflicting, nonconsecutive or mixed-basis PAT periods."
+            elif any(v.dec_val <= 0 for v in series):
+                if not sme and not inputs.get("tech_led") and all(v.dec_val > 0 for v in series[-yr["tech_led_years"]:]):
+                    explanation = "Confirm technology-led eligibility for the two-year exception."
                 else:
-                    vals = [p.dec_val for p in last3 if p.dec_val is not None]
-                    actual_val = ", ".join(f"{p.period}={format_decimal_display(p.dec_val, 'INR_CRORE')}" for p in last3 if p.dec_val is not None)
-                    min_pat = min(vals)
-                    headroom = f"{format_decimal_display(min_pat, 'INR_CRORE')} Cr (min FY)"
-                    if any(v <= Decimal("0") for v in vals):
-                        status_4state = "FAIL"
-                        explanation = f"Loss or zero PAT recorded in preceding 3 comparable FYs ({actual_val})."
-                    else:
-                        status_4state, auto_blocked, explanation = _finalize_status(
-                            "PASS",
-                            rule,
-                            f"Profitable in all 3 comparable FYs ({actual_val}).",
-                        )
+                    status_4state = "FAIL"
+                    explanation = "Non-positive PAT in required financial years."
+            elif sme and amount("track_record_years") is None:
+                explanation = "Confirm SME track record separately from profitability."
+            elif sme and amount("track_record_years") < sme_pack["track_record_years"]:
+                status_4state = "FAIL"
+                explanation = "Insufficient SME track record."
+            else:
+                status_4state, auto_blocked, explanation = _finalize_status(
+                    "PASS", rule, f"Positive PAT across {years} comparable fiscal years."
+                )
 
         # ---------------- PC-04: Post-Issue Free Float >= 10% ----------------
         elif rid == "PC-04":
-            total_off = _pick_usable(by_name, "total_offer_shares")
-            post_sh = _pick_usable(by_name, "post_issue_total_shares")
-            min_pct = Decimal(str(yr.get("threshold_pct", "10.00")))
-            threshold_str = f">= {min_pct}%"
-            if total_off:
-                lineage["total_offer_shares"] = total_off.lineage_dict()
-            if post_sh:
-                lineage["post_issue_total_shares"] = post_sh.lineage_dict()
-
-            if not (total_off and total_off.is_usable_numeric and post_sh and post_sh.is_usable_numeric and post_sh.dec_val and post_sh.dec_val > 0):
-                status_4state = "MANUAL_REVIEW"
-                explanation = "Missing or conflicting total_offer_shares / post_issue_total_shares."
+            post = _pick_usable(by_name, "post_issue_total_shares")
+            eligible = amount("eligible_float_shares")
+            minimum = Decimal(yr["threshold_pct"])
+            threshold_str = f">= {minimum}% eligible float"
+            lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
+            if post:
+                lineage["post_issue_total_shares"] = post.lineage_dict()
+            if not post or not post.is_usable_numeric or post.dec_val <= 0 or eligible is None or eligible > post.dec_val:
+                explanation = "Require eligible float after exclusions and post-issue shares. Offer size is only a proxy."
             else:
-                assert total_off.dec_val is not None and post_sh.dec_val is not None
-                with localcontext() as ctx:
-                    ctx.prec = settings.DECIMAL_PRECISION
-                    ff_pct = (total_off.dec_val / post_sh.dec_val) * Decimal("100")
-                actual_val = f"{format_decimal_display(ff_pct, 'PERCENT')}%"
-                hr_pct = ff_pct - min_pct
-                headroom = f"{'+' if hr_pct >= 0 else ''}{format_decimal_display(hr_pct, 'PERCENT')}%"
-                if ff_pct < min_pct:
-                    status_4state = "FAIL"
-                    explanation = f"Offer-share float ({actual_val}) is strictly below {min_pct}% floor."
-                else:
-                    status_4state, auto_blocked, explanation = _finalize_status(
-                        "PASS",
-                        rule,
-                        f"Post-issue offer float proxy ({actual_val}) >= {min_pct}% (lock-in exclusion basis subject to Day-1 policy verification).",
-                    )
+                pct = eligible * 100 / post.dec_val
+                actual_val = f"{pct:.2f}%"
+                headroom = f"{pct - minimum:.2f}%"
+                status_4state, auto_blocked, explanation = _finalize_status(
+                    "PASS" if pct >= minimum else "FAIL", rule, "Eligible float after exclusions."
+                )
 
-        # ---------------- PC-05: Bank Holding Strictly < 1% [PROPOSED LOGIC] ----------------
+        # ---------------- PC-05: Bank Holding Strictly < 1% ----------------
         elif rid == "PC-05":
             post_sh = _pick_usable(by_name, "post_issue_total_shares")
             max_pct = Decimal(str(yr.get("threshold_pct", "1.00")))
-            threshold_str = f"< {max_pct}% [Proposed Pending Verification]"
+            threshold_str = f"< {max_pct}%"
             if post_sh:
                 lineage["post_issue_total_shares"] = post_sh.lineage_dict()
             lineage["scenario"] = scenario.scenario_id if scenario else None
@@ -361,14 +360,14 @@ def evaluate_policy_compliance(
                 scenario is None
                 or prop_shares is None
                 or not (post_sh and post_sh.is_usable_numeric and post_sh.dec_val and post_sh.dec_val > 0)
-                or (exp_snap is not None and parse_decimal_safe(exp_snap.existing_shares) is None)
+                or exp_snap is None or not re.fullmatch(r"[0-9]+", (exp_snap.existing_shares or "").replace(",", "").strip())
             ):
                 status_4state = "MANUAL_REVIEW"
                 explanation = (
-                    "[PROPOSED LOGIC PENDING POLICY VERIFICATION] Missing active bid scenario, post_issue_total_shares, or existing_shares count."
+                    "Missing active bid scenario, post_issue_total_shares, or existing_shares count."
                 )
             else:
-                ex_sh = parse_decimal_safe(exp_snap.existing_shares) if exp_snap else Decimal("0")
+                ex_sh = parse_decimal_safe(exp_snap.existing_shares)
                 assert ex_sh is not None and post_sh.dec_val is not None
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
@@ -376,17 +375,19 @@ def evaluate_policy_compliance(
                 actual_val = f"{format_decimal_display(hold_pct, 'PERCENT')}%"
                 hr_pct = max_pct - hold_pct
                 headroom = f"{format_decimal_display(hr_pct, 'PERCENT')}%"
-                if hold_pct >= max_pct:
+                if exp_snap.as_of_date[:10] != deal.appraisal_as_of_date[:10] and mvmt_status != "CONFIRMED_ZERO":
+                    explanation = "Confirm current share holdings before evaluating the ownership cap."
+                elif hold_pct >= max_pct:
                     status_4state = "FAIL"
                     explanation = (
-                        f"[PROPOSED LOGIC] Proposed holding ({actual_val}) violates strictly < {max_pct}% cap "
+                        f"Proposed holding ({actual_val}) violates strictly < {max_pct}% cap "
                         f"({ex_sh} existing + {prop_shares} bid shares / {post_sh.dec_val} total)."
                     )
                 else:
                     status_4state, auto_blocked, explanation = _finalize_status(
                         "PASS",
                         rule,
-                        f"[PROPOSED LOGIC PENDING POLICY VERIFICATION] Holding ({actual_val}) is strictly < {max_pct}%.",
+                        f"Holding ({actual_val}) is strictly < {max_pct}%.",
                     )
 
         # ---------------- PC-06: Industry / Group Cap <= INR 50 Cr ----------------
@@ -395,11 +396,11 @@ def evaluate_policy_compliance(
             threshold_str = f"<= INR {cap_cr} Cr"
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
             lineage["scenario"] = scenario.scenario_id if scenario else None
-            ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr) if exp_snap else None
-
-            if scenario is None or prop_cr is None or exp_snap is None or ex_cr is None:
+            industry, group = amount("industry_allotment_cr"), amount("group_allotment_cr")
+            ex_cr = concentration_base(exp_snap)
+            if scenario is None or prop_cr is None or exp_snap is None or ex_cr is None or mvmt_cr is None:
                 status_4state = "MANUAL_REVIEW"
-                explanation = "Missing active bid scenario or internal Exposure Summary snapshot."
+                explanation = "Require scenario, exposure balances and confirmed post-cutoff movement."
             else:
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
@@ -413,12 +414,8 @@ def evaluate_policy_compliance(
                         f"Post-deal group exposure ({actual_val} = {ex_cr} existing + {prop_cr} proposed + {mvmt_cr} mvmt) "
                         f"exceeds INR {cap_cr} Cr cap."
                     )
-                elif exp_date_gap_days is not None and mvmt_status == "UNKNOWN":
-                    status_4state = "MANUAL_REVIEW"
-                    explanation = (
-                        f"Dated exposure ({actual_val}) <= INR {cap_cr} Cr, but exposure snapshot precedes appraisal date "
-                        f"by {exp_date_gap_days} days with UNKNOWN post-cutoff movement."
-                    )
+                elif None in (industry, group):
+                    explanation = "Confirm both industry and group allotments before clearing concentration."
                 else:
                     status_4state, auto_blocked, explanation = _finalize_status(
                         "PASS",
@@ -446,7 +443,7 @@ def evaluate_policy_compliance(
                 status_4state = "MANUAL_REVIEW"
                 auto_blocked = True
                 explanation = (
-                    "Stage B post-listing rule held in MANUAL_REVIEW while Day-1 policy trigger mode/owner remain unverified."
+                    "Post-listing rule held for manual review while the policy trigger mode and owner remain unverified."
                 )
             elif sc_price is None:
                 status_4state = "MANUAL_REVIEW"
@@ -469,53 +466,30 @@ def evaluate_policy_compliance(
                 )
 
         # ---------------- PC-08 / PC-09 / PC-10: Issuer, Annual & Overall Exposure Limits ----------------
-        elif rid in ("PC-08", "PC-09", "PC-10"):
-            fallback_meta = {
-                "PC-08": ("issuer_limit_cr", "Issuer"),
-                "PC-09": ("annual_limit_cr", "Annual"),
-                "PC-10": ("overall_limit_cr", "Overall"),
-            }[rid]
-            limit_field = str(yr.get("limit_field", fallback_meta[0]))
-            limit_label = str(yr.get("limit_label", fallback_meta[1]))
-            threshold_str = f"{limit_label} limit headroom >= 0"
+        elif rid == "PC-09":
+            clause_lbl = "Annual envelope unavailable [MANUAL REVIEW]"
+            explanation = "Annual envelope unavailable. Manual review required even if a snapshot contains a limit."
+        elif rid in {"PC-08", "PC-10"}:
+            pct = Decimal(yr["threshold_pct"])
+            threshold_str = f"<= {pct}% of previous audited net worth"
             lineage["exposure_snapshot"] = exp_snap.snapshot_id if exp_snap else None
-            lineage["scenario"] = scenario.scenario_id if scenario else None
-            lineage["limit_field"] = limit_field
-
-            lim = parse_decimal_safe(getattr(exp_snap, limit_field, None)) if exp_snap else None
-            ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr) if exp_snap else None
-            if scenario is None or prop_cr is None or exp_snap is None:
-                status_4state = "MANUAL_REVIEW"
-                explanation = "Missing bid scenario or internal limits snapshot."
-            elif ex_cr is None:
-                status_4state = "MANUAL_REVIEW"
-                explanation = f"Existing exposure missing in Exposure Snapshot for {limit_label} limit (never silently treated as zero)."
-            elif lim is None:
-                status_4state = "MANUAL_REVIEW"
-                explanation = f"{limit_label} limit missing in Exposure Snapshot."
+            net = amount(yr["basis"])
+            application = amount("application_cr")
+            outstanding = amount("outstanding_subscriptions_cr") if rid == "PC-10" else Decimal(0)
+            if not net or not application or outstanding is None:
+                explanation = "Require audited net worth, subscription amount and applicable outstanding book. Allotment is not subscription."
+            elif inputs.get("subscription_segment", "").upper() != deal.segment.upper():
+                explanation = "Confirm subscription book segment."
+            elif exp_snap.as_of_date[:10] != deal.appraisal_as_of_date[:10]:
+                explanation = "Obtain current subscription balances for the appraisal date."
             else:
-                post_util = ex_cr + prop_cr + mvmt_cr
-                hr = lim - post_util
-                actual_val = f"Util INR {format_decimal_display(post_util, 'INR_CRORE')} Cr"
-                headroom = f"INR {format_decimal_display(hr, 'INR_CRORE')} Cr"
-                if hr < Decimal("0"):
-                    status_4state = "FAIL"
-                    explanation = (
-                        f"{limit_label} limit breach: headroom {headroom} < 0 "
-                        f"(limit INR {lim} Cr vs post-deal utilisation {actual_val})."
-                    )
-                elif exp_date_gap_days is not None and mvmt_status == "UNKNOWN":
-                    status_4state = "MANUAL_REVIEW"
-                    explanation = (
-                        f"Dated utilisation ({actual_val}) within {limit_label} limit, but post-cutoff movements since "
-                        f"{exp_snap.as_of_date} are UNKNOWN ({exp_date_gap_days}d gap)."
-                    )
-                else:
-                    status_4state, auto_blocked, explanation = _finalize_status(
-                        "PASS",
-                        rule,
-                        f"{limit_label} limit (INR {lim} Cr) retains non-negative headroom ({headroom}).",
-                    )
+                used = application + outstanding
+                remaining = net * pct / 100 - used
+                actual_val = f"INR {used:.2f} Cr"
+                headroom = f"INR {remaining:.2f} Cr"
+                status_4state, auto_blocked, explanation = _finalize_status(
+                    "FAIL" if remaining < 0 else "PASS", rule, "Subscription against prior audited net worth."
+                )
 
         if breach_exception_detail:
             pending_breach_exceptions.append((rid, breach_exception_detail, dict(lineage)))
@@ -528,7 +502,7 @@ def evaluate_policy_compliance(
                 scenario_id=scenario.scenario_id if scenario else None,
                 lifecycle_stage=stage,
                 policy_clause=clause_lbl,
-                is_provisional_rule=not rule.verified,
+                is_provisional_rule=not rule.verified or rid == "PC-09" or (sme and rid in {"PC-01", "PC-02", "PC-06"}),
                 threshold=threshold_str,
                 actual_val=actual_val,
                 headroom=headroom,
@@ -572,6 +546,36 @@ def evaluate_policy_compliance(
     return out_rows
 
 
+def _fy_amount_label(ev) -> str:
+    """'FY24: INR 68.54 Cr' — same unit and 2-dp rounding as every other rupee figure."""
+    if ev.dec_val is None:
+        return f"{ev.period}: [DATA UNAVAILABLE]"
+    if ev.unit == "INR_CRORE":
+        return f"{ev.period}: INR {format_decimal_display(ev.dec_val, 'INR_CRORE')} Cr"
+    return f"{ev.period}: {format_decimal_display(ev.dec_val, ev.unit)} {ev.unit}"
+
+
+def missing_critical_mandatory_fields(db: Session, deal_id: str) -> list[ExtractedField]:
+    """Critical mandatory fields with no extracted value and no reviewer-supplied value (DERIVED excluded)."""
+    rows = db.execute(
+        select(ExtractedField).where(
+            ExtractedField.deal_id == deal_id,
+            ExtractedField.is_mandatory.is_(True),
+            ExtractedField.val_status == "MISSING_CRITICAL",
+        )
+    ).scalars().all()
+    if not rows:
+        return []
+    overridden = set(
+        db.execute(
+            select(FieldOverride.field_id).where(
+                FieldOverride.deal_id == deal_id, FieldOverride.field_id.in_([r.field_id for r in rows])
+            )
+        ).scalars()
+    )
+    return [r for r in rows if r.field_id not in overridden]
+
+
 def compute_clearance_summary(
     db: Session,
     deal_id: str,
@@ -579,6 +583,9 @@ def compute_clearance_summary(
 ) -> tuple[str, list[str]]:
     """Aggregate overall IC approval clearance & explicit blocking reasons."""
     blockers: list[str] = []
+    if not compliance_tests:
+        # Fail closed: a case with no evaluated policy checks (e.g. no documents yet) is never "ready".
+        return "NOT_EVALUATED", ["Policy checks have not been evaluated for this case yet."]
 
     open_crit = (
         db.execute(
@@ -596,6 +603,28 @@ def compute_clearance_summary(
             f"{len(open_crit)} open CRITICAL exception(s) (missing mandatory fields or unresolved source conflicts)."
         )
 
+    # Missing mandatory data stays a blocker even after a reviewer acknowledges the exception:
+    # an acknowledgement discloses the gap, it does not supply the fact.
+    missing = missing_critical_mandatory_fields(db, deal_id)
+    if missing:
+        accepted = {
+            e.linked_entity_id
+            for e in db.execute(
+                select(ExceptionRecord).where(
+                    ExceptionRecord.deal_id == deal_id,
+                    ExceptionRecord.category == "MISSING_MANDATORY_FIELD",
+                    ExceptionRecord.resolution_status != "OPEN",
+                )
+            ).scalars()
+        }
+        names = sorted({f.field_name for f in missing})
+        shown = ", ".join(field_label(n) for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+        n_accepted = len({f.field_id for f in missing} & accepted)
+        blockers.append(
+            f"Mandatory data missing for {len(names)} critical field(s): {shown}"
+            + (f" ({n_accepted} accepted by a reviewer as disclosed gaps)." if n_accepted else ".")
+        )
+
     fails = [t.rule_id for t in compliance_tests if t.status_4state == "FAIL"]
     if fails:
         blockers.append(f"Policy breach (FAIL) on: {', '.join(fails)}.")
@@ -606,17 +635,17 @@ def compute_clearance_summary(
         if t.status_4state == "MANUAL_REVIEW" and t.lifecycle_stage == "PRE_IC"
     ]
     if manual_pre:
-        blockers.append(f"Pre-IC checks held in MANUAL_REVIEW: {', '.join(manual_pre)}.")
+        blockers.append(f"Pre-IC checks awaiting manual review: {', '.join(manual_pre)}.")
 
     unverified = [t.rule_id for t in compliance_tests if t.is_provisional_rule]
     if unverified:
         blockers.append(
-            f"Provisional unverified policy clauses pending Day-1 sign-off ({len(unverified)} rules)."
+            f"Provisional unverified policy clauses pending sign-off ({len(unverified)} rules)."
         )
 
     if fails:
         return "BLOCKED_POLICY_FAIL", blockers
-    if open_crit or manual_pre:
+    if open_crit or missing or manual_pre:
         return "BLOCKED_EXCEPTIONS_OR_MANUAL_REVIEW", blockers
     if unverified:
         return "BLOCKED_PROVISIONAL_CLAUSES", blockers

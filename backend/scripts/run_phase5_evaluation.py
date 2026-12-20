@@ -21,6 +21,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.api.reviewer import require_reviewer
 from app.config import settings
 from app.db.database import get_db
 from app.db.init_db import init_db
@@ -60,6 +61,7 @@ def run_synthetic_scorecard() -> dict:
                 yield s
 
         app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[require_reviewer] = lambda: "eval_reviewer"
 
         try:
             with TestClient(app) as client:
@@ -92,7 +94,7 @@ def run_synthetic_scorecard() -> dict:
                         "reviewer_id": "eval_reviewer",
                         "reviewer_role": "REVIEWER",
                     },
-                )
+                ).raise_for_status()
                 scenario = client.post(
                     f"/api/cases/{deal_id}/scenarios",
                     json={

@@ -316,9 +316,9 @@ def test_multidoc_ocr_table_citations_conflicts_and_confidentiality(
                 assert snap.sector_group_tag == "SYNTHETIC_DEFENCE_GROUP"
                 assert snap.existing_exposure_cr == "12.50"
 
-            # 7. Verify Coverage Integrity: 100% of populated fields carry valid page/quote citations & unreconciled flag is preserved
+            # 7. Verify Coverage Integrity: 100% of populated fields carry valid page/quote citations & dictionary mapping is available
             cov = data["coverage"]
-            assert cov["catalog_reconciled_with_detailed_data_doc"] is False
+            assert cov["catalog_reconciled_with_detailed_data_doc"] is True
             assert cov["cited_pct"] == 100.0
             assert cov["missing_critical_count"] > 0
             assert cov["conflicting_fields_count"] >= 1
@@ -373,3 +373,38 @@ def test_multidoc_ocr_table_citations_conflicts_and_confidentiality(
                 assert len(vision_actions) == 5
     finally:
         eng.dispose()
+
+
+def test_restricted_policy_scan_and_exposure_slides(tmp_path, monkeypatch):
+    from io import BytesIO
+    from pptx import Presentation
+    from pptx.util import Inches
+    from app.services.document_classifier import classify_document
+
+    policy = classify_document("Equity_Investments_IPO_Extract.pdf", "RHP", "PUBLIC_FILING")
+    assert (policy.doc_type, policy.confidentiality) == ("INVESTMENT_POLICY", "INTERNAL_POLICY")
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    table = slide.shapes.add_table(2, 2, Inches(1), Inches(1), Inches(5), Inches(2)).table
+    table.cell(0, 0).text = "Limit"
+    table.cell(1, 1).text = "Synthetic utilization"
+    stream = BytesIO()
+    deck.save(stream)
+    app, engine, _ = _make_isolated_client(tmp_path, monkeypatch)
+    try:
+        with TestClient(app) as client:
+            case = client.post("/api/cases", json={
+                "issuer_name": "Slide fixture", "appraisal_as_of_date": "2026-10-15",
+                "segment": "MAINBOARD", "offer_type": "MIXED", "prepared_by": "analyst",
+            }).json()
+            url = f"/api/cases/{case['deal_id']}/documents"
+            result = client.post(url, files={"file": ("Exposure.pptx", stream.getvalue())},
+                                 data={"confidentiality": "PUBLIC_FILING"})
+            assert result.status_code == 201
+            doc = result.json()["document"]
+            assert doc["confidentiality"] == "RESTRICTED_EXPOSURE"
+            page = client.get(f"{url}/{doc['doc_id']}").json()["pages"][0]
+            assert page["tables_count"] == 1 and "Synthetic utilization" in page["text_preview"]
+            assert client.post(url, files={"file": ("invalid.pptx", b"invalid")}).status_code == 400
+    finally:
+        engine.dispose()

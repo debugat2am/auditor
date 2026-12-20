@@ -1,154 +1,146 @@
 import { useState } from "react";
-import { CheckCircle2, Download, FileSpreadsheet, FileText, Play, ShieldAlert } from "lucide-react";
+import { CheckCircle2, Download, FileSpreadsheet, FileText, Play } from "lucide-react";
 import { apiClient, apiUrl } from "../api/client";
+import { StatusPill } from "./StatusPill";
+import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
+import { PageStepper } from "./PageStepper";
+import { formatIst } from "../lib/format";
+import { actionLabel, metricLabel } from "../lib/labels";
 import type { ExportBundleSummary } from "../types/auditor";
 
 interface Phase4PanelProps {
+  readOnly: boolean;
+  /** False until extraction has produced fields (nothing to export yet). */
+  canGenerate?: boolean;
   dealId: string;
   bundle: ExportBundleSummary | null;
   onBundleGenerated: (b: ExportBundleSummary) => Promise<void>;
 }
 
-export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelProps) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [activePreviewIdx, setActivePreviewIdx] = useState(0);
+function engineLabel(name: string): string {
+  return name === "com" ? "Microsoft Office" : name === "libreoffice" ? "LibreOffice" : "no Office engine";
+}
+
+function shortNumber(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  return n.toLocaleString("en-IN", { maximumFractionDigits: 4 });
+}
+
+export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBundleGenerated }: Phase4PanelProps) {
+  const [status, setStatus] = useState<InlineState>(IDLE);
+  const [page, setPage] = useState(1);
 
   const handleGenerate = async () => {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
+    setStatus({ kind: "busy", text: "Building workbook, IC Note and reports, then recalculating and cross-checking them…" });
     try {
-      const res = await apiClient.generateExports(dealId, "analyst_default");
-      setMsg(
-        `Export Pack ${res.export_run_id} built cleanly: Excel Parity=${res.excel_parity.all_parity_passed ? "PASS" : "FAIL"}, DOCX/PDF Sync=${res.docx_pdf_sync.sync_passed ? "MATCHED" : "ISSUE"}, Number-Lock=${res.number_lock.number_lock_passed ? "PASS" : "FAIL"}.`
-      );
-      setActivePreviewIdx(0);
+      const res = await apiClient.generateExports(dealId);
+      const ok = res.excel_parity.all_parity_passed && res.docx_pdf_sync.sync_passed && res.number_lock.number_lock_passed;
+      setStatus({
+        kind: ok ? "ok" : "error",
+        text: ok
+          ? `Pack ${res.export_run_id} generated: all three integrity checks passed.`
+          : `Pack ${res.export_run_id} generated with warnings: see the check cards below.`,
+      });
+      setPage(1);
       await onBundleGenerated(res);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Export bundle generation failed.");
-    } finally {
-      setBusy(false);
+      setStatus({ kind: "error", text: errorText(e, "Export generation failed.") });
     }
   };
 
+  const previews = bundle?.docx_pdf_sync.preview_image_urls ?? [];
+  const sync = bundle?.docx_pdf_sync;
+  const parity = bundle?.excel_parity;
+  const nl = bundle?.number_lock;
+
   return (
     <div>
-      <div className="banner">
-        <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-        <strong>Template &amp; Governance Notice:</strong>{" "}
-        {bundle?.provisional_notice ??
-          "All deliverables use the proposed 10-tab XLSX and 10-section IC Note structures subject to Day-1 reconciliation with AU Bank templates. Unverified policy rules remain marked PROVISIONAL."}
-        {bundle && (
-          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-            {bundle.is_synthetic_demo && (
-              <span className="pill pill-warn">HYPOTHETICAL SYNTHETIC TEST CASE — NOT TONBO OR AU BANK DATA</span>
-            )}
-            {bundle.has_unverified_clauses && (
-              <span className="pill pill-warn">PROVISIONAL POLICY CLAUSES (DAY-1 VERIFICATION PENDING)</span>
-            )}
-          </div>
-        )}
+      {bundle?.stale_since && (
+        <div className="banner banner-critical" role="alert">
+          <strong>Outdated export.</strong> {actionLabel(bundle.stale_reason ?? "CASE_UPDATED")} on {formatIst(bundle.stale_since)}.
+          The checks and downloads below belong to the earlier run. {readOnly ? "Ask the case owner for an updated pack." : "Generate a new pack before review."}
+        </div>
+      )}
+      <div className="strip" role="note">
+        <span>
+          {bundle?.provisional_notice ??
+            "The workbook and IC Note follow the proposed 10-tab and 10-section structures, pending reconciliation with the bank's own templates. Rules without verified policy text stay marked provisional."}
+          {bundle?.is_synthetic_demo && <strong> Synthetic test case: not Tonbo Imaging or AU Bank data.</strong>}
+        </span>
       </div>
-
-      {msg && (
-        <div className="banner" style={{ borderColor: "#09090b", color: "#09090b" }}>
-          {msg}
-        </div>
-      )}
-      {err && (
-        <div className="banner banner-critical">
-          {err}
-        </div>
-      )}
 
       <div className="page-header" style={{ marginBottom: 14 }}>
         <div>
-          <h2 className="page-title" style={{ fontSize: 17 }}>
-            Synchronized Deliverable Bundle (XLSX, DOCX, PDF, Exception Report &amp; Audit Trail)
-          </h2>
+          <h2 className="page-title" style={{ fontSize: "1.0625rem" }}>Deliverable pack</h2>
           <p className="page-subtitle">
-            Generates all 4 UC2 outputs under one Export Run ID with formula recalculation parity and PDF synchronization.
+            Workbook, IC Note (DOCX + PDF), exception report and audit trail, generated together under one run ID and cross-checked.
           </p>
+          {bundle && <p className="subtle-id">Last run {bundle.export_run_id} · {formatIst(bundle.generated_at)}</p>}
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => void handleGenerate()} disabled={busy}>
-          <Play size={14} />
-          <span>{busy ? "Generating Export Pack..." : "Generate Synchronized Export Pack"}</span>
-        </button>
+        <div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void handleGenerate()}
+            disabled={readOnly || status.kind === "busy" || !canGenerate}
+            title={!canGenerate ? "Run cited extraction (step 03) first" : undefined}
+          >
+            <Play size={14} />
+            <span>{status.kind === "busy" ? "Generating…" : bundle ? "Regenerate pack" : "Generate pack"}</span>
+          </button>
+          <InlineStatus state={status} />
+        </div>
       </div>
 
-      {bundle && (
+      {!bundle && (
+        <div className="banner">{canGenerate ? "No pack generated yet for this case." : "Nothing to export yet: upload documents and run cited extraction first."}</div>
+      )}
+
+      {bundle && sync && parity && nl && (
         <>
           <div className="grid-3">
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-header">
-                <span className="card-title">Number-Lock Citation Audit</span>
+                <span className="card-title">Number-Lock</span>
                 <CheckCircle2 size={15} />
               </div>
-              <div className="stat-value">
-                <span className={`pill ${bundle.number_lock.number_lock_passed ? "pill-dark" : "pill-err"}`}>
-                  {bundle.number_lock.number_lock_passed ? "PASS · ZERO UNBOUND NUMBERS" : "VIOLATION DETECTED"}
-                </span>
-              </div>
-              <div className="stat-detail mono">
-                Registered Tokens: {bundle.number_lock.tokens_registered} · Bound References:{" "}
-                {bundle.number_lock.tokens_referenced}
-                <br />
-                Unbound Violations: {bundle.number_lock.unbound_literal_violations.length}
+              <StatusPill code={nl.number_lock_passed ? "PASS" : "FAIL"} label={nl.number_lock_passed ? "Every number traced" : "Untraced numbers found"} />
+              <div className="stat-detail" style={{ marginTop: 6 }}>
+                {nl.tokens_referenced} figures in the IC Note, each bound to cited evidence or a calculation ·{" "}
+                {nl.unbound_literal_violations.length} untraced
               </div>
             </div>
 
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-header">
-                <span className="card-title">
-                  {bundle.excel_parity.recalc_backend === "com"
-                    ? "Excel COM Recalculation Parity"
-                    : "Spreadsheet Formula Recalculation Parity"}
-                </span>
+                <span className="card-title">Workbook parity</span>
                 <FileSpreadsheet size={15} />
               </div>
-              <div className="stat-value">
-                <span className={`pill ${bundle.excel_parity.all_parity_passed ? "pill-dark" : "pill-err"}`}>
-                  {bundle.excel_parity.all_parity_passed
-                    ? `PASS · ${bundle.excel_parity.parity_checks.length} CELLS MATCHED`
-                    : "PARITY MISMATCH"}
-                </span>
-              </div>
-              <div className="stat-detail mono">
-                Backend: {bundle.excel_parity.recalc_backend} · Excel Errors:{" "}
-                {bundle.excel_parity.formula_error_cells.length}
-                <br />
-                Checks Read Back: {bundle.excel_parity.parity_checks.length}
+              <StatusPill code={parity.all_parity_passed ? "PASS" : "FAIL"} label={parity.all_parity_passed ? `${parity.parity_checks.length} of ${parity.parity_checks.length} cells match` : "Mismatch"} />
+              <div className="stat-detail" style={{ marginTop: 6 }}>
+                Recalculated in {engineLabel(parity.recalc_backend)} and compared with Python · formula errors: {parity.formula_error_cells.length}
               </div>
             </div>
 
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-header">
-                <span className="card-title">DOCX ↔ PDF Synchronization</span>
+                <span className="card-title">IC Note DOCX ↔ PDF</span>
                 <FileText size={15} />
               </div>
-              <div className="stat-value">
-                <span className={`pill ${bundle.docx_pdf_sync.sync_passed ? "pill-dark" : "pill-warn"}`}>
-                  {bundle.docx_pdf_sync.sync_passed
-                    ? `SYNCED · ${bundle.docx_pdf_sync.pdf_page_count} PAGES`
-                    : "SYNC WARNING"}
-                </span>
+              <StatusPill code={sync.sync_passed ? "PASS" : "CONDITIONAL"} label={sync.sync_passed ? `In sync · ${sync.pdf_page_count} pages` : "Sync warning"} />
+              <div className="stat-detail" style={{ marginTop: 6 }}>
+                Section headings {sync.headings_matched}/{sync.headings_total} · contents page {sync.toc_updated ? "populated" : "missing"} ·
+                page numbers {sync.headers_footers_updated ? "rendered" : "missing"} · bookmarks {sync.bookmarks_exported ? "yes" : "no"}
               </div>
-              <div className="stat-detail mono">
-                Headings: {bundle.docx_pdf_sync.headings_matched}/{bundle.docx_pdf_sync.headings_total} · Bookmarks:{" "}
-                {String(bundle.docx_pdf_sync.bookmarks_exported)}
-                <br />
-                TOC Updated: {String(bundle.docx_pdf_sync.toc_updated)} · Headers/Footers:{" "}
-                {String(bundle.docx_pdf_sync.headers_footers_updated)}
-              </div>
+              {sync.issues.length > 0 && <div className="inline-error">{sync.issues.join(" ")}</div>}
             </div>
           </div>
 
           <div className="card">
             <div className="card-header">
-              <h3 className="card-title">Downloadable Deliverables (Run: {bundle.export_run_id})</h3>
-              <span className="pill">{bundle.artifacts.length} Files Generated</span>
+              <h3 className="card-title">Files ({bundle.artifacts.length})</h3>
             </div>
             <div className="table-wrap">
               <table>
@@ -156,24 +148,20 @@ export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelPr
                   <tr>
                     <th>Deliverable</th>
                     <th>Format</th>
-                    <th>Filename</th>
-                    <th>Size</th>
+                    <th>File</th>
+                    <th className="num">Size</th>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
                   {bundle.artifacts.map((art) => (
                     <tr key={art.key}>
-                      <td>
-                        <strong>{art.label}</strong>
-                      </td>
-                      <td>
-                        <span className="pill">{art.format}</span>
-                      </td>
-                      <td className="mono">{art.file_name}</td>
-                      <td className="mono tabular">{(art.size_bytes / 1024).toFixed(1)} KB</td>
+                      <td><strong>{art.label}</strong></td>
+                      <td><span className="pill">{art.format}</span></td>
+                      <td className="mono subtle-id">{art.file_name}</td>
+                      <td className="num mono">{(art.size_bytes / 1024).toFixed(1)} KB</td>
                       <td style={{ textAlign: "right" }}>
-                        <a className="btn" href={apiUrl(art.download_url)} target="_blank" rel="noreferrer">
+                        <a className="btn btn-sm" href={apiUrl(art.download_url)} target="_blank" rel="noreferrer">
                           <Download size={13} />
                           <span>Download</span>
                         </a>
@@ -188,70 +176,48 @@ export function Phase4Panel({ dealId, bundle, onBundleGenerated }: Phase4PanelPr
           <div className="split-2">
             <div className="card">
               <div className="card-header">
-                <h3 className="card-title">Excel Read-Back Formula Parity Log</h3>
-                <span className="pill">1:1 vs Python Decimal</span>
+                <h3 className="card-title">IC Note preview</h3>
+                {previews.length > 0 && <PageStepper current={page} total={previews.length} onChange={setPage} />}
               </div>
-              <div className="table-wrap" style={{ maxHeight: 420, overflowY: "auto" }}>
+              {previews[page - 1] ? (
+                <div className="crop-frame">
+                  <img src={apiUrl(previews[page - 1])} alt={`IC Note page ${page} of ${previews.length}`} />
+                </div>
+              ) : (
+                <div className="banner">No preview rendered (no Office engine available on the server).</div>
+              )}
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title">Workbook parity log</h3>
+                <span className="stat-detail">Excel value vs Python value</span>
+              </div>
+              <div className="table-wrap" style={{ maxHeight: 520, overflowY: "auto" }}>
                 <table>
                   <thead>
                     <tr>
-                      <th>Metric &amp; Excel Cell</th>
-                      <th>Python Decimal</th>
-                      <th>Excel Evaluated</th>
-                      <th>Parity</th>
+                      <th>Metric</th>
+                      <th className="num">Python</th>
+                      <th className="num">Workbook</th>
+                      <th>Result</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {bundle.excel_parity.parity_checks.map((p, idx) => (
+                    {parity.parity_checks.map((p, idx) => (
                       <tr key={idx}>
-                        <td className="mono" style={{ fontSize: 12 }}>
-                          <strong>{String(p.metric_code)}</strong>
-                          <div>{String(p.excel_cell)}</div>
-                        </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
-                          {String(p.python_unrounded ?? "N/A")}
-                        </td>
-                        <td className="mono" style={{ fontSize: 11 }}>
-                          {String(p.excel_evaluated ?? "None")}
-                        </td>
                         <td>
-                          <span className={`pill ${p.parity_ok ? "pill-dark" : "pill-err"}`}>
-                            {p.parity_ok ? "MATCH" : "MISMATCH"}
-                          </span>
+                          <strong>{metricLabel(String(p.metric_code))}</strong>
+                          <div className="subtle-id mono">{String(p.excel_cell)}</div>
                         </td>
+                        <td className="num mono" title={String(p.python_unrounded ?? "")}>{shortNumber(p.python_unrounded)}</td>
+                        <td className="num mono" title={String(p.excel_evaluated ?? "")}>{shortNumber(p.excel_evaluated)}</td>
+                        <td><StatusPill code={p.parity_ok ? "PASS" : "FAIL"} label={p.parity_ok ? "Match" : "Mismatch"} /></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </div>
-
-            <div className="card">
-              <div className="card-header">
-                <h3 className="card-title">IC Note Synchronized PDF Preview</h3>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {bundle.docx_pdf_sync.preview_image_urls.map((_, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      className={`btn ${activePreviewIdx === i ? "btn-primary" : ""}`}
-                      onClick={() => setActivePreviewIdx(i)}
-                    >
-                      Page {i + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {bundle.docx_pdf_sync.preview_image_urls[activePreviewIdx] ? (
-                <div className="crop-frame">
-                  <img
-                    src={apiUrl(bundle.docx_pdf_sync.preview_image_urls[activePreviewIdx])}
-                    alt={`IC Note Preview Page ${activePreviewIdx + 1}`}
-                  />
-                </div>
-              ) : (
-                <div className="banner">No preview image rendered.</div>
-              )}
             </div>
           </div>
         </>

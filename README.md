@@ -1,214 +1,128 @@
-# AUditor — AI-Powered IPO Note and Investment Working Automation
+# AUditor
 
-Prototype repository for **AUreka Hackathon 2026 (UC2 — AU Small Finance Bank, DCM Team)**, aligned with the submitted UC2 Phase 3 Solution Design proposal (see also [`PROPOSAL_CORRECTIONS.md`](PROPOSAL_CORRECTIONS.md)).
+**IPO appraisal workbench for the AUreka 2026 UC2 challenge.** AUditor helps a debt capital markets analyst turn offer documents into a cited investment working and a draft Investment Committee note. A reviewer can trace a price back to its source, record a correction, see which limits change, and export the workbook and note together.
 
-> **Phase 4 progress (12 Dec 2026, Day 3)** builds on the synthetic baseline committed 9 Dec under the internal label **Phase 5.1** (see [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md)) packaged with an end-to-end monochrome React + Vite & FastAPI workbench across **9 views** (Dashboard, Deal Workspace, Multi-Document Vault, Domain-Grouped Extraction & Evidence Review, Financial Analysis, Policy Checks, Scenario Comparison & Approval, Synchronized Reports & Exports, and Consolidated Audit Trail).
-> All active benchmarks run strictly on clearly labeled synthetic demonstration data (`Synthetic Aero Optics Ltd (DEMO)`), while real Tonbo Imaging & AU Bank data-room documents remain `BLOCKED` pending organizer release ([`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md)).
+[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Synthetic results](#what-has-been-verified) · [Project status](docs/state/PROGRESS.md)
 
----
+| Deal workspace | Policy review |
+| --- | --- |
+| ![Synthetic deal workspace showing the appraisal workflow](docs/screenshots/after-02-deal-workspace.png) | ![Policy review showing rule outcomes for the synthetic case](docs/screenshots/after-04-policy.png) |
 
-## Architecture Overview
+## Walk through the demo
 
-**"AI Reads, Python Calculates, LibreOffice / Excel COM Verifies, Humans Decide"**
+1. Select **Open Synthetic Demo** on the dashboard. The first run builds the document packet, indexes pages, extracts fields and creates a ₹5 crore bid scenario.
+2. Open **Extraction & Evidence** and inspect **price_band_cap**. The synthetic exchange notice says ₹225 and the advertisement says ₹220. Follow the citations to see why the sources disagree.
+3. In a writable local session, enter your reviewer token in the sidebar. Record the ₹220 correction with a reason. The original value, source and reviewer remain available in **Audit Trail**.
+4. Open **Policy Checks**. In the reference run the market-cap check fails and the case shows **BLOCKED_POLICY_FAIL**. Correcting the price does not clear the independent policy failure.
+5. In **Reports & Exports**, generate the bundle. Inspect the working XLSX, draft IC note in DOCX/PDF, exception report and audit files from the same run. A public read-only demo serves its pre-generated files.
 
-1. **Frontend (`frontend/`, React 18 + Vite 6 + TypeScript):**
-   - Banking-grade monochrome workspace serving the 9 UC2 workflow views.
-   - Connects to the FastAPI backend via `/api` Vite dev proxy locally, or via build-time `VITE_API_BASE_URL` on cross-origin deployments (e.g., Railway Nginx static service).
-2. **Backend (`backend/`, FastAPI + SQLAlchemy 2.x + SQLite WAL):**
-   - **Vault & Cited Extraction:** Multi-format ingestion (`.pdf`, `.png`, `.jpg`, `.csv`, `.txt`, `.xlsx`), `SHA-256` deduplication (`409`), `PyMuPDF` + `pdfplumber` + 300-DPI `RapidOCR` scanned fallback, dual PDF/printed page indexing, cropped PNG evidence verification, UC2 6-tier/Field-SOT conflict resolution, `[DATA UNAVAILABLE]` markers, and local isolation blocking `INTERNAL_POLICY` / `RESTRICTED_EXPOSURE` documents from external LLMs.
-   - **Deterministic Financial & Policy Engines:** 28-digit Python `Decimal` math (`ROUND_HALF_UP` display formatting; zero LLM financial math) with `Div/0`, negative-EPS, basis-mismatch, and stub guards (`financial_engine.py`); Stage A Pre-IC (`PC-01`–`PC-06`, `PC-08`–`PC-10`) & Stage B Post-Listing (`PC-07`) 4-state policy gates (`PASS`, `FAIL`, `CONDITIONAL`, `MANUAL_REVIEW` + deal-level `BLOCKED`) marked `PROVISIONAL` until verified against AU Bank's Investment Policy (`policy_engine.py`).
-   - **Scenarios, Overrides & Number-Lock Export Bundle:** Non-destructive bid scenario versioning (`scenario_service.py`), immutable human `FieldOverride` audit logging (`override_service.py`), strict Number-Lock token verification (`number_lock.py`), 10-tab IPO Working `.xlsx` (`xlsx_exporter.py`), 10-section `.docx`/`.pdf` IC Note (`docx_note_exporter.py`), and synchronized Exception Report & `.csv`/`.json` Audit Trail under a single `export_run_id` (`bundle_exporter.py`).
-3. **Persistence & Governance Configs (`backend/app/configs/` & `benchmarks/`):**
-   - Provisional YAML governance packs (`field_catalog.yaml`, `sot_matrix.yaml`, `policy_rules.yaml`, `allocation_profiles.yaml`) and Day-1 source readiness documentation (`PHASE5_1_FINAL_HANDOVER.md`, `SOURCE_DATA_RECONCILIATION_REPORT.md`, `SOURCE_DATA_REQUEST_CHECKLIST.md`).
+## Adjust the workspace
 
----
+Open **Display** in the top bar to switch between light and dark appearance, adjust density, scale text from 80% to 150% or hide the sidebar for focused review. Preferences stay in the current browser. Press **Escape** to close the panel or use **Reset** for the defaults.
 
-## Proposal Module Map & Implementation (M1–M10)
+## Review local source documents
 
-The workbench splits the proposal workflow into case selection and setup, document intake, evidence review, financial analysis, policy review, scenario decisions, exports, and audit history. In evidence review, **Re-OCR** uses the alternate local engine, while **Vision fallback** requires analyst confirmation, `LLM_PROVIDER=gemini`, and a server-side `GEMINI_API_KEY` (public price-band ad crops only). Both actions record an audit event and return candidate suggestions; analysts must use the documented override workflow to modify a field.
+Create a separate IPO case for source documents and keep the LLM provider offline for confidential materials. Upload files under **Documents**. The policy scan and capital-market exposure slides receive restricted classifications. PowerPoint intake supports editable slide text and tables and shows a text preview. Use a PDF for image-only slides. Check the exposure date and units before using the figures. Percentage limits require a verified base before they can be expressed in rupees.
 
-| Module | Responsibility | Code (`backend/app/`) |
-|---|---|---|
-| M1 | Ingestion: checksum, as-of date, supersedes links, confidentiality tagging | `api/routes/documents.py`, `services/document_classifier.py` |
-| M2/M3 | PDF parsing, OCR (`RapidOCR` primary -> `Tesseract` fallback -> `PaddleOCR` optional), page index, section index, citation crops, Re-OCR | `services/pdf_parser.py`, `services/ocr_provider.py`, `services/page_indexer.py`, `services/section_index.py`, `services/ocr_review_service.py` |
-| M4 | Schema-bound cited extraction; LLM adapter (public filings only), gated Vision fallback | `services/extractor.py`, `services/restated_table_parser.py`, `services/llm_adapter.py`, `services/citation_validator.py` |
-| M5 | 6-tier precedence, Field-SOT routing, conflicts, freshness | `services/conflict_detector.py` |
-| M6 | Decimal financial engine, self-reconciliation, stub/basis guards | `services/financial_engine.py` |
-| M7 | YAML policy rules `PC-01`..`PC-10`, versioned scenarios, binding constraints | `services/policy_engine.py`, `services/scenario_service.py`, `services/insight_service.py` |
-| M8 | 6-category exception report | `services/bundle_exporter.py` (+ `ExceptionRecord`) |
-| M9 | Number-Lock XLSX / DOCX / PDF outputs | `services/xlsx_exporter.py`, `services/docx_note_exporter.py`, `services/number_lock.py` |
-| M10 | Overrides with rationale, approvals, audit trail | `services/override_service.py` |
+## Run locally
 
-PC-07 uses the assumed bid as the acquisition basis and accepts an optional observed/current post-listing price when creating a scenario; a verified breach at or below the configured trigger creates a linked critical exception. PC-08, PC-09, and PC-10 check issuer, annual, and overall limits independently without silently coercing missing exposure to zero. By default fresh deployments use `auditor.db`, while existing `tracenote.db` databases are preserved automatically if present. See [`PROPOSAL_CORRECTIONS.md`](PROPOSAL_CORRECTIONS.md) and [`docs/PROPOSAL_ALIGNMENT_STATUS.md`](docs/PROPOSAL_ALIGNMENT_STATUS.md).
+### Docker Compose
 
-> Python **3.12 is required** (`requires-python = ">=3.12,<3.13"`): `rapidocr-onnxruntime` does not have Python 3.13 wheels on standard Linux builds.
-> OCR engines: **RapidOCR primary, Tesseract fallback (`pytesseract` + binary), PaddleOCR optional.**
-> **All results in this repository are on synthetic data** (`Synthetic Aero Optics Ltd (DEMO)`). No Tonbo Imaging or AU Bank data is included.
+From the repository root, use Docker Compose 2.24 or newer. The backend and frontend bind to the laptop's loopback interface. The default run uses offline extraction and stores the database, uploads and exports in `backend/storage/`.
 
----
-
-## Repository Layout
-
-```text
-auditor/
-├── .env.example                           # Environment variable template (safe placeholders only)
-├── .gitignore                             # Excludes .env*, SQLite DBs, storage/, exports, venv, node_modules
-├── docker-compose.yml                     # Local multi-container packaging
-├── PHASE5_1_FINAL_HANDOVER.md             # Formal frozen Phase 5.1 handover document
-├── SOURCE_DATA_RECONCILIATION_REPORT.md   # UC2 source-data audit
-├── SOURCE_DATA_REQUEST_CHECKLIST.md       # Data-room acquisition readiness checklist
-├── benchmarks/                            # Tonbo benchmark schema & INCOMPLETE scaffold
-├── backend/
-│   ├── Dockerfile                         # Python 3.12 + LibreOffice Calc/Writer + RapidOCR/ONNX + Tesseract
-│   ├── railway.toml                       # Backend Railway Docker & /api/health configuration
-│   ├── pyproject.toml & requirements.txt
-│   ├── app/                               # FastAPI routes, SQLAlchemy models, services, YAML configs
-│   ├── scripts/                           # Phase 5 evaluation runner
-│   └── tests/                             # Automated backend unit, integration & workflow suites
-└── frontend/
-    ├── Dockerfile                         # Multi-stage Node 22 build -> Nginx static runtime ($PORT)
-    ├── nginx.default.conf.template        # Dynamic $PORT SPA Nginx config
-    ├── railway.toml                       # Frontend Railway Docker configuration
-    └── src/                               # React views, typed API client (VITE_API_BASE_URL), components
+```bash
+docker compose up --build
 ```
 
----
+Open **http://127.0.0.1:5173**. The backend health endpoint is **http://127.0.0.1:8000/api/health**. For custom settings, copy `.env.example` to `backend/.env` before starting. Recreate the backend after changing the file with `docker compose up -d --force-recreate backend`.
 
-## Environment Variables
+### Native development
 
-Copy `.env.example` to `backend/.env` for local configuration. Never commit `.env` or secret credentials.
+Use Python 3.12 and Node.js 22 or newer. Linux exports use LibreOffice Calc and Writer. RapidOCR runs from the Python requirements. Install the Tesseract executable for the alternate OCR path. Windows with desktop Microsoft Office can use Excel and Word COM.
 
-| Variable | Scope | Default / Example | Purpose |
-|---|---|---|---|
-| `APP_NAME` | Backend | `AUditor` | FastAPI application title |
-| `APP_ENV` | Backend | `development` | Environment label (`development` / `production`) |
-| `DATABASE_URL` | Backend | `sqlite:///./storage/auditor.db` | SQLAlchemy DB URI (auto-uses `$RAILWAY_VOLUME_MOUNT_PATH/storage/auditor.db` if unset on Railway) |
-| `STORAGE_ROOT` | Backend | `./storage` | Persistent root for uploaded docs, renders, crops, and exports |
-| `RAILWAY_VOLUME_MOUNT_PATH` | Backend | *(auto-injected on Railway)* | Persistent volume mount path fallback (e.g. `/data`) when `STORAGE_ROOT` / `DATABASE_URL` are unset |
-| `LLM_PROVIDER` | Backend | `offline` | `offline` (deterministic local) \| `gemini` \| `openai_compat` |
-| `GEMINI_API_KEY` | Backend | *(empty)* | Optional public-filing LLM key (strictly isolated from `INTERNAL_POLICY` / `RESTRICTED_EXPOSURE`) |
-| `OCR_BACKEND` | Backend | `auto` | `auto` \| `rapidocr` \| `tesseract` |
-| `OFFICE_BACKEND` | Backend | `auto` | `auto` \| `com_win32` \| `libreoffice` \| `none` (`libreoffice` recommended on Linux containers) |
-| `CORS_ORIGINS` | Backend | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed frontend origins; set to your deployed frontend `https://...` URL in production |
-| `PORT` | Backend / Frontend | `8000` (backend) / `80` (nginx) | HTTP bind port injected dynamically by Railway at runtime |
-| `VITE_API_BASE_URL` | Frontend build | *(empty locally)* | Backend origin baked at Vite build time for cross-origin deployments (e.g. `https://<backend>.up.railway.app`) |
-| `VITE_API_PROXY` | Frontend dev | `http://127.0.0.1:8000` | Local Vite dev-server proxy target for `/api` |
-| `PUBLIC_DEMO_MODE` | Backend | `false` | `true` for any public URL: read-only API (403 on every write; demo case pre-seeded by `scripts/seed_public_demo.py`), only clean synthetic demo cases visible (others 404), redacted `/api/health`, API docs disabled. Leave unset locally |
+From the repository root, start the backend in one terminal:
 
----
-
-## Local setup
-
-Use **Python 3.12** for the RapidOCR ONNX dependency and Node.js 22 or newer. Install the Tesseract CLI for local fallback and LibreOffice Calc/Writer for Linux export checks. Windows can use Microsoft Office COM.
-
-On Linux run `python3.12 -m venv .venv` in `backend`, then `.venv/bin/python -m pip install -r requirements.txt`. Start `.venv/bin/python -m uvicorn app.main:app --reload` and run `npm ci && npm run dev` in `frontend` in another terminal. Run `.venv/bin/python -m pytest -q` from `backend` and `npm run build` from `frontend`.
-
-### Windows PowerShell
-
-```powershell
-# 1. Backend setup & FastAPI launch (http://127.0.0.1:8000)
+```bash
 cd backend
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
-# 2. Frontend setup & Vite dev server (http://127.0.0.1:5173) in a second terminal
+On Windows PowerShell, create the environment with `py -3.12 -m venv .venv` and use `.\.venv\Scripts\python.exe` in place of `.venv/bin/python`. Start the frontend from the repository root in a second terminal:
+
+```bash
 cd frontend
 npm ci
 npm run dev
 ```
 
-Open **`http://127.0.0.1:5173`** in your browser and click **`Open Synthetic Demo`** to launch **`Synthetic Aero Optics Ltd (DEMO)`** (or **`New IPO Case`** to upload documents).
+### Enable reviewer actions
 
-### Automated Verification & Build Commands
+Overrides, exception decisions, review comments, policy-clause verification and scenario approval require a per-person bearer token. The backend resolves the token to the reviewer recorded in the audit trail. Intake and analyst actions are available locally. Keep the writable workbench on loopback.
 
-```powershell
-# 1. Complete Automated Backend Test Suite
-cd backend
-.\.venv\Scripts\python.exe -m pytest -v
+Run the following in a private terminal. Replace `local_reviewer` with the reviewer's ID. The first line of output is the token to enter in the **Reviewer token** field when a case is open. Copy the second line into `backend/.env`, replacing any existing `REVIEWER_TOKEN_HASHES` entry, and restart the backend. For multiple reviewers, combine their ID and digest pairs into one JSON object.
 
-# 2. Frontend TypeScript Check & Production Build
-cd frontend
-npm run build
-
-# 3. Reproducible Phase 5 L1-L6 Synthetic Scorecard CLI
-cd backend
-.\.venv\Scripts\python.exe scripts\run_phase5_evaluation.py
+```bash
+python -c "import hashlib,json,secrets; t=secrets.token_urlsafe(32); print(t); print('REVIEWER_TOKEN_HASHES='+json.dumps({'local_reviewer':hashlib.sha256(t.encode()).hexdigest()}))"
 ```
 
----
+The browser holds the token in memory while the case view is open. API clients send it in the `Authorization: Bearer` header. Rotate or revoke a credential by replacing or deleting its digest and restarting the backend. Use public demo mode for a shared demonstration.
 
-## Public Prototype Deployment (Vercel frontend + Render backend)
+## How it works
 
-A public URL **must** run the backend with `PUBLIC_DEMO_MODE=true`. The backend has no user authentication; demo mode is what keeps a public deployment safe:
+| Stage | Implementation | Output |
+| --- | --- | --- |
+| Intake and evidence | FastAPI, SQLite WAL, SHA-256 deduplication, PyMuPDF, pdfplumber and local OCR | Versioned documents, page text, images and citation crops |
+| Extraction and reconciliation | A provisional 89-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
+| Financials and policy | Python Decimal calculations, ten YAML rules and versioned bid scenarios | Metrics, headroom, blockers and the evidence behind each decision |
+| Export and review | openpyxl, python-docx, LibreOffice or Office COM, and audit records | Workbook recalculation checks, IC note, exceptions and export manifest |
 
-- **Read-only API, enforced server-side.** Every `POST/PUT/PATCH/DELETE` under `/api/` returns `403 PUBLIC_DEMO_READ_ONLY` before the request body is read: uploads, case creation, extraction runs, re-OCR / Vision fallback, evaluation, scenario creation/approval, overrides, exception resolution, comments, policy-clause verification and export generation. There are no exceptions (including `POST /api/cases/demo/ensure`); the synthetic demo case is pre-seeded by the operator-only `scripts/seed_public_demo.py` (step 6 below, required).
-- **Synthetic-only scope.** `GET /api/cases` lists, and every `/api/cases/{deal_id}/...` route serves, only cases flagged `is_synthetic_demo` that hold no non-synthetic documents. Anything else answers `404`.
-- **No internal details.** `/api/health` redacts the DB URL, storage root, table names, Python version and Office/OCR binary paths, while keeping the fields the UI shows; `/docs`, `/redoc` and `/openapi.json` are disabled.
-- Human-in-the-loop and confidentiality safeguards are unchanged: policy clauses stay `clause_verified_by_human: false`, and `LLM_PROVIDER` should stay `offline`.
+The default LLM provider is `offline`. Optional Gemini Vision requires a server-side key and a stored partial-page crop of a public price-band advertisement. Re-OCR runs locally. The architecture and module map cover source routing, financial formulas, policy stages and export verification. [Architecture](docs/state/ARCHITECTURE_ACTUAL.md) · [Proposal alignment](docs/PROPOSAL_ALIGNMENT_STATUS.md)
 
-Implementation: [`backend/app/api/public_demo.py`](backend/app/api/public_demo.py); tests: [`backend/tests/test_public_demo_mode.py`](backend/tests/test_public_demo_mode.py).
+## What has been verified
 
-### Render (backend)
+| Recorded synthetic scorecard | Result |
+| --- | --- |
+| Extraction coverage | 43 of 72 catalog fields populated, including 41 of 53 critical fields |
+| Numerical parity | 16 of 16 checked workbook cells matched the Python calculations |
+| Export structure | 10 of 10 proposed IC-note headings found in the PDF |
+| Policy outcome | 8 pass, 1 fail and 1 manual review under provisional rules |
 
-1. **New → Web Service**, connect the repository and branch. **Runtime:** Docker. **Root Directory:** `backend`. **Dockerfile Path:** `./Dockerfile`.
-2. **Instance type:** a paid instance (persistent disks are not available on the free tier; 2 GB RAM recommended for OCR + LibreOffice). Keep **one** instance (SQLite WAL).
-3. **Disks → Add Disk:** mount path `/var/data`, 1–5 GB.
-4. **Health Check Path:** `/api/health`. Do not set `PORT` (Render injects it; the Dockerfile honours it).
-5. **Environment:**
+The table above records a historical synthetic run. The current pack uses separate mainboard and SME rules. PC-09 stays in manual review until the annual envelope is documented. A facility rating cannot establish issuer eligibility. A blank slide cell stays unknown.
 
-   ```text
-   PUBLIC_DEMO_MODE=true
-   APP_ENV=production
-   STORAGE_ROOT=/var/data/storage
-   DATABASE_URL=sqlite:////var/data/storage/auditor.db
-   LLM_PROVIDER=offline
-   OCR_BACKEND=auto
-   OFFICE_BACKEND=libreoffice
-   CORS_ORIGINS=https://<your-project>.vercel.app
-   ```
+Restricted snapshots may provide `previous_audited_net_worth_cr`, `application_cr`, `outstanding_subscriptions_cr` and `subscription_segment` for the appraisal date. Supply `eligible_float_shares`, `industry_allotment_cr`, `group_allotment_cr`, `track_record_years` and `tech_led` only with supporting evidence. Subscription amounts and estimated allotments have separate meanings. A workbook parity check compares the engine with recalculated formulas. It does not establish source completeness or policy clearance.
 
-   Set `DATABASE_URL` explicitly (four slashes = absolute path): without `RAILWAY_VOLUME_MOUNT_PATH` the default DB location is inside the container image, not on the disk. Do **not** set `GEMINI_API_KEY` / `OPENAI_API_KEY`.
-6. After the first deploy, open the **Shell** tab and seed the demo case plus one export bundle (in-process, not reachable over HTTP; idempotent):
+Linux LibreOffice checks workbook recalculation and PDF conversion. Word bookmark and TOC synchronization require Windows Office COM. [Evaluation scorecard](docs/state/EVAL_SCORECARD.md) · [Source checklist](SOURCE_DATA_REQUEST_CHECKLIST.md) · [Incomplete benchmark](benchmarks/tonbo_golden_benchmark_INCOMPLETE.json)
 
-   ```bash
-   python scripts/seed_public_demo.py            # add --force-export to regenerate deliverables
-   ```
+To reproduce the checks from a native setup:
 
-### Vercel (frontend)
+```bash
+# From backend/
+.venv/bin/python -m pytest -q
+.venv/bin/python scripts/run_phase5_evaluation.py
+.venv/bin/python scripts/measure_rhp_extraction.py --json
 
-1. **Add New → Project**, import the repository. **Root Directory:** `frontend`. **Framework Preset:** Vite. **Build Command:** `npm run build`. **Output Directory:** `dist`. **Install Command:** `npm ci`. **Node.js:** 22.x.
-2. **Environment Variables (Production):** `VITE_API_BASE_URL=https://<your-service>.onrender.com` (no trailing slash). It is baked in at build time; redeploy after changing it. Never put secrets in `VITE_*` variables: they ship to the browser.
-3. No rewrites are needed (the app has no client-side routes).
+# From frontend/
+npm run build
+```
 
-### Wire-up and verification
+## Public read-only deployment
 
-1. Deploy Render first; copy its URL into Vercel's `VITE_API_BASE_URL`; deploy Vercel.
-2. Put the exact Vercel production origin into Render's `CORS_ORIGINS` and redeploy Render (preview URLs are not matched).
-3. `GET https://<service>.onrender.com/api/health` → `status: ok`, `public_demo_mode: true`, `journal_mode: wal`, `table_count: 16`, redacted paths.
-4. `POST .../api/cases` → `403 PUBLIC_DEMO_READ_ONLY`; `GET .../openapi.json` → `404`.
-5. In the browser: the read-only banner shows, **Open Synthetic Demo** works, the export downloads, and devtools shows no CORS errors.
-6. Restart the Render service and confirm the demo case and export are still present (disk persistence).
+Use a separate synthetic database, one backend instance, a persistent disk and HTTPS. The public API serves eligible synthetic cases, rejects writes, redacts internal fields from health responses and disables interactive API documentation.
 
----
+| Component | Settings |
+| --- | --- |
+| Backend | Build from `backend/Dockerfile`. Use `PUBLIC_DEMO_MODE=true`, `LLM_PROVIDER=offline`, `OFFICE_BACKEND=libreoffice` and the exact frontend origin in `CORS_ORIGINS`. Check `/api/health`. |
+| Storage | On Render, mount a persistent disk and set `STORAGE_ROOT=/var/data/storage`. On Railway, attach a volume and leave storage settings unset to use its mount path automatically. SQLite follows the storage root unless `DATABASE_URL` is explicit. Back up the database and evidence files together. |
+| Demo seed | From the backend directory in the deployed service, run `python scripts/seed_public_demo.py`. It creates the synthetic case and an export bundle. Use `--force-export` to regenerate the files. |
+| Frontend | On Vercel, use the `frontend` root, Vite preset, `npm run build` and `dist`. On Railway, build from `frontend/Dockerfile`. Set `VITE_API_BASE_URL` to the backend HTTPS origin at build time. |
 
-## Railway Deployment Architecture
+Before sharing, open the demo, download a seeded export, confirm `public_demo_mode` in health, and check that the case and export persist after a backend restart. Keep reviewer credentials and provider keys out of frontend build variables. [Configuration template](.env.example) · [Public demo implementation](backend/app/api/public_demo.py)
 
-AUditor deploys cleanly as two separate Railway services from this repository:
+## Repository guide
 
-1. **`backend` Service (Root Directory: `/backend`):**
-   - Uses [`backend/Dockerfile`](backend/Dockerfile) (`python:3.12-slim` + headless LibreOffice Calc/Writer + OpenMP/ONNX Runtime for `RapidOCR` + Tesseract OCR) and exposes `/api/health`.
-   - Attach a **Railway Persistent Volume** mounted at `/data` so SQLite WAL storage, document uploads, PNG evidence crops, and generated bundles persist across redeploys (`RAILWAY_VOLUME_MOUNT_PATH=/data` is detected automatically).
-   - Set environment variables: `APP_ENV=production`, `OFFICE_BACKEND=libreoffice`, `OCR_BACKEND=auto`, and `CORS_ORIGINS=https://<your-frontend-domain>.up.railway.app` (plus `GEMINI_API_KEY` if enabling external LLM mode).
-2. **`frontend` Service (Root Directory: `/frontend`):**
-   - Uses multi-stage [`frontend/Dockerfile`](frontend/Dockerfile) (Node 22 Vite static build -> Nginx listening dynamically on `$PORT` with SPA routing fallback).
-   - Set build/service variable `VITE_API_BASE_URL=https://<your-backend-domain>.up.railway.app` and redeploy so API calls, PNG evidence crops, and deliverable downloads target your backend service directly.
-
----
-
-## Known Limitations & Platform Notes
-
-1. **Windows Office COM vs. Linux / Railway LibreOffice Fallback:** Native Microsoft Excel COM (`CalculateFullRebuild`) and Microsoft Word COM TOC/Bookmark PDF sync run **only on Windows with Microsoft Office installed** (`OFFICE_BACKEND=auto` -> `com_win32`). Linux Docker and Railway containers run headless LibreOffice (`OFFICE_BACKEND=libreoffice`) for workbook recalculation and DOCX-to-PDF conversion; Word COM bookmark synchronization and full Excel COM parity are unavailable on Linux and are not simulated.
-2. **Pending AU Bank & Tonbo Data-Room Inputs:** As audited in [`SOURCE_DATA_RECONCILIATION_REPORT.md`](SOURCE_DATA_RECONCILIATION_REPORT.md) and [`SOURCE_DATA_REQUEST_CHECKLIST.md`](SOURCE_DATA_REQUEST_CHECKLIST.md), `16 of 17` atomic UC2 Section 3 sources (+ conditional RHP Addenda) remain missing (`554`-p Tonbo RHP, FE & *Jansatta* scanned ads, Anchor Letter, NSE files, Rating Rationale, scanned `13`-page Investment Policy, `30-Sep-2026` Exposure Summary, `Detailed Data Document`, `Read Me`, `Sample IPO Working Excel`, and `Sample IC Note Word`).
-3. **Synthetic Data & Incomplete Benchmark Scaffold:** `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` retains `0/70` real Tonbo ground-truth fields (`BLOCKED`). Zero real Tonbo figures or verified AU Bank policy clauses exist in this repository.
-4. **Unreconciled Provisional Rules & Deferred Items:** All `72` catalog slots (`70` initial proposal targets + `2` Basis-for-Offer-Price self-reconciliation fields) and `10` policy rules (`PC-01`–`PC-10`) remain provisional, and the `10`-tab Excel / `10`-section IC Note remain proposed templates per [`PHASE5_1_FINAL_HANDOVER.md`](PHASE5_1_FINAL_HANDOVER.md).
+- [Backend](backend/) contains the API routes, storage models, extraction and financial services, configuration packs, evaluation scripts and regression tests.
+- [Frontend](frontend/) contains the React/TypeScript dashboard, evidence inspector, policy and scenario views, and export workbench.
+- [Project status](docs/state/PROGRESS.md), [output snapshots](docs/state/OUTPUT_SNAPSHOTS.md) and [handover](PHASE5_1_FINAL_HANDOVER.md) document the synthetic build and its outstanding validation work.
+- The organizer's deployment and submission window is **10–20 December 2026**. Shortlisted teams present virtually on **22 December**. [Timeline](docs/context/timeline.svg)

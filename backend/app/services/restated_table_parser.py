@@ -84,6 +84,11 @@ _STUB_WORDS = {"three": 3, "3": 3, "six": 6, "6": 6, "nine": 9, "9": 9, "twelve"
 def normalise_period(text: str) -> str | None:
     """`Fiscal 2026`->FY26, `Three months ended June 30, 2026`->3MFY27, `As at Mar 31, 2025`->FY25."""
     t = " ".join((text or "").split())
+    short = re.fullmatch(r"\d{1,2}-([a-zA-Z]{3})-(\d{2}|\d{4})", t)
+    if short:
+        month = _month_no(short[1])
+        if month in (3, 6, 9, 12):
+            return {3: "", 6: "3M", 9: "6M", 12: "9M"}[month] + f"FY{_fy_of(month, int(short[2])) % 100:02d}"
     if not t:
         return None
     m = re.search(r"\b(three|six|nine|twelve|3|6|9|12)\s*[- ]?\s*months?\s+(?:period\s+)?ended\s+(.*)", t, re.I)
@@ -247,9 +252,14 @@ FIN_LABEL_MAP: list[tuple[str, str, re.Pattern[str], re.Pattern[str] | None]] = 
     ("revenue_from_operations", "amount", re.compile(r"^(?:total\s+)?revenue\s+from\s+operations", re.I), None),
     ("ebitda", "amount", re.compile(r"^(?:adjusted\s+|restated\s+)?ebitda\b", re.I), re.compile(r"margin|%", re.I)),
     ("pat", "amount", re.compile(r"^(?:restated\s+)?(?:profit|loss)\b.*\b(?:for\s+the\s+(?:period|year)|after\s+tax)|^pat\b|^profit\s+after\s+tax", re.I), re.compile(r"before\s+tax|margin|%|other\s+comprehensive|attributable", re.I)),
+    ("basic_eps_shares", "shares", re.compile(r"^number of equity shares used for calculation of basic earnings|^weighted average (?:number of )?(?:equity )?shares.*basic", re.I), None),
+    ("period_end_shares", "shares", re.compile(r"^number of equity shares at the end of the (?:year|period)", re.I), None),
+    ("diluted_eps", "inr", re.compile(r"^diluted earnings per share|^earnings per share\s*[-–]\s*diluted", re.I), None),
+    ("total_income", "amount", re.compile(r"^total income(?:$| +\()", re.I), None),
+    ("average_equity", "amount", re.compile(r"^average\s+(?:shareholders[’']?\s+funds?|equity)", re.I), None),
     ("net_worth", "amount", re.compile(r"^net\s+worth|^total\s+equity|^restated\s+net\s+worth", re.I), None),
     ("total_debt", "amount", re.compile(r"^total\s+(?:borrowings|debt)|^total\s+financial\s+debt", re.I), None),
-    ("cash_and_equivalents", "amount", re.compile(r"^cash\s+and\s+cash\s+equivalents", re.I), re.compile(r"other\s+bank", re.I)),
+    ("cash_and_equivalents", "amount", re.compile(r"^cash\s+and\s+cash\s+equivalents", re.I), re.compile(r"other\s+bank|beginning|opening", re.I)),
     ("operating_cash_flow", "amount", re.compile(r"^net\s+cash\s+(?:generated\s+from|from|flows?\s+from|provided\s+by)\s+operating", re.I), None),
     ("eps_basic_or_diluted", "inr", re.compile(r"^basic\s+(?:eps|earnings)|^basic\s*\(|^earnings\s+per\s+(?:equity\s+)?share.*basic|^basic\b.*\beps\b", re.I), None),
     ("roe_ronw_pct", "percent", re.compile(r"^(?:ronw|return\s+on\s+net\s+worth|return\s+on\s+equity|roe)\b", re.I), None),
@@ -293,7 +303,7 @@ class _HeaderGroup:
     lines: list[Line]
 
 
-_PERIOD_VOCAB = re.compile(r"fiscal|\bfy\b|ended|as\s+at|as\s+on|\b20\d{2}\b|\b\d{2}-\d{2}\b", re.I)
+_PERIOD_VOCAB = re.compile(r"\b\d{1,2}-[A-Za-z]{3}-\d{2,4}\b|fiscal|\bfy\b|ended|as\s+at|as\s+on|\b20\d{2}\b|\b\d{2}-\d{2}\b", re.I)
 
 
 def _numeric_row(line: Line) -> tuple[str, list[Cell]] | None:
@@ -344,8 +354,9 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
         ln = lines[i]
         if _numeric_row(ln) is None and len(ln.cells) >= 2 and _PERIOD_VOCAB.search(ln.text):
             j = i
-            while j + 1 < len(lines) and _numeric_row(lines[j + 1]) is None and len(lines[j + 1].cells) >= 2 \
-                    and lines[j + 1].y - lines[j].y < 16 and _PERIOD_VOCAB.search(lines[j + 1].text):
+            while j + 1 < len(lines) and _numeric_row(lines[j + 1]) is None  \
+                    and lines[j + 1].y - lines[j].y < 16 and (_PERIOD_VOCAB.search(lines[j + 1].text)
+                    or re.fullmatch(r"(?:June|March|September|December)\s+\d+,?", lines[j + 1].text, re.I)):
                 j += 1
             groups.append(_HeaderGroup(i, j, lines[i:j + 1]))
             i = j + 1
@@ -375,6 +386,12 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
                 if d <= max(pitch * 0.62, 8.0) and not hc.text.lower().startswith("particulars"):
                     col_text.setdefault(k, []).append(hc.text)
         periods = {k: normalise_period(" ".join(v)) for k, v in col_text.items()}
+        # A merged "Fiscal" or March year-end heading spans multiple bare years.
+        header = " ".join(line.text for line in g.lines)
+        if re.search(r"Fiscal|March\s+31|31\s+March", header, re.I):
+            for k, parts in col_text.items():
+                if not periods[k] and re.fullmatch(r"(?:19|20)\d{2}", " ".join(parts)):
+                    periods[k] = "FY" + parts[0][-2:]
         if not any(periods.values()):
             continue
         # 3) title / unit / basis context: lines just above the header group (nearest first)
@@ -407,6 +424,9 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
                     code, mult = unit
                     norm = (dec * mult).quantize(Decimal("0.0001"))
                     out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), code, str(norm), "INR_CRORE", quote, label, title, lines[idx].y))
+                elif kind == "shares":
+                    if dec > 0 and dec == dec.to_integral_value():
+                        out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "SHARES", str(dec), "SHARES", quote, label, title, lines[idx].y))
                 elif kind == "inr":
                     out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "INR", str(dec), "INR", quote, label, title, lines[idx].y))
                 elif kind == "percent":

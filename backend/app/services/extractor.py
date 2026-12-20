@@ -14,7 +14,7 @@ import json
 import re
 import time
 from pathlib import Path
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -22,6 +22,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.filing_disclosures import ProspectusDisclosures, basic_cap_multiple, exchange_status
+from app.services.filing_terms import peer_terms, terms
+from app.services.financial_engine import ACCOUNTING_NUMBER, parse_decimal_safe
 from app.db.models import (
     AuditEvent,
     Deal,
@@ -62,6 +65,17 @@ from app.services.section_index import SectionIndex, build_section_index
 # Deterministic alias & regex rules mapped cleanly to field_catalog.yaml keys.
 # Each entry: (field_name, [label_patterns], extraction_kind)
 LABEL_PATTERNS: list[tuple[str, list[str], str]] = [
+    ("listing_exchange", [r"listing (?:exchange|proposed)", r"stock exchanges?"], "text"),
+    ("fresh_issue_amount_cr", [r"fresh issue amount"], "amount"),
+    ("ofs_amount_cr", [r"(?:offer for sale|ofs) amount"], "amount"),
+    ("listing_date", [r"(?:tentative )?listing date"], "date"),
+    ("allotment_date", [r"(?:shares? )?allotment date"], "date"),
+    ("employee_discount_per_share", [r"employee discount per (?:equity )?share"], "inr"),
+    ("diluted_eps", [r"diluted eps", r"diluted earnings per share"], "inr"),
+    ("contingent_liabilities_cr", [r"total contingent liabilities"], "amount"),
+    ("contingent_liabilities_nature", [r"nature of contingent liabilities"], "text"),
+    ("subscription_timestamp", [r"subscription as (?:of|on)"], "text"),
+    ("anchor_scheme_count", [r"(?:number of )?mutual fund schemes"], "count"),
     ("issuer_legal_name", [r"issuer\s+(?:legal\s+)?name", r"name\s+of\s+(?:the\s+)?company", r"company\s+name"], "text"),
     ("cin_number", [r"\bcin\b", r"corporate\s+identity\s+number"], "cin"),
     ("sector_industry", [r"sector\s*/\s*industry", r"industry\s+classification", r"sector"], "text"),
@@ -221,16 +235,17 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
         return val[:280], "TEXT", None, "TEXT"
 
     # Numeric kinds: amount, inr, shares, percent, ratio
-    m = re.search(r"(-?\d[\d,]*(?:\.\d+)?)\s*(%|x|cr\.?|crores?|mn|millions?|lakhs?|shares?)?", cleaned, re.IGNORECASE)
+    m = re.search(
+        rf"({ACCOUNTING_NUMBER}|-?\d[\d,]*(?:\.\d+)?)\s*(?P<unit>%|x|crores?|cr\.?|mn|millions?|lakhs?|shares?)?",
+        cleaned, re.IGNORECASE,
+    )
     if not m:
         return None
-    num_str = m.group(1).replace(",", "")
-    try:
-        dec = Decimal(num_str)
-    except InvalidOperation:
+    dec = parse_decimal_safe(m.group(1))
+    if dec is None:
         return None
 
-    unit_token = (m.group(2) or "").lower()
+    unit_token = (m["inner_unit"] or m["unit"] or "").lower()
     lower_line = f"{cleaned} {page_text[:1200]}".lower()
 
     if kind == "amount":
@@ -249,6 +264,9 @@ def _parse_number_and_unit(raw_text: str, kind: str, page_text: str) -> tuple[st
 
     if kind == "inr":
         return m.group(1).strip(), "INR", str(dec), "INR"
+
+    if kind == "count" and dec >= 0 and dec == dec.to_integral_value():
+        return m.group(1).strip(), "COUNT", str(int(dec)), "COUNT"
 
     if kind == "shares":
         raw_u = "SHARES"
@@ -667,6 +685,73 @@ def _extract_from_financial_statements(
     return observations
 
 
+def _filing_terms(doc, page, text, specs, section, tables, disclosures):
+    observations = [(name, raw, quote, norm, "IPO_OFFER") for name, raw, quote, norm in terms(doc.doc_type, text)]
+    if doc.doc_type in {"RHP", "RHP_ADDENDUM"}:
+        observations.extend(peer_terms(text))
+        observations.extend(disclosures.scan(text, page.pdf_page_index))
+    if doc.doc_type == "EXCHANGE_NSE_BSE":
+        observations.extend(exchange_status(text))
+    if doc.doc_type == "PRICE_BAND_AD":
+        observations.extend(basic_cap_multiple(text))
+    if doc.doc_type == "ANCHOR_LETTER":
+        for table in tables:
+            header = " ".join(" ".join(row) for row in table[:10]).lower()
+            if "name of the anchor investor" not in header or "scheme" in header:
+                continue
+            for row in table:
+                if len(row) < 4 or not re.fullmatch(r"\d+\.?", row[0]) or not re.fullmatch(r"[\d,]+", row[2]):
+                    continue
+                key = "ALLOCATION_" + row[0].rstrip(".").zfill(4)
+                quote = " | ".join(row)
+                observations.extend([
+                    ("anchor_investor_names", row[1], quote, None, key),
+                    ("anchor_per_investor_shares", row[2], quote, row[2].replace(",", ""), key),
+                ])
+    for name, raw, quote, norm, period in observations:
+        spec = specs.get(name)
+        if not spec or not verify_quote_and_value_on_page(text, raw, quote).passed:
+            continue
+        primary = is_sot_primary_for_field(name, spec.domain, doc.doc_type)
+        confidence, basis = compute_composite_confidence(
+            quote_matched=True, format_valid=True, ocr_used=page.ocr_used,
+            ocr_conf=page.ocr_conf, is_sot_primary=primary,
+        )
+        crop, bbox = create_citation_crop(doc.deal_id, doc, page, raw[:48], f"{name}_{period}")
+        raw_unit = "INR" if name == "anchor_amount_inr" else spec.unit
+        if name == "contingent_liabilities_cr" and "million" in quote.lower():
+            raw_unit = "INR_MILLION"
+        yield CandidateObservation(
+            field_name=name, domain=spec.domain, sot_domain=get_domain_to_sot_route(spec.domain),
+            is_mandatory=spec.mandatory, missing_severity=spec.severity, doc_id=doc.doc_id,
+            doc_name=doc.file_name, doc_type=doc.doc_type, source_tier=doc.source_tier,
+            confidentiality=doc.confidentiality, page_id=page.page_id, pdf_page_index=page.pdf_page_index,
+            printed_page_label=page.printed_page_label, section_ref=section, raw_value=raw,
+            raw_unit=raw_unit,
+            norm_dec=norm, norm_unit=spec.unit, period=period, acct_basis="NOT_APPLICABLE",
+            verbatim_quote=quote, extraction_method="FILING_TERMS", confidence=confidence,
+            confidence_basis=basis, crop_uri=crop, bbox_json=json.dumps(bbox) if bbox else None,
+        )
+
+
+def _valid_label_value(c):
+    invalid = {
+        "issuer_legal_name": r"competition\s*\d|peer\s*\d|industry average",
+        "brlm_names": r"telephone|e-mail|contact person|name and logo|registrar to|bid/offer",
+        "anchor_investor_names": r"allocation price|per equity|shares allocated|% of|bid/offer|opens on|closes on|bidding date",
+    }
+    if c.field_name == "anchor_investor_names" and c.doc_type not in {"ANCHOR_LETTER", "EXCHANGE_NSE_BSE"}:
+        return False
+    if c.field_name in invalid and re.search(invalid[c.field_name], c.raw_value or "", re.I):
+        return False
+    if c.field_name == "debt_to_equity" and re.search(r"\bnet\s+debt|\bgearing\b", c.verbatim_quote, re.I):
+        return False
+    if c.field_name == "net_worth" and re.search(r"debt\s*/|times|\bratio\b", c.verbatim_quote, re.I):
+        return False
+    return not (c.domain == "financials_kpis" and c.period == "IPO_OFFER"
+                and c.doc_type == "RATING_RATIONALE")
+
+
 def _ingest_local_exposure_snapshot(
     db: Session,
     deal: Deal,
@@ -695,6 +780,17 @@ def _ingest_local_exposure_snapshot(
             k, v = line.split(":", 1)
             kv.setdefault(k.strip().lower(), v.strip())
 
+    kv = {key: value for key, value in kv.items() if value and value.strip()}
+    scoped = {key: kv[key] for key in (
+        "previous_audited_net_worth_cr", "application_cr", "outstanding_subscriptions_cr",
+        "eligible_float_shares", "tech_led", "track_record_years", "subscription_segment",
+        "industry_allotment_cr", "group_allotment_cr",
+    ) if key in kv}
+    # A slide of regulatory percentages cannot establish rupee balances or a snapshot date.
+    if doc.file_name.lower().endswith(".pptx") and not scoped and not any(
+        kv.get(key) for key in ("existing_shares", "existing_exposure_cr", "issuer_limit_cr", "annual_limit_cr", "overall_limit_cr")
+    ):
+        return
     as_of = kv.get("as_of_date") or doc.version_dt or deal.appraisal_as_of_date
     sector = kv.get("sector_group_tag") or kv.get("sector") or "UNSPECIFIED"
 
@@ -704,6 +800,7 @@ def _ingest_local_exposure_snapshot(
             deal_id=deal.deal_id,
             as_of_date=as_of[:64],
             sector_group_tag=sector[:128],
+            policy_inputs_json=json.dumps(scoped),
             existing_shares=kv.get("existing_shares"),
             existing_exposure_cr=kv.get("existing_exposure_cr"),
             issuer_limit_cr=kv.get("issuer_limit_cr"),
@@ -821,7 +918,7 @@ def run_deal_extraction(
     confidence_threshold: float | None = None,
     actor_id: str = "analyst_default",
 ) -> dict[str, Any]:
-    """Execute end-to-end cited extraction, conflict detection, and coverage calculation."""
+    """Flush extraction results. The caller refreshes assessments and commits the transaction."""
     started = time.perf_counter()
     threshold = (
         confidence_threshold
@@ -966,6 +1063,7 @@ def run_deal_extraction(
             except Exception:
                 pdf_handle = None
 
+        disclosures = ProspectusDisclosures()
         try:
             for page, page_text in pages_with_text:
                 tables = json.loads(page.tables_json) if page.tables_json else []
@@ -981,7 +1079,7 @@ def run_deal_extraction(
                         sec_ref,
                     )
 
-                page_cands: list[CandidateObservation] = []
+                page_cands = list(_filing_terms(doc, page, page_text, spec_map, sec_ref, tables, disclosures))
                 tbl_cands = _extract_from_tables(tables, doc, page, page_text, spec_map, sec_ref, p_basis, p_period)
                 page_cands.extend(tbl_cands)
 
@@ -1000,7 +1098,16 @@ def run_deal_extraction(
 
                 # Domain-to-chapter scoping (no-op for short docs / unreliable indexes)
                 all_candidates.extend(
-                    c for c in page_cands if section_idx.allows(c.domain, page.pdf_page_index)
+                    c for c in page_cands if _valid_label_value(c) and (section_idx.allows(c.domain, page.pdf_page_index)
+                    or c.extraction_method == "FILING_TERMS" and c.field_name in {
+                        "pre_post_issue_share_count", "post_issue_total_shares", "pure_ofs_na_flag",
+                        "object_line_items", "object_amounts_inr", "statutory_auditor", "subsidiaries",
+                        "listing_exchange", "listing_date", "allotment_date", "sector_industry",
+                        "contingent_liabilities_cr", "contingent_liabilities_nature",
+                        # Explicit corporate governance and legal summary headings can
+                        # sit outside the inferred risk chapter in a long prospectus.
+                        "governance_notes", "material_litigations",
+                    })
                 )
         finally:
             if pdf_handle is not None:
@@ -1039,7 +1146,7 @@ def run_deal_extraction(
             field_name=sel.field_name,
             domain=sel.domain,
             sot_domain=sel.sot_domain,
-            is_mandatory=sel.is_mandatory,
+            is_mandatory=spec_map[sel.field_name].mandatory,
             missing_severity=sel.missing_severity,
             raw_value=sel.raw_value,
             raw_unit=sel.raw_unit,
@@ -1057,6 +1164,7 @@ def run_deal_extraction(
             confidence=sel.confidence,
             confidence_basis=sel.confidence_basis,
             val_status=dec.val_status,
+            corroborating_sources_json=json.dumps(sel.corroborating) if sel.corroborating else None,
         )
         db.add(row)
         stored_fields.append(row)
@@ -1110,7 +1218,7 @@ def run_deal_extraction(
             field_name=spec.name,
             domain=spec.domain,
             sot_domain=get_domain_to_sot_route(spec.domain),
-            is_mandatory=True,
+            is_mandatory=spec.mandatory,
             missing_severity=spec.severity,
             raw_value=None,
             raw_unit=spec.unit,
@@ -1130,6 +1238,9 @@ def run_deal_extraction(
         )
         db.add(row)
         stored_fields.append(row)
+
+        if not spec.mandatory:
+            continue
 
         exc = ExceptionRecord(
             exception_id=f"exc-{uuid4().hex[:10]}",
@@ -1162,8 +1273,7 @@ def run_deal_extraction(
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     run_row.duration_ms = duration_ms
-    db.add(
-        AuditEvent(
+    run_event = AuditEvent(
             event_id=f"evt-{uuid4().hex[:12]}",
             deal_id=deal.deal_id,
             actor_id=actor_id,
@@ -1179,11 +1289,12 @@ def run_deal_extraction(
                     "local_only_docs": len(local_only_docs),
                 }
             ),
-            reason="Completed Phase 2 cited extraction and conflict detection",
+            reason="Cited extraction and source-conflict detection completed",
             version_tag=deal.active_ver,
-        )
     )
-    db.commit()
+    db.add(run_event)
+    # The caller commits after refreshing dependent metrics and policy checks.
+    db.flush()
 
     coverage = build_coverage_summary(
         stored_fields=stored_fields,
@@ -1219,7 +1330,7 @@ def build_coverage_summary(
     populated_names = {
         f.field_name
         for f in stored_fields
-        if f.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"} and f.raw_value is not None
+        if f.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"} and f.raw_value is not None
     }
     cited_names = {
         f.field_name
@@ -1235,8 +1346,8 @@ def build_coverage_summary(
             catalog_raw.get("reconciled_with_detailed_data_doc", False)
         ),
         "catalog_reconciliation_notice": (
-            "Provisional 72-field initial target (60-80 range) pending Day-1 reconciliation with "
-            "Detailed Data Document, Sample templates, and AU Bank Investment Policy."
+            f"{total_catalog} source fields mapped against the detailed dictionary and templates. "
+            "Derived metrics and policy decisions are tracked separately. Mandatory scope awaits confirmation."
         ),
         "total_catalog_fields": total_catalog,
         "critical_catalog_fields": critical_catalog,
@@ -1252,3 +1363,46 @@ def build_coverage_summary(
         "local_isolated_docs_count": local_isolated_docs_count,
         "external_llm_calls_made": external_llm_calls_made,
     }
+
+
+_OFFER_TYPES = {"FRESH", "OFS", "MIXED"}
+
+
+def sync_offer_type_from_fields(db: Session, deal: Deal, actor_id: str = "system_extraction") -> str | None:
+    """Fill an UNKNOWN case offer structure from the cited (or reviewer-overridden) issue mode.
+
+    An analyst-chosen structure is never overwritten; only UNKNOWN is filled, and the change is
+    audit-logged with the evidence it came from.
+    """
+    if deal.offer_type in _OFFER_TYPES:
+        return None
+    from app.services.financial_engine import build_effective_field_map  # local: avoid import cycle
+
+    _by_key, by_name = build_effective_field_map(db, deal.deal_id)
+    chosen = None
+    for ev in by_name.get("issue_mode", []):
+        if ev.val_status in {"EXTRACTED", "OVERRIDDEN"} and (ev.value_text or "").strip().upper() in _OFFER_TYPES:
+            chosen = ev
+            if ev.val_status == "OVERRIDDEN":
+                break
+    if chosen is None:
+        return None
+    new_type = chosen.value_text.strip().upper()
+    before = deal.offer_type
+    deal.offer_type = new_type
+    db.add(
+        AuditEvent(
+            event_id=f"evt-{uuid4().hex[:12]}",
+            deal_id=deal.deal_id,
+            actor_id=actor_id,
+            role="SYSTEM",
+            action_type="OFFER_STRUCTURE_SET_FROM_EVIDENCE",
+            source_ref=chosen.field_id,
+            before_json=json.dumps({"offer_type": before}),
+            after_json=json.dumps({"offer_type": new_type, "issue_mode_status": chosen.val_status}),
+            reason="Case offer structure filled from the cited issue mode (was not set at case creation).",
+            version_tag=deal.active_ver,
+        )
+    )
+    db.flush()
+    return new_type

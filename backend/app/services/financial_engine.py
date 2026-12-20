@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
+from app.services.config_loader import get_field_catalog, get_policy_rules_yaml, stop_loss_factor
 from app.db.models import (
     CalculatedMetric,
     Deal,
@@ -55,14 +55,14 @@ class EffectiveValue:
     def is_usable_numeric(self) -> bool:
         return (
             self.dec_val is not None
-            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL"}
+            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
         )
 
     @property
     def is_usable_text(self) -> bool:
         return (
             bool(self.value_text)
-            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL"}
+            and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
         )
 
     def lineage_dict(self) -> dict[str, Any]:
@@ -79,17 +79,54 @@ class EffectiveValue:
         }
 
 
+# Keep accounting signs intact when finding a numeric token inside a labelled value.
+ACCOUNTING_NUMBER = (
+    r"\(\s*(?:(?:₹|Rs\.?|INR)\s*)?-?(?P<amount>\d[\d,]*(?:\.\d*)?|\.\d+)"
+    r"\s*(?P<inner_unit>%|crores?|cr\.?|mn|millions?|lakhs?)?\s*\)"
+)
+
+
 def parse_decimal_safe(raw: str | None) -> Decimal | None:
     if raw is None:
         return None
     cleaned = str(raw).replace(",", "").strip()
-    m = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+    if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?", cleaned):
+        return Decimal(cleaned)
+    m = re.search(rf"{ACCOUNTING_NUMBER}|-?\d+(?:\.\d+)?", cleaned, re.IGNORECASE)
+    if m and m["amount"] is not None:
+        return Decimal(m["amount"]).copy_negate()
     if not m:
         return None
     try:
         return Decimal(m.group(0))
     except InvalidOperation:
         return None
+
+
+def exposure_amount(raw):
+    """Accept an explicit nonnegative balance only. Percentage text is a different unit."""
+    text = str(raw).strip() if raw is not None else ""
+    if not re.fullmatch(r"\d+(?:,\d+)*(?:\.\d+)?", text):
+        return None
+    return Decimal(text.replace(",", ""))
+
+
+def concentration_base(snapshot):
+    if snapshot is None:
+        return None
+    scoped = json.loads(snapshot.policy_inputs_json or "{}")
+    values = [exposure_amount(scoped.get(k)) for k in ("industry_allotment_cr", "group_allotment_cr")]
+    if None not in values:
+        return max(values)
+    return exposure_amount(snapshot.existing_exposure_cr)
+
+
+def exposure_movement(scenario):
+    if scenario and scenario.post_cutoff_mvmt == "CONFIRMED_ZERO":
+        return Decimal(0)
+    if scenario and scenario.post_cutoff_mvmt == "QUANTIFIED":
+        return parse_decimal_safe(scenario.post_cutoff_mvmt_cr)
+    return None
 
 
 def normalize_override_decimal(revised_value: str, revised_unit: str | None) -> tuple[Decimal | None, str]:
@@ -216,12 +253,19 @@ def _pick_single(
         for c in candidates:
             if c.period == preferred_period:
                 return c
+        return None
+    if field_name == "eps_basic_or_diluted":
+        annual = _pick_latest_fy_series(by_name, field_name)
+        if annual:
+            return annual[-1]
+        if any(v.period != "IPO_OFFER" for v in candidates):
+            return next((v for v in candidates if v.period == "IPO_OFFER"), None)
     # Prefer overridden or valid extracted over missing
     for c in candidates:
         if c.val_status == "OVERRIDDEN":
             return c
     for c in candidates:
-        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return c
     return candidates[0]
 
@@ -234,7 +278,7 @@ def _pick_latest_fy_series(
     cands = by_name.get(field_name, [])
     fy_items: list[tuple[int, EffectiveValue]] = []
     for c in cands:
-        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             continue
         m = re.fullmatch(r"FY(\d{2,4})", c.period.upper())
         if m:
@@ -253,13 +297,22 @@ def _pick_latest_fy_series(
     return [best[y] for y in sorted(best)]
 
 
+def fiscal_window(by_name):
+    periods = [v.period for key in ("revenue_from_operations", "pat", "net_worth", "ebitda", "total_debt")
+               for v in _pick_latest_fy_series(by_name, key)]
+    if not periods:
+        return ["FY_MISSING_3", "FY_MISSING_2", "FY_MISSING_1"]
+    last = max(periods, key=lambda v: int(v[2:]) + (2000 if len(v) == 4 else 0))
+    return [f"FY{int(last[2:]) - i:0{len(last)-2}d}" for i in (2, 1, 0)]
+
+
 def _pick_stub_periods(by_name: dict[str, list[EffectiveValue]], field_name: str) -> list[EffectiveValue]:
-    cands = by_name.get(field_name, [])
+    cands = _by_period(by_name, field_name).values()
     return [
         c
         for c in cands
         if re.match(r"^(?:9M|6M|3M|Q[1-4])FY\d{2,4}$", c.period.upper())
-        and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}
+        and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
     ]
 
 
@@ -282,10 +335,10 @@ def _guard_binary(
     if a:
         lineage[a.field_name] = a.lineage_dict()
     if b:
-        lineage[b.field_name] = b.lineage_dict()
+        lineage[b.field_name if not a or a.field_name != b.field_name else "prior"] = b.lineage_dict()
 
     for label, item in (("primary", a), ("secondary", b)):
-        if item is None or item.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
+        if item is None or item.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return {
                 "metric_code": metric_code,
                 "scenario_id": scenario_id,
@@ -386,7 +439,7 @@ def _by_period(by_name: dict[str, list[EffectiveValue]], name: str, require_tabl
     rank = {"CONSOLIDATED": 0, "STANDALONE": 1}
     out: dict[str, EffectiveValue] = {}
     for c in by_name.get(name, []):
-        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"} or c.dec_val is None:
+        if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"} or not c.is_usable_numeric:
             continue
         if require_table and not (c.method.startswith("RESTATED_TABLE") or c.method.startswith("PDFPLUMBER_TABLE") or c.is_overridden):
             continue  # printed value without an explicit period column cannot be matched per period
@@ -425,33 +478,40 @@ def reconcile_basis_for_offer_price(by_name: dict[str, list[EffectiveValue]]) ->
             }
         )
 
+    average = _by_period(by_name, "average_equity")
     for period, printed in p_ronw.items():
-        if period in pat and period in nw and nw[period].dec_val and nw[period].dec_val > 0:
+        equity = average.get(period) or nw.get(period)
+        if period in pat and equity and equity.dec_val and equity.dec_val > 0:
             with localcontext() as ctx:
                 ctx.prec = settings.DECIMAL_PRECISION
-                comp = (pat[period].dec_val / nw[period].dec_val) * HUNDRED  # type: ignore[operator]
-            _emit(f"self_reconcile_ronw_{period.lower()}", "(PAT / Net Worth) * 100", "BASIS_FOR_OFFER_PRICE", period, "PERCENT", comp, printed,
-                  {"pat": pat[period].lineage_dict(), "net_worth": nw[period].lineage_dict()})
-    if shares and shares.is_usable_numeric and shares.dec_val and shares.dec_val > 0:
-        for period, printed in p_nav.items():
-            if period in nw:
-                with localcontext() as ctx:
-                    ctx.prec = settings.DECIMAL_PRECISION
-                    comp = (nw[period].dec_val * ONE_CRORE) / shares.dec_val  # type: ignore[operator]
-                _emit(f"self_reconcile_nav_{period.lower()}", "(Net Worth INR Cr * 10^7) / pre-issue shares", "BASIS_FOR_OFFER_PRICE", period, "INR", comp, printed,
-                      {"net_worth": nw[period].lineage_dict(), "pre_issue_shares": shares.lineage_dict()})
-        for period, printed in p_eps.items():
-            if period in pat and re.fullmatch(r"FY\d{2}", period):
-                with localcontext() as ctx:
-                    ctx.prec = settings.DECIMAL_PRECISION
-                    comp = (pat[period].dec_val * ONE_CRORE) / shares.dec_val  # type: ignore[operator]
-                _emit(f"self_reconcile_eps_{period.lower()}", "(PAT INR Cr * 10^7) / pre-issue shares (weighted-average proxy)", "BASIS_FOR_OFFER_PRICE", period, "INR", comp, printed,
-                      {"pat": pat[period].lineage_dict(), "pre_issue_shares": shares.lineage_dict()})
+                comp = (pat[period].dec_val / equity.dec_val) * HUNDRED  # type: ignore[operator]
+            _emit(f"self_reconcile_ronw_{period.lower()}", f"(PAT / {equity.field_name}) * 100", "BASIS_FOR_OFFER_PRICE", period, "PERCENT", comp, printed,
+                  {"pat": pat[period].lineage_dict(), "equity": equity.lineage_dict()})
+    for name, printed_series, numerators, count_name in (
+        ("nav", p_nav, nw, "period_end_shares"), ("eps", p_eps, pat, "basic_eps_shares"),
+    ):
+        counts = _by_period(by_name, count_name)
+        for period, printed in printed_series.items():
+            if not re.fullmatch(r"FY\d{2,4}", period) or period not in numerators:
+                continue
+            count = counts.get(period)
+            if count is None and not counts:
+                count = shares
+            if not count or not count.is_usable_numeric or count.dec_val <= 0:
+                continue
+            numerator = numerators[period]
+            with localcontext() as ctx:
+                ctx.prec = settings.DECIMAL_PRECISION
+                comp = (numerator.dec_val * ONE_CRORE) / count.dec_val
+            _emit(f"self_reconcile_{name}_{period.lower()}", f"{numerator.field_name} * 10^7 / {count.field_name}",
+                  "BASIS_FOR_OFFER_PRICE" if counts else "PRE_ISSUE_PROXY", period, "INR", comp, printed,
+                  {"numerator": numerator.lineage_dict(), "shares": count.lineage_dict()})
     # P/E at cap: cap price / printed latest-FY EPS vs printed P/E
     pe_printed = _pick_single(by_name, "pe_ratio_at_cap_printed")
     cap_px = _pick_single(by_name, "price_band_cap")
     fy_eps = sorted((p for p in p_eps if re.fullmatch(r"FY\d{2}", p)))
-    if pe_printed and pe_printed.dec_val is not None and cap_px and cap_px.dec_val and fy_eps:
+    if (pe_printed and pe_printed.is_usable_numeric and cap_px and cap_px.is_usable_numeric and fy_eps
+            and pe_printed.period in {"IPO_OFFER", fy_eps[-1]}):
         eps_latest = p_eps[fy_eps[-1]]
         if eps_latest.dec_val and eps_latest.dec_val > 0:
             with localcontext() as ctx:
@@ -460,6 +520,54 @@ def reconcile_basis_for_offer_price(by_name: dict[str, list[EffectiveValue]]) ->
             _emit("self_reconcile_pe_cap", "price_band_cap / printed basic EPS (latest FY)", "BASIS_FOR_OFFER_PRICE", fy_eps[-1], "RATIO", comp, pe_printed,
                   {"price_band_cap": cap_px.lineage_dict(), "eps": eps_latest.lineage_dict()})
     return out
+
+
+def _sync_derived_requirements(
+    db: Session, deal_id: str, by_name: dict[str, list[EffectiveValue]], metrics: list[CalculatedMetric],
+) -> None:
+    """Recheck opt-in alternatives on every calculation, preserving raw lineage and reviewer decisions."""
+    successful = {
+        (m.metric_code, m.unit) for m in metrics
+        if m.exc_status == "OK" and not m.stub_flag and m.unrounded_dec_str is not None
+        and Decimal(m.unrounded_dec_str).is_finite()
+    }
+    for spec in get_field_catalog():
+        if not (spec.mandatory and spec.derived_metric):
+            continue
+        missing_status = "MISSING_CRITICAL" if spec.severity == "CRITICAL" else "MISSING_NON_CRITICAL"
+        for field in by_name.get(spec.name, []):
+            if field.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
+                continue
+            row = db.get(ExtractedField, field.field_id)
+            issues = db.scalars(select(ExceptionRecord).where(
+                ExceptionRecord.deal_id == deal_id,
+                ExceptionRecord.category == "MISSING_MANDATORY_FIELD",
+                ExceptionRecord.linked_entity_type == "FIELD",
+                ExceptionRecord.linked_entity_id == field.field_id,
+            )).all()
+            if (spec.derived_metric, spec.unit) in successful:
+                # Satisfied by a clean Decimal calculation: the field is DERIVED, not missing, on every
+                # screen and report (keeps "Missing Critical" equal to open critical exceptions).
+                if row is not None and row.val_status != "DERIVED":
+                    row.val_status = "DERIVED"
+                    row.confidence_basis = f"Not printed; satisfied by calculated metric {spec.derived_metric}."
+                for issue in issues:
+                    if issue.resolution_status == "OPEN":
+                        db.delete(issue)
+                continue
+            if row is not None and row.val_status == "DERIVED":
+                row.val_status = missing_status
+                row.confidence_basis = "No verified evidence found across active deal documents."
+            if not issues:
+                # An override can invalidate a previously successful calculation.
+                db.add(ExceptionRecord(
+                    exception_id=f"exc-{uuid4().hex[:10]}", deal_id=deal_id,
+                    category="MISSING_MANDATORY_FIELD",
+                    severity="CRITICAL" if spec.severity == "CRITICAL" else "LOW",
+                    linked_entity_type="FIELD", linked_entity_id=field.field_id,
+                    trigger_detail=f"{spec.name} missing and {spec.derived_metric} unavailable.",
+                    resolution_status="OPEN",
+                ))
 
 
 def compute_and_store_financial_metrics(
@@ -530,6 +638,18 @@ def compute_and_store_financial_metrics(
         )
     )
 
+    reserved = _pick_single(by_name, "employee_reserved_shares")
+    discount = _pick_single(by_name, "employee_discount_per_share")
+    if reserved and discount and reserved.is_usable_numeric and discount.is_usable_numeric:
+        gross = next(r for r in results if r["metric_code"] == "issue_size_cap_cr")
+        if gross["unrounded_dec_str"] is not None:
+            net = Decimal(gross["unrounded_dec_str"]) - reserved.dec_val * discount.dec_val / ONE_CRORE
+            results.append({**gross, "metric_code": "net_issue_size_cap_cr",
+                "formula": "Gross cap proceeds less full employee concession",
+                "input_lineage": {**gross["input_lineage"], "reserved": reserved.lineage_dict(), "discount": discount.lineage_dict()},
+                "unrounded_dec_str": str(net), "rounded_display_str": format_decimal_display(net, "INR_CRORE"),
+                "excel_cell": "01_Offer_Summary!C22"})
+
     # 2. Implied P/E Multiples (Floor & Cap) with non-positive EPS guard
     results.append(
         _guard_binary(
@@ -567,7 +687,7 @@ def compute_and_store_financial_metrics(
             post_shares,
             "PERCENT",
             "IPO_OFFER",
-            "07_Policy_Compliance!E9",
+            "01_Offer_Summary!C25",
             lambda offer, post: (offer / post) * HUNDRED,
             require_b_positive=True,
             formula_variant="OFFER_SHARES_PROXY_PENDING_LOCKIN_RULE",
@@ -638,9 +758,15 @@ def compute_and_store_financial_metrics(
     nw_fys = _pick_latest_fy_series(by_name, "net_worth")
     debt_fys = _pick_latest_fy_series(by_name, "total_debt")
 
-    if rev_fys and ebitda_fys:
+    latest = fiscal_window(by_name)[-1]
+
+    def paired(series, ref):
+        return next((e for e in series if e.period == ref.period and
+                     (e.acct_basis == ref.acct_basis or "NOT_APPLICABLE" in (e.acct_basis, ref.acct_basis))), None)
+
+    if rev_fys and ebitda_fys and rev_fys[-1].period == latest:
         latest_rev = rev_fys[-1]
-        latest_eb = next((e for e in ebitda_fys if e.period == latest_rev.period), ebitda_fys[-1])
+        latest_eb = paired(ebitda_fys, latest_rev)
         results.append(
             _guard_binary(
                 "ebitda_margin_latest_pct",
@@ -655,29 +781,45 @@ def compute_and_store_financial_metrics(
             )
         )
 
-    if rev_fys and pat_fys:
+    if rev_fys and pat_fys and rev_fys[-1].period == latest:
         latest_rev = rev_fys[-1]
-        latest_pat = next((p for p in pat_fys if p.period == latest_rev.period), pat_fys[-1])
-        results.append(
-            _guard_binary(
-                "pat_margin_latest_pct",
-                '=IF(OR(NOT(ISNUMBER(E7)),NOT(ISNUMBER(E9)),E7<=0),"N/A - Zero/Missing Rev",(E9/E7)*100)',
-                latest_pat,
-                latest_rev,
-                "PERCENT",
-                latest_rev.period,
-                "03_Restated_Financials!E14",
-                lambda pat, rev: (pat / rev) * HUNDRED,
-                require_b_positive=True,
-            )
-        )
+        latest_pat = paired(pat_fys, latest_rev)
+        income = paired(_pick_latest_fy_series(by_name, "total_income"), latest_rev)
+        results.append(_guard_binary(
+            "pat_margin_latest_pct", "PAT / total income * 100" if income else "PAT / revenue * 100",
+            latest_pat, income or latest_rev, "PERCENT", latest_rev.period,
+            "03_Restated_Financials!E14", lambda pat, base: pat / base * HUNDRED,
+            require_b_positive=True, formula_variant="TOTAL_INCOME" if income else "OPERATING_REVENUE",
+        ))
 
-    if pat_fys and nw_fys:
+    # Working template basis uses full-year earnings on the current pre-offer share count.
+    # Do not substitute this for reported basic EPS or annualise interim results.
+    if pat_fys and pat_fys[-1].period == latest and pre_shares and pre_shares.is_usable_numeric:
+        earnings = pat_fys[-1]
+        working = _guard_binary(
+            "pre_offer_eps", "Annual PAT * 10^7 / pre-offer shares",
+            earnings, pre_shares, "INR", latest, "02_Valuation_&_Peers!C15",
+            lambda profit, shares: profit * ONE_CRORE / shares,
+            require_b_positive=True, formula_variant="PRE_OFFER_CAPITAL",
+        )
+        results.append(working)
+        if working["unrounded_dec_str"] is not None and Decimal(working["unrounded_dec_str"]) > 0:
+            for label, price, cell in (("floor", floor_px, "C16"), ("cap", cap_px, "C17")):
+                if price and price.is_usable_numeric and price.dec_val > 0:
+                    pe = price.dec_val / Decimal(working["unrounded_dec_str"])
+                    results.append({**working, "metric_code": f"pre_offer_pe_{label}",
+                        "formula": f"{price.field_name} / pre-offer EPS", "unit": "RATIO",
+                        "input_lineage": {**working["input_lineage"], price.field_name: price.lineage_dict()},
+                        "excel_cell": f"02_Valuation_&_Peers!{cell}", "unrounded_dec_str": str(pe),
+                        "rounded_display_str": format_decimal_display(pe, "RATIO")})
+
+    if pat_fys and nw_fys and pat_fys[-1].period == latest:
         latest_pat = pat_fys[-1]
-        latest_nw = next((n for n in nw_fys if n.period == latest_pat.period), nw_fys[-1])
+        avg = paired(_pick_latest_fy_series(by_name, "average_equity"), latest_pat)
+        latest_nw = avg or paired(nw_fys, latest_pat)
         ronw_res = _guard_binary(
             "reconciled_ronw_pct",
-            '=IF(OR(NOT(ISNUMBER(E10)),NOT(ISNUMBER(E9)),E10<=0),"N/A - Non-positive Net Worth",(E9/E10)*100)',
+            f"PAT / {latest_nw.field_name if latest_nw else 'equity'} * 100",
             latest_pat,
             latest_nw,
             "PERCENT",
@@ -687,7 +829,7 @@ def compute_and_store_financial_metrics(
             require_b_positive=True,
             formula_variant="SELF_RECONCILIATION",
         )
-        extracted_ronw = _pick_single(by_name, "roe_ronw_pct")
+        extracted_ronw = paired(_pick_latest_fy_series(by_name, "roe_ronw_pct"), latest_pat)
         if ronw_res["exc_status"] == "OK" and extracted_ronw and extracted_ronw.is_usable_numeric:
             assert extracted_ronw.dec_val is not None
             comp_ronw = Decimal(ronw_res["unrounded_dec_str"])
@@ -697,9 +839,9 @@ def compute_and_store_financial_metrics(
 
     results.extend(reconcile_basis_for_offer_price(by_name))
 
-    if debt_fys and nw_fys:
+    if debt_fys and nw_fys and debt_fys[-1].period == latest:
         latest_debt = debt_fys[-1]
-        latest_nw = next((n for n in nw_fys if n.period == latest_debt.period), nw_fys[-1])
+        latest_nw = paired(nw_fys, latest_debt)
         results.append(
             _guard_binary(
                 "reconciled_debt_to_equity",
@@ -716,13 +858,9 @@ def compute_and_store_financial_metrics(
         )
 
     # YoY Revenue Growth (strict basis check: block Standalone vs Consolidated mix)
-    if len(rev_fys) >= 2:
+    if len(rev_fys) >= 2 and rev_fys[-1].period == latest and rev_fys[-2].period == fiscal_window(by_name)[-2]:
         prev_rev, curr_rev = rev_fys[-2], rev_fys[-1]
-        if (
-            prev_rev.acct_basis != curr_rev.acct_basis
-            and prev_rev.acct_basis != "NOT_APPLICABLE"
-            and curr_rev.acct_basis != "NOT_APPLICABLE"
-        ):
+        if prev_rev.acct_basis != curr_rev.acct_basis or prev_rev.acct_basis == "NOT_APPLICABLE":
             results.append(
                 {
                     "metric_code": f"revenue_yoy_growth_{curr_rev.period.lower()}_pct",
@@ -838,7 +976,7 @@ def compute_and_store_financial_metrics(
             )
 
         if prop_shares is not None and post_shares and post_shares.is_usable_numeric and post_shares.dec_val and post_shares.dec_val > 0:
-            existing_sh = parse_decimal_safe(exp_snap.existing_shares) if exp_snap else Decimal("0")
+            existing_sh = exposure_amount(exp_snap.existing_shares) if exp_snap else None
             if existing_sh is not None:
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
@@ -864,14 +1002,10 @@ def compute_and_store_financial_metrics(
                     }
                 )
 
-        if exp_snap and exp_snap.existing_exposure_cr and prop_allot_cr is not None:
-            ex_cr = parse_decimal_safe(exp_snap.existing_exposure_cr)
-            mv_cr = (
-                parse_decimal_safe(scenario.post_cutoff_mvmt_cr) or Decimal("0")
-                if scenario.post_cutoff_mvmt == "QUANTIFIED"
-                else Decimal("0")
-            )
-            if ex_cr is not None:
+        if exp_snap and prop_allot_cr is not None:
+            ex_cr = concentration_base(exp_snap)
+            mv_cr = exposure_movement(scenario)
+            if ex_cr is not None and mv_cr is not None:
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
                     total_exp = ex_cr + prop_allot_cr + mv_cr
@@ -945,5 +1079,6 @@ def compute_and_store_financial_metrics(
         )
         db.add(row)
         stored.append(row)
+    _sync_derived_requirements(db, deal.deal_id, by_name, stored)
     db.flush()
     return stored

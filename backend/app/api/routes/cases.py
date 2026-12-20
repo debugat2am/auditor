@@ -22,10 +22,9 @@ from app.db.models import (
 )
 from app.schemas.case import AuditEventSummary, CaseCreate, CaseDetail, CaseSummary
 from app.services.extractor import run_deal_extraction
-from app.services.financial_engine import compute_and_store_financial_metrics
 from app.services.page_indexer import DuplicateDocumentError, ingest_and_index_document
-from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
-from app.services.scenario_service import create_or_fork_scenario, get_latest_scenario
+from app.services.policy_engine import compute_clearance_summary
+from app.services.scenario_service import create_or_fork_scenario, get_latest_scenario, reassess_after_input_change
 from app.services.synthetic_bundle import generate_synthetic_demo_bundle
 from app.schemas.phase3 import ScenarioCreate
 
@@ -152,7 +151,7 @@ def create_case(payload: CaseCreate, db: Session = Depends(get_db)) -> Deal:
                 "is_synthetic_demo": deal.is_synthetic_demo,
             }
         ),
-        reason="Initial Phase 1 IPO appraisal deal creation",
+        reason="IPO appraisal case created",
         version_tag="v0.1",
     )
     db.add(audit)
@@ -236,6 +235,9 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
     )
     if fld_cnt == 0:
         run_deal_extraction(db, demo_deal, use_llm_if_configured=False, actor_id="synthetic_demo")
+        # Recalculate for the extraction first (records its post-recalculation exception count), then
+        # create the benchmark scenario, which recalculates again with the bid applied.
+        reassess_after_input_change(db, demo_deal)
         if get_latest_scenario(db, demo_deal.deal_id) is None:
             create_or_fork_scenario(
                 db,
@@ -249,10 +251,7 @@ def ensure_synthetic_demo_case(db: Session = Depends(get_db)) -> CaseDetail:
                     notes="Initial synthetic benchmark bid scenario (INR 5.00 Cr @ INR 220).",
                 ),
             )
-        else:
-            compute_and_store_financial_metrics(db, demo_deal, scenario=get_latest_scenario(db, demo_deal.deal_id))
-            evaluate_policy_compliance(db, demo_deal, scenario=get_latest_scenario(db, demo_deal.deal_id))
-            db.commit()
+        db.commit()
 
     return get_case(demo_deal.deal_id, db)
 

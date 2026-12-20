@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from app.schemas.common import UtcDateTime
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from app.services.config_loader import stop_loss_factor
@@ -56,9 +58,20 @@ class ScenarioCreate(BaseModel):
     observed_price_inr: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
     current_price_inr: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
     post_cutoff_mvmt: Literal["UNKNOWN", "CONFIRMED_ZERO", "QUANTIFIED"] = "UNKNOWN"
-    post_cutoff_mvmt_cr: str | None = None
+    post_cutoff_mvmt_cr: str | None = Field(default=None, max_length=64)
     author: str = Field(default="analyst_default", min_length=2, max_length=128)
     notes: str | None = None
+
+    @field_validator("lots_or_shares", "assumed_price_inr")
+    @classmethod
+    def validate_bid_number(cls, value: str) -> str:
+        raw = value.strip()
+        if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})?(?:\.[0-9]+)?", raw) or not raw:
+            raise ValueError("Enter a decimal number.")
+        number = Decimal(raw.replace(",", ""))
+        if number.adjusted() >= 15 or number.as_tuple().exponent < -8:
+            raise ValueError("Use up to 15 integer digits and eight decimal places.")
+        return format(number, "f")
 
     @field_validator("observed_price_inr", "current_price_inr", mode="before")
     @classmethod
@@ -68,7 +81,15 @@ class ScenarioCreate(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _unify_observed_price(self) -> "ScenarioCreate":
+    def _validate_scenario_inputs(self) -> "ScenarioCreate":
+        if self.post_cutoff_mvmt == "QUANTIFIED":
+            raw = (self.post_cutoff_mvmt_cr or "").strip()
+            sign = raw[:1] if raw.startswith(("+", "-")) else ""
+            try:
+                amount = self.validate_bid_number(raw[len(sign):])
+            except ValueError as exc:
+                raise ValueError("Enter the exposure change as a signed amount in crore, without units or %.") from exc
+            self.post_cutoff_mvmt_cr = ("-" if sign == "-" else "") + amount
         if self.observed_price_inr is None and self.current_price_inr is not None:
             self.observed_price_inr = self.current_price_inr
         return self
@@ -98,9 +119,9 @@ class ScenarioView(BaseModel):
     author: str
     status: str
     approved_by: str | None = None
-    approved_at: datetime | None = None
+    approved_at: UtcDateTime | None = None
     notes: str | None = None
-    created_at: datetime
+    created_at: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -136,7 +157,7 @@ class FieldOverrideView(BaseModel):
     normalized_revised_dec: str | None = None
     selected_src: str | None = None
     reason: str
-    created_at: datetime
+    created_at: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -169,14 +190,15 @@ class ReviewCommentView(BaseModel):
     target_type: str
     target_id: str
     comment_text: str
-    created_at: datetime
+    created_at: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class EvaluateRequest(BaseModel):
     scenario_id: str | None = None
-    strict_clause_verification: bool = False
+    # None keeps the case's stored strict-mode setting; True/False changes it for every later evaluation.
+    strict_clause_verification: bool | None = None
     actor_id: str = "analyst_default"
 
 
@@ -190,5 +212,6 @@ class Phase3EvaluationSummary(BaseModel):
     comments: list[ReviewCommentView] = Field(default_factory=list)
     overall_clearance_status: str
     clearance_blockers: list[str] = Field(default_factory=list)
+    strict_clause_verification: bool = False
     provisional_policy_notice: str
     llm_calls_made: int = 0

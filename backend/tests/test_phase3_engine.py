@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -170,6 +171,7 @@ def _seed_deal_and_fields(
         )
     add_f("lot_size_shares", "offer_structure", "50", "SHARES")
     add_f("eps_basic_or_diluted", "financials_kpis", eps, "INR")
+    add_f("rating_scope", "risks_governance", "Issuer long term", "TEXT")
     add_f("credit_rating_grade", "risks_governance", rating, "TEXT")
     add_f("roe_ronw_pct", "financials_kpis", "20.00", "PERCENT")
 
@@ -195,6 +197,12 @@ def _seed_deal_and_fields(
             deal_id=deal.deal_id,
             as_of_date=exp_date,
             sector_group_tag="SYNTHETIC_GROUP",
+            policy_inputs_json=json.dumps({
+                "eligible_float_shares": offer_shares, "industry_allotment_cr": existing_exp_cr,
+                "group_allotment_cr": existing_exp_cr, "subscription_segment": "MAINBOARD",
+                "previous_audited_net_worth_cr": "100", "application_cr": "15",
+                "outstanding_subscriptions_cr": "0",
+            }),
             existing_shares=existing_shares,
             existing_exposure_cr=existing_exp_cr,
             issuer_limit_cr="20.00",
@@ -260,11 +268,11 @@ def test_decimal_precision_div0_negative_eps_and_cross_basis_guards(
 
 
 def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             with session_factory() as db:
                 # Seed the submitted Phase 3 proposal Worked Example: MCap = 25 Cr * 100 = 2,500 Cr (>= 2,000 PASS);
                 # Group Cap: existing 42 Cr + bid 10 Cr = 52 Cr (> 50 FAIL);
@@ -304,23 +312,23 @@ def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
             assert by_rule["PC-03"]["status_4state"] == "FAIL"          # Loss in FY25
             assert by_rule["PC-04"]["status_4state"] == "PASS"          # 16% >= 10%
             assert by_rule["PC-05"]["status_4state"] == "PASS"          # 0.40% < 1%
-            assert "PROPOSED LOGIC" in by_rule["PC-05"]["explanation"]
+            assert "strictly <" in by_rule["PC-05"]["explanation"]
             assert by_rule["PC-06"]["status_4state"] == "FAIL"          # 42 + 10 = 52 > 50 (HR -2.00 Cr)
             assert "-2.00" in (by_rule["PC-06"]["headroom"] or "")
-            assert by_rule["PC-07"]["status_4state"] == "MANUAL_REVIEW"  # Unverified PC-07
-            assert by_rule["PC-08"]["status_4state"] == "FAIL"       # Issuer cap 20 < 42 + 10 = 52
+            assert by_rule["PC-07"]["status_4state"] == "CONDITIONAL"  # Verified post-listing rule
+            assert by_rule["PC-08"]["status_4state"] == "FAIL"       # Subscription 15 > 10% of 100
 
-            # Verify strict_clause_verification=True holds provisional PASS (PC-04, PC-05) in MANUAL_REVIEW!
+            # Verified rules remain effective under strict verification.
             strict_resp = client.post(
                 f"/api/cases/{deal_id}/evaluate",
                 json={"strict_clause_verification": True},
             )
             assert strict_resp.status_code == 200
             s_rules = {t["rule_id"]: t for t in strict_resp.json()["compliance_tests"]}
-            assert s_rules["PC-04"]["status_4state"] == "MANUAL_REVIEW"
-            assert s_rules["PC-05"]["status_4state"] == "MANUAL_REVIEW"
+            assert s_rules["PC-04"]["status_4state"] == "PASS"
+            assert s_rules["PC-05"]["status_4state"] == "PASS"
 
-            # Verify PC-07 clause -> transitions from MANUAL_REVIEW strictly to CONDITIONAL!
+            # Updating the PC-07 reference keeps the post-listing condition.
             vr = client.patch(
                 f"/api/config/policy-rules/PC-07/verify?deal_id={deal_id}",
                 json={
@@ -355,11 +363,11 @@ def test_policy_gates_4states_boundaries_and_provisional_strict_mode(
 
 
 def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
 ) -> None:
     app, eng, session_factory = _make_isolated_env(tmp_path, monkeypatch)
     try:
-        with TestClient(app) as client:
+        with TestClient(app, headers=reviewer_headers) as client:
             with session_factory() as db:
                 deal, f_map = _seed_deal_and_fields(
                     db,
@@ -419,8 +427,8 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
                     "revised_unit": "INR",
                     "selected_src": "EXCHANGE_NSE_BSE:cap_notice.pdf (p.1)",
                     "reason": "Confirmed cap price Rs. 102 after inspecting NSE notice crop.",
-                    "reviewer_id": "reviewer_test",
-                    "reviewer_role": "REVIEWER",
+                    "reviewer_id": "untrusted_name",
+                    "reviewer_role": "AUDITOR",
                 },
             )
             assert ov_resp.status_code == 201
@@ -430,6 +438,7 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
             assert ov["original_value"] == "100"
             assert ov["revised_value"] == "102"
             assert ov["user_id"] == "reviewer_test"
+            assert ov["reviewer_role"] == "REVIEWER"
 
             # Verify original `ExtractedField` citation and raw_value remain preserved untouched!
             with session_factory() as db:
@@ -454,8 +463,15 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
                     "acknowledge_provisional_rules": False,
                 },
             )
-            assert app_resp.status_code == 200
-            assert app_resp.json()["active_scenario"]["status"] == "APPROVED"
+            assert app_resp.status_code == 409
+            assert "PC-09" in str(app_resp.json()["detail"]["blockers"])
+            # Model an approval from an older pack to exercise the immutable fork path.
+            from app.db.models import InvestmentScenario
+            with session_factory() as db:
+                prior = db.get(InvestmentScenario, v1_id)
+                prior.status = "APPROVED"
+                prior.approved_by = "reviewer_test"
+                db.commit()
 
             # Step 4: Fork Scenario v2 AFTER v1 approval (`₹12 Cr` bid -> breaches ₹50 Cr group cap: 42 + 12 = 54)
             fork_resp = client.post(
@@ -488,7 +504,7 @@ def test_scenario_forking_preserves_approved_and_overrides_preserve_citations(
             # Step 5: Verify full immutable audit trail entries exist
             audit_rows = client.get(f"/api/cases/{deal_id}/audit-events").json()
             action_types = {a["action_type"] for a in audit_rows}
-            assert {"FIELD_OVERRIDDEN", "SCENARIO_CREATED", "SCENARIO_APPROVED", "SCENARIO_FORKED_FROM_APPROVED"}.issubset(action_types)
+            assert {"FIELD_OVERRIDDEN", "SCENARIO_CREATED", "SCENARIO_FORKED_FROM_APPROVED"}.issubset(action_types)
     finally:
         eng.dispose()
 
@@ -524,7 +540,8 @@ def test_proposal_ticket_revision_and_verified_stop_loss(tmp_path, monkeypatch):
             assert "-2.00" in first["PC-06"]["headroom"]
             assert first["PC-07"]["status_4state"] == "CONDITIONAL"
             assert first["PC-08"]["status_4state"] == "FAIL"
-            assert first["PC-09"]["status_4state"] == first["PC-10"]["status_4state"] == "PASS"
+            assert first["PC-09"]["status_4state"] == "MANUAL_REVIEW"
+            assert first["PC-10"]["status_4state"] == "PASS"
             second = bid("6", "92")
             assert second["PC-06"]["status_4state"] == "PASS"
             assert second["PC-07"]["status_4state"] == "FAIL"
@@ -616,13 +633,13 @@ def test_exposure_limits_split_into_pc08_pc09_pc10(tmp_path: Path, monkeypatch: 
                     assert db.get(PolicyRule, rid) is not None
                 deal, _ = _seed_deal_and_fields(db, existing_exp_cr="10.00")  # limits: issuer 20, annual 100, overall 500
                 deal_id = deal.deal_id
-            # 10 existing + 15 proposed = 25 -> breaches issuer (20) only
+            # Subscription 15 exceeds single limit 10 and equals aggregate limit 15
             out = _post_scenario(client, deal_id, "15.00")
             rules = {t["rule_id"]: t for t in out["compliance_tests"]}
             assert "PC-08_10" not in rules
             assert rules["PC-08"]["status_4state"] == "FAIL"
             assert "-5.00" in rules["PC-08"]["headroom"]
-            assert rules["PC-09"]["status_4state"] == "PASS"
+            assert rules["PC-09"]["status_4state"] == "MANUAL_REVIEW"
             assert rules["PC-10"]["status_4state"] == "PASS"
     finally:
         eng.dispose()
@@ -667,5 +684,67 @@ def test_pc07_stop_loss_breach_fails_and_creates_linked_exception(
                 assert db.query(ExceptionRecord).filter(
                     ExceptionRecord.deal_id == deal_id, ExceptionRecord.linked_entity_id == "PC-07"
                 ).count() == 1
+    finally:
+        eng.dispose()
+
+
+def test_bid_quantities_and_review_authority(tmp_path, monkeypatch, reviewer_headers):
+    app, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with sessions() as db:
+            deal, _ = _seed_deal_and_fields(db)
+            base = f"/api/cases/{deal.deal_id}"
+        with TestClient(app) as client:
+            for method, path in [
+                ("POST", base + "/comments"), ("POST", base + "/overrides"),
+                ("POST", base + "/exceptions/missing/resolve"), ("POST", base + "/scenarios/missing/approve"),
+                ("PATCH", "/api/config/policy-rules/PC-01/verify"),
+            ]:
+                assert client.request(method, path, json={}).status_code == 401
+            body = {"target_id": "case", "comment_text": "Confirmed quote", "user_id": "someone_else"}
+            assert client.post(base + "/comments", json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
+            result = client.post(base + "/comments", json=body, headers=reviewer_headers)
+            assert result.status_code == 201 and result.json()["user_id"] == "reviewer_test"
+            for mode, value in [("SHARES", "1.5"), ("LOTS", "0.5"), ("ALLOTMENT_CR", "0.000019")]:
+                response = client.post(base + "/scenarios", json={
+                    "input_mode": mode, "lots_or_shares": value, "assumed_price_inr": "200",
+                })
+                assert response.status_code == 400
+            result = client.post(base + "/scenarios", json={
+                "input_mode": "ALLOTMENT_CR", "lots_or_shares": "0.00002", "assumed_price_inr": "200",
+            })
+            assert result.status_code == 201
+            active = result.json()["active_scenario"]
+            assert active["scenario_ver"] == 1 and active["proposed_shares_calc"] == "1"
+            assert active["proposed_allotment_cr"] == "0.00002"
+            monkeypatch.setattr(settings, "REVIEWER_TOKEN_HASHES", {})
+            assert client.post(base + "/comments", json=body, headers=reviewer_headers).status_code == 503
+    finally:
+        eng.dispose()
+
+
+def test_exposure_change_must_be_explicit_and_audited(tmp_path, monkeypatch):
+    app, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with sessions() as db:
+            deal, _ = _seed_deal_and_fields(db, existing_exp_cr="42")
+            url = f"/api/cases/{deal.deal_id}/scenarios"
+        with TestClient(app) as client:
+            bid = {"input_mode": "ALLOTMENT_CR", "lots_or_shares": "6", "assumed_price_inr": "100"}
+            for invalid in ("3%", "1 to 5", "1,2", "3.1.2", "", None):
+                response = client.post(url, json={**bid, "post_cutoff_mvmt": "QUANTIFIED",
+                                                  "post_cutoff_mvmt_cr": invalid})
+                assert response.status_code == 422, invalid
+            first = client.post(url, json=bid).json()
+            assert first["active_scenario"]["scenario_ver"] == 1
+            assert next(t for t in first["compliance_tests"] if t["rule_id"] == "PC-06")["status_4state"] == "MANUAL_REVIEW"
+            for amount, expected in [("+3", "FAIL"), ("-1.25", "PASS")]:
+                result = client.post(url, json={**bid, "post_cutoff_mvmt": "QUANTIFIED",
+                                                "post_cutoff_mvmt_cr": amount}).json()
+                assert next(t for t in result["compliance_tests"] if t["rule_id"] == "PC-06")["status_4state"] == expected
+            with sessions() as db:
+                event = db.query(AuditEvent).filter_by(action_type="SCENARIO_CREATED", version_tag="v3.0").one()
+                assert json.loads(event.before_json)["prev_status"] == "ACTIVE"
+                assert json.loads(event.after_json)["post_cutoff_mvmt_cr"] == "-1.25"
     finally:
         eng.dispose()

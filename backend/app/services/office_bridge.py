@@ -299,3 +299,11 @@ def probe_office_backend(preferred: str = "auto") -> dict[str, Any]:
         "com": com_info,
         "libreoffice": lo_info,
     }
+
+
+def office_backend_label(name: str) -> str:
+    """Human label for the Office engine actually used (audit reasons must not claim COM on Linux)."""
+    return {
+        "com": "Microsoft Office (Windows COM)",
+        "libreoffice": "LibreOffice (headless)",
+    }.get(name, "No Office engine available")

@@ -295,7 +295,7 @@ def create_citation_crop(
     try:
         with Image.open(page_png_path) as img:
             w, h = img.size
-            crop_box = (0, 0, w, min(h, max(450, int(h * 0.65))))
+            crop_box = (0, 0, w, max(1, int(h * 0.65)))
             cropped = img.crop(crop_box)
             cropped.save(crop_abs, format="PNG")
             bbox_dict = {"x0": 0.0, "y0": 0.0, "x1": float(w), "y1": float(crop_box[3])}

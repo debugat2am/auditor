@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from app.schemas.common import UtcDateTime
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -26,7 +27,7 @@ class DocumentSummary(BaseModel):
     ocr_pages_count: int = 0
     digital_pages_count: int = 0
     retrieval_ts: str | None = None
-    ingest_ts: datetime
+    ingest_ts: UtcDateTime
 
     model_config = ConfigDict(from_attributes=True)
 

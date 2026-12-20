@@ -1,167 +1,154 @@
 import { StatusPill } from "./StatusPill";
-import { Fragment, useState, type FormEvent } from "react";
-import { ChevronDown, ChevronRight, Play, ShieldAlert, ShieldCheck } from "lucide-react";
+import { LineageTable } from "./LineageTable";
+import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { ChevronDown, ChevronRight, RefreshCw, ShieldCheck } from "lucide-react";
 import { apiClient } from "../api/client";
+import { humanLabel } from "../lib/labels";
+import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
 import type { Phase3EvaluationSummary } from "../types/auditor";
 
 interface PolicyReviewViewProps {
+  readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
   onReloadAll: () => Promise<void>;
 }
 
-export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewViewProps) {
-  const [strictVerify, setStrictVerify] = useState(false);
+export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: PolicyReviewViewProps) {
+  // Strict mode is stored on the case, so exports and approvals evaluate the same way as this view.
+  const [strictVerify, setStrictVerify] = useState(summary?.strict_clause_verification ?? false);
+  useEffect(() => setStrictVerify(summary?.strict_clause_verification ?? false), [summary?.strict_clause_verification]);
   const [verifyRuleId, setVerifyRuleId] = useState<string | null>(null);
   const [verifyClauseRef, setVerifyClauseRef] = useState("");
   const [verifyReason, setVerifyReason] = useState("");
-  const [reviewerId, setReviewerId] = useState("reviewer_default");
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
-
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [runStatus, setRunStatus] = useState<InlineState>(IDLE);
+  const [verifyStatus, setVerifyStatus] = useState<InlineState>(IDLE);
+  const reviewer = useReviewer();
+  const reviewBlock = reviewerBlockReason(reviewer, readOnly);
 
   const tests = summary?.compliance_tests ?? [];
   const preIcTests = tests.filter((t) => t.lifecycle_stage === "PRE_IC");
   const postListingTests = tests.filter((t) => t.lifecycle_stage !== "PRE_IC");
   const clearance = summary?.overall_clearance_status ?? "NOT_EVALUATED";
   const blockers = summary?.clearance_blockers ?? [];
+  const provisionalCount = tests.filter((t) => t.is_provisional_rule).length;
 
   const handleRunPolicy = async (nextStrict?: boolean) => {
-    setBusy(true);
-    setMsg(null);
-    setErr(null);
+    setRunStatus({ kind: "busy", text: "Re-running policy checks…" });
     try {
       const flag = nextStrict ?? strictVerify;
-      await apiClient.evaluatePhase3(dealId, flag);
-      setMsg(
-        `Deterministic Policy Engine completed (strict_clause_verification=${String(flag)}, 0 LLM calls).`
-      );
+      await apiClient.evaluatePhase3(dealId, nextStrict);
+      setRunStatus({ kind: "ok", text: `Policy checks re-run${flag ? " in strict mode" : ""}. No AI involved.` });
       await onReloadAll();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Policy evaluation failed.");
-    } finally {
-      setBusy(false);
+      setRunStatus({ kind: "error", text: errorText(e, "Policy evaluation failed.") });
     }
   };
 
   const handleVerifySubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (!verifyRuleId || verifyClauseRef.trim().length < 2 || verifyReason.trim().length < 3) {
-      setErr("Provide an exact verified Policy clause reference and rationale (at least 3 chars).");
+      setVerifyStatus({ kind: "error", text: "Enter the exact clause reference and a rationale (at least 3 characters)." });
       return;
     }
-    setBusy(true);
-    setMsg(null);
-    setErr(null);
+    if (reviewBlock) {
+      setVerifyStatus({ kind: "error", text: reviewBlock });
+      return;
+    }
+    setVerifyStatus({ kind: "busy", text: "Recording verification…" });
     try {
       await apiClient.verifyPolicyRule(
         verifyRuleId,
-        {
-          verified: true,
-          clause_ref: verifyClauseRef.trim(),
-          reviewer_id: reviewerId.trim() || "reviewer_default",
-          reason: verifyReason.trim(),
-        },
+        { verified: true, clause_ref: verifyClauseRef.trim(), reason: verifyReason.trim() },
         dealId
       );
-      await apiClient.evaluatePhase3(dealId, strictVerify);
-      setMsg(`Rule ${verifyRuleId} verified against clause '${verifyClauseRef.trim()}' and re-evaluated.`);
+      await apiClient.evaluatePhase3(dealId);
+      setVerifyStatus({ kind: "ok", text: `${verifyRuleId} verified against “${verifyClauseRef.trim()}” and re-evaluated.` });
       setVerifyRuleId(null);
       setVerifyClauseRef("");
       setVerifyReason("");
       await onReloadAll();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to verify policy clause.");
-    } finally {
-      setBusy(false);
+    } catch (err) {
+      setVerifyStatus({ kind: "error", text: errorText(err, "Could not record the verification.") });
     }
   };
 
   return (
     <div>
-      <div className="banner banner-critical">
-        <ShieldAlert size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
-        <strong>Verified Rules vs. Provisional Assumptions:</strong>{" "}
-        {summary?.provisional_policy_notice ??
-          "All PC-01 to PC-10 checks evaluate deterministically from configurable rules. Any rule without Day-1 Investment Policy verification stays marked PROVISIONAL and blocks final IC clearance. AUditor never makes or executes investment decisions."}
+      <div className="strip" role="note">
+        <span>
+          {summary?.provisional_policy_notice ??
+            "Checks PC-01 to PC-10 run deterministically from the configured rule pack. A rule without verified policy text stays provisional and blocks IC clearance. AUditor never makes the investment decision."}
+        </span>
       </div>
-
-      {msg && <div className="banner">{msg}</div>}
-      {err && <div className="banner banner-critical">{err}</div>}
 
       <div className="grid-3">
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <span className="card-title">Overall IC Policy Gate</span>
+            <span className="card-title">IC policy gate</span>
             <ShieldCheck size={15} />
           </div>
-          <div className="stat-value" style={{ fontSize: 15 }}>
-            <span
-              className={`pill ${
-                clearance.startsWith("READY")
-                  ? "pill-dark"
-                  : clearance.includes("FAIL") || clearance.includes("BLOCKED")
-                    ? "pill-err"
-                    : "pill-warn"
-              }`}
-            >
-              {clearance}
-            </span>
+          <div className="stat-value" style={{ fontSize: "0.9375rem" }}>
+            <StatusPill code={clearance} />
           </div>
           <div className="stat-detail">
-            Active Blockers: <strong className="mono">{blockers.length}</strong> · Provisional Rules:{" "}
-            <strong className="mono">{tests.filter((t) => t.is_provisional_rule).length}</strong>
+            Blocking conditions: <strong className="mono">{blockers.length}</strong> · Rules pending verification:{" "}
+            <strong className="mono">{provisionalCount}</strong>
           </div>
         </div>
 
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <span className="card-title">Stage A / Stage B Separation</span>
+            <span className="card-title">Stages</span>
           </div>
-          <div className="stat-value mono" style={{ fontSize: 16 }}>
-            {preIcTests.length} Pre-IC · {postListingTests.length} Post-Listing
+          <div className="stat-value" style={{ fontSize: "1rem" }}>
+            {preIcTests.length} pre-IC · {postListingTests.length} post-listing
           </div>
           <div className="stat-detail">
-            Pre-IC checks (PC-01..PC-06, PC-08..PC-10) execute cleanly separate from Stage B stop-loss monitoring (PC-07).
+            Pre-IC checks gate approval; the post-listing stop-loss (PC-07) is monitored after allotment.
           </div>
         </div>
 
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <span className="card-title">Policy Evaluation Mode</span>
+            <span className="card-title">Evaluation</span>
           </div>
-          <label className="checkbox-row" style={{ marginBottom: 10, fontSize: 12 }}>
+          <label className="checkbox-row" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
             <input
               type="checkbox"
               checked={strictVerify}
+              disabled={readOnly || tests.length === 0}
               onChange={(e) => {
                 setStrictVerify(e.target.checked);
                 void handleRunPolicy(e.target.checked);
               }}
             />
-            <span>Force unverified passing checks into MANUAL_REVIEW</span>
+            <span>Strict mode: treat passes on unverified clauses as manual review</span>
           </label>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn"
             onClick={() => void handleRunPolicy()}
-            disabled={busy}
+            disabled={readOnly || runStatus.kind === "busy" || tests.length === 0}
+            title={tests.length === 0 ? "Run extraction first; checks run automatically after it" : undefined}
           >
-            <Play size={14} />
-            <span>{busy ? "Evaluating..." : "Run Policy Compliance Engine"}</span>
+            <RefreshCw size={14} />
+            <span>Re-run policy checks</span>
           </button>
+          <InlineStatus state={runStatus} />
         </div>
       </div>
 
       {blockers.length > 0 && (
         <div className="card">
           <div className="card-header">
-            <h2 className="card-title">Approval Blockers Requiring Resolution ({blockers.length})</h2>
-            <span className="pill pill-err">AUTO-BLOCKED</span>
+            <h2 className="card-title">What blocks IC approval ({blockers.length})</h2>
+            <StatusPill code="BLOCKED" label="Approval blocked" />
           </div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>
+          <ul className="plain-list">
             {blockers.map((b, i) => (
               <li key={i}>{b}</li>
             ))}
@@ -170,139 +157,128 @@ export function PolicyReviewView({ dealId, summary, onReloadAll }: PolicyReviewV
       )}
 
       {verifyRuleId && (
-        <div className="card" style={{ borderColor: "#09090b" }}>
+        <div className="card card-focus">
           <div className="card-header">
-            <h2 className="card-title">Human Clause Verification for {verifyRuleId} (Requires Day-1 Policy Evidence)</h2>
+            <h2 className="card-title">Verify the policy clause for {verifyRuleId}</h2>
           </div>
           <form onSubmit={handleVerifySubmit}>
             <div className="form-grid" style={{ gap: 10 }}>
-              <input
-                className="input mono"
-                value={verifyClauseRef}
-                onChange={(e) => setVerifyClauseRef(e.target.value)}
-                placeholder="Exact Clause Ref & Page (e.g., Eq Policy Sec 4.2 p.6)"
-                required
-              />
-              <input
-                className="input mono"
-                value={reviewerId}
-                onChange={(e) => setReviewerId(e.target.value)}
-                placeholder="Reviewer ID"
-                required
-              />
-              <input
-                className="input full"
-                style={{ gridColumn: "1 / -1" }}
-                value={verifyReason}
-                onChange={(e) => setVerifyReason(e.target.value)}
-                placeholder="Verification Rationale confirming exact scanned Investment Policy text *"
-                required
-              />
+              <label className="form-field">
+                <span className="form-label">Clause reference and page *</span>
+                <input
+                  className="input mono"
+                  value={verifyClauseRef}
+                  onChange={(e) => setVerifyClauseRef(e.target.value)}
+                  placeholder="e.g. Equity policy §4.2, p.6"
+                  required
+                />
+              </label>
+              <label className="form-field full">
+                <span className="form-label">Rationale *</span>
+                <input
+                  className="input"
+                  value={verifyReason}
+                  onChange={(e) => setVerifyReason(e.target.value)}
+                  placeholder="What you checked in the investment policy text"
+                  required
+                />
+              </label>
             </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
-                Record Verified Clause
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary" disabled={readOnly || verifyStatus.kind === "busy"} title={reviewBlock ?? undefined}>
+                Record verification
               </button>
-              <button type="button" className="btn" onClick={() => setVerifyRuleId(null)}>
+              <button type="button" className="btn" onClick={() => { setVerifyRuleId(null); setVerifyStatus(IDLE); }}>
                 Cancel
               </button>
             </div>
+            <InlineStatus state={verifyStatus} />
           </form>
         </div>
       )}
 
       <div className="card">
         <div className="card-header">
-          <h2 className="card-title">Policy Compliance Matrix (Stage A Pre-IC &amp; Stage B Post-Listing)</h2>
-          <span className="pill">PASS · FAIL · CONDITIONAL · MANUAL_REVIEW · BLOCKED</span>
+          <h2 className="card-title">Policy compliance matrix</h2>
         </div>
         {tests.length === 0 ? (
           <div className="banner" style={{ marginBottom: 0 }}>
-            Policy compliance has not been evaluated yet. Click <strong>Run Policy Compliance Engine</strong> above.
+            Policy checks have not run for this case yet. They run automatically after cited extraction (step 03).
           </div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Rule &amp; Stage</th>
-                  <th>Rule Governance</th>
-                  <th>Threshold</th>
-                  <th>Actual &amp; Headroom</th>
-                  <th>Status</th>
-                  <th>Explanation &amp; Audit Note</th>
+                  <th>Rule</th>
+                  <th>Requirement</th>
+                  <th>Actual</th>
+                  <th>Verdict</th>
+                  <th>Why</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {tests.map((t) => {
                   const isOpen = expandedRuleId === t.test_id;
+                  const shownStatus = t.status_4state === "PASS" && t.auto_blocked_flag ? "MANUAL_REVIEW" : t.status_4state;
                   return (
                     <Fragment key={t.test_id}>
                       <tr>
                         <td>
                           <strong className="mono">{t.rule_id}</strong>
-                          <div style={{ fontSize: 11, color: "#52525b" }}>{t.lifecycle_stage}</div>
+                          <div className="subtle-id">{humanLabel(t.lifecycle_stage)}</div>
+                          <div className="subtle-id">{t.is_provisional_rule ? "Clause pending verification" : `Verified · ${t.policy_clause}`}</div>
                         </td>
-                        <td style={{ fontSize: 12 }}>
-                          <span className={`pill ${t.is_provisional_rule ? "pill-warn" : "pill-dark"}`}>
-                            {t.is_provisional_rule ? "PROVISIONAL ASSUMPTION" : "VERIFIED POLICY"}
-                          </span>
-                          <div className="mono" style={{ marginTop: 4, fontSize: 11 }}>
-                            {t.policy_clause}
-                          </div>
+                        <td style={{ fontSize: "0.75rem" }}>
+                          {t.rule_name && <div><strong>{t.rule_name}</strong></div>}
+                          <span className="mono">{t.threshold}</span>
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
-                          {t.threshold}
-                        </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono" style={{ fontSize: "0.75rem" }}>
                           <strong>{t.actual_val ?? "—"}</strong>
-                          {t.headroom && <div style={{ color: "#52525b" }}>HR: {t.headroom}</div>}
+                          {t.headroom && <div className="subtle-id">Headroom: {t.headroom}</div>}
                         </td>
                         <td>
-                          <StatusPill code={t.status_4state === "PASS" && t.auto_blocked_flag ? "MANUAL_REVIEW" : t.status_4state} />
-                          {t.auto_blocked_flag && (
-                            <div className="mono" style={{ fontSize: 10, marginTop: 3, fontWeight: 700 }}>
-                              BLOCKED FOR APPROVAL
-                            </div>
-                          )}
+                          <StatusPill code={shownStatus} />
+                          {t.auto_blocked_flag && <div className="subtle-id">Blocks approval</div>}
                         </td>
-                        <td style={{ fontSize: 12 }}>{t.explanation}</td>
+                        <td style={{ fontSize: "0.75rem" }}>{t.explanation}</td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                          <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                          <div className="row-gap" style={{ justifyContent: "flex-end" }}>
                             <button
                               type="button"
-                              className="btn"
+                              className="btn btn-sm"
+                              aria-expanded={isOpen}
                               onClick={() => setExpandedRuleId(isOpen ? null : t.test_id)}
                             >
                               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                               <span>Inputs</span>
                             </button>
-                            {t.is_provisional_rule && (
+                            {t.is_provisional_rule && t.rule_id !== "PC-09" && !t.policy_clause.startsWith("vii,") && !readOnly && (
                               <button
                                 type="button"
-                                className="btn"
+                                className="btn btn-sm"
+                                title={reviewBlock ?? "Record the verified policy clause for this rule"}
                                 onClick={() => {
                                   setVerifyRuleId(t.rule_id);
                                   setVerifyClauseRef("");
                                   setVerifyReason("");
+                                  setVerifyStatus(IDLE);
                                 }}
                               >
-                                Verify
+                                Verify clause
                               </button>
                             )}
                           </div>
                         </td>
                       </tr>
                       {isOpen && (
-                        <tr>
-                          <td colSpan={7} style={{ background: "#f8fafc", padding: 12 }}>
+                        <tr className="detail-row">
+                          <td colSpan={6}>
                             <div className="form-label" style={{ marginBottom: 6 }}>
-                              Input Lineage for {t.rule_id}
+                              Inputs used for {t.rule_id}
                             </div>
-                            <pre className="quote-box" style={{ margin: 0, maxHeight: 220, overflowY: "auto" }}>
-                              {JSON.stringify(t.inputs_lineage, null, 2)}
-                            </pre>
+                            <LineageTable data={t.inputs_lineage} />
                           </td>
                         </tr>
                       )}

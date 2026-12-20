@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests (Python 3.12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PYTHONUNBUFFERED: "1"
+      # Offline extraction only: CI has no LLM keys and must not call external APIs.
+      LLM_PROVIDER: offline
+      # Headless recalculation and DOCX->PDF on Linux (per CLAUDE.md and backend/Dockerfile).
+      OFFICE_BACKEND: libreoffice
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same system packages as backend/Dockerfile: LibreOffice for the IC Note / workbook
+      # export tests, Tesseract and the OpenMP/GL libraries that ONNX and RapidOCR load.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-calc \
+            libreoffice-writer \
+            fonts-liberation \
+            fonts-dejavu-core \
+            tesseract-ocr \
+            libgomp1 \
+            libgl1 \
+            libglib2.0-0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run pytest
+        run: python -m pytest -q
+
+  frontend:
+    name: Frontend tests and build (Node 22)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Called directly rather than via `npm test`: main has no test script yet
+      # (PR #4 adds one with this same command).
+      - name: Run node tests
+        run: node --test tests/*.test.mjs
+
+      - name: Type-check and build
+        run: npm run build

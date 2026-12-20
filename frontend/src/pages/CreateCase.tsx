@@ -13,7 +13,7 @@ export function CreateCase({ onCancel, onSubmit }: CreateCaseProps) {
   const [offerType, setOfferType] = useState<"FRESH" | "OFS" | "MIXED" | "UNKNOWN">("UNKNOWN");
   const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [preparedBy, setPreparedBy] = useState("analyst_default");
-  const [isSyntheticDemo, setIsSyntheticDemo] = useState(true);
+  const [isSyntheticDemo, setIsSyntheticDemo] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,7 +58,7 @@ export function CreateCase({ onCancel, onSubmit }: CreateCaseProps) {
 
       <div className="card" style={{ maxWidth: 760 }}>
         <div className="banner">
-          <strong>Governance Notice:</strong> Do not enter fabricated production Tonbo metrics. Mark test or evaluation runs clearly as synthetic demo cases until verified source filings are uploaded in Phase 2.
+          Use the issuer name and appraisal date from the source documents. Choose a synthetic case only for generated demo data.
         </div>
 
         {error && (
@@ -78,7 +78,7 @@ export function CreateCase({ onCancel, onSubmit }: CreateCaseProps) {
                 className="input"
                 type="text"
                 required
-                placeholder="e.g., Synthetic Demo Issuer Ltd (or Tonbo Imaging Ltd once verified RHP is uploaded)"
+                placeholder="Issuer name as filed"
                 value={issuerName}
                 onChange={(e) => setIssuerName(e.target.value)}
               />
@@ -153,7 +153,7 @@ export function CreateCase({ onCancel, onSubmit }: CreateCaseProps) {
                   onChange={(e) => setIsSyntheticDemo(e.target.checked)}
                 />
                 <span>
-                  Tag this workspace as a <strong>Synthetic / Test Demo Case</strong> (mandatory whenever real bank exposure sheets or complete RHP filings are absent)
+                  Use a <strong>synthetic demo case</strong> for generated test documents only.
                 </span>
               </label>
             </div>

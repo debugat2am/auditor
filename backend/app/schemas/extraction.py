@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from app.schemas.common import UtcDateTime
 from pydantic import BaseModel, Field
 
 
@@ -50,6 +51,8 @@ class ExtractedFieldView(BaseModel):
     override_unit: str | None = None
     override_by: str | None = None
     override_reason: str | None = None
+    # Same-value readings from other pages or bases (document, page, quote, basis); evidence only.
+    corroborating_sources: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ExceptionView(BaseModel):
@@ -89,7 +92,7 @@ class ExtractionRunResponse(BaseModel):
     model_name: str
     temperature: float
     duration_ms: int
-    run_ts: datetime
+    run_ts: UtcDateTime
     docs_scanned: int
     local_only_isolated_docs: list[str]
     coverage: CoverageSummary

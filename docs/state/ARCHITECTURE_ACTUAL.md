@@ -1,5 +1,11 @@
 # Architecture in use
 
+**14 Dec 2026 · `2b2a28f`** · [Current results and policy rules](PROGRESS.md) · [Evaluation](EVAL_SCORECARD.md)
+
+The disclosure parser tracks numbered entries within each filing. Excel and Word retain separate entries and page citations. The offline mandatory scorer requires a review for every mandatory field and reports unsupported predictions separately.
+
+## Historical snapshot
+
 13 Dec 2026 · `0de8d6d` (adds `PUBLIC_DEMO_MODE` on top of tested base `eca53eb`) · [Run and branch](PROGRESS.md)
 
 ## Repository through depth two
