@@ -1,7 +1,7 @@
 import { StatusPill } from "./StatusPill";
 import { JsonPayloadTable } from "./LineageTable";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
-import { actionLabel, fieldLabel, humanLabel } from "../lib/labels";
+import { actionLabel, fieldLabel, humanLabel, humanizeText } from "../lib/labels";
 import { formatIst } from "../lib/format";
 import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
 import { Fragment, useMemo, useState, type FormEvent } from "react";
@@ -229,7 +229,7 @@ export function ReviewAuditView({
                         </td>
                         <td><StatusPill code={e.severity} /></td>
                         <td><StatusPill code={e.resolution_status === "OPEN" ? "PENDING" : e.resolution_status} label={humanLabel(e.resolution_status)} /></td>
-                        <td style={{ fontSize: "0.75rem" }}>{e.trigger_detail}</td>
+                        <td style={{ fontSize: "0.75rem" }} title={e.trigger_detail}>{humanizeText(e.trigger_detail)}</td>
                         <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                           <div className="row-gap" style={{ justifyContent: "flex-end" }}>
                             {e.linked_entity_type === "FIELD" && (
@@ -395,7 +395,7 @@ export function ReviewAuditView({
                         <div className="subtle-id">{humanLabel(ev.role)} · v{ev.version_tag.replace(/^v/, "")}</div>
                       </td>
                       <td style={{ fontSize: "0.75rem" }}>
-                        {ev.reason ?? "—"}
+                        {ev.reason ? humanizeText(ev.reason) : "—"}
                         {ev.source_ref && <div className="subtle-id mono wrap-anywhere">{ev.source_ref}</div>}
                       </td>
                       <td style={{ textAlign: "right" }}>

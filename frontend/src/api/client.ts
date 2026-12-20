@@ -19,6 +19,9 @@ import type {
   ReOcrResult,
   BindingConstraints,
   MetricLineage,
+  EffortLedger,
+  Walkthrough,
+  ExtractionCoverage,
   VisionFallbackResult,
 } from "../types/auditor";
 
@@ -353,6 +356,17 @@ export const apiClient = {
 
   getBindingConstraints: (dealId: string) =>
     requestJson<BindingConstraints>(`/api/cases/${encodeURIComponent(dealId)}/binding-constraints`),
+  getEffortLedger: (dealId: string) =>
+    requestJson<EffortLedger>(`/api/cases/${encodeURIComponent(dealId)}/effort-ledger`),
+  recordManualBaseline: (dealId: string, body: { minutes: string; method: string; mode: string; scope: string; notes?: string }) =>
+    reviewRequest<EffortLedger>(`/api/cases/${encodeURIComponent(dealId)}/effort-ledger/baseline`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getWalkthrough: (dealId: string) =>
+    requestJson<Walkthrough>(`/api/cases/${encodeURIComponent(dealId)}/walkthrough`),
+  getExtractionCoverage: (dealId: string) =>
+    requestJson<ExtractionCoverage>(`/api/cases/${encodeURIComponent(dealId)}/extraction-coverage`),
   getMetricLineage: (dealId: string, calcId: string) =>
     requestJson<MetricLineage>(
       `/api/cases/${encodeURIComponent(dealId)}/metrics/${encodeURIComponent(calcId)}/lineage`

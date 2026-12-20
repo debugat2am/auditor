@@ -118,3 +118,13 @@ UC2 problem statement · Phase 3 submission · [Timeline, redrawn from the suppl
 ### Submission patch validation
 
 The scenario form now defaults to unknown movement. Confirm nil explicitly or supply a signed amount in crore. The API rejects ambiguous movement such as `3%`, which previously created a scenario. Audit events retain the prior status before supersession and the movement amount. Validation errors show the message without echoing the rejected request. Local checks passed for 9 scenario tests, 6 frontend tests and the production build. See [submission review](../SUBMISSION_REVIEW.md).
+
+## 20 Dec 2026 · judging-evidence panels (branch `claude/admiring-gates-n2ncvq`)
+
+New on the Audit Trail page, all read from stored data with no LLM:
+
+- **Correction walkthrough** (`GET /api/cases/{id}/walkthrough`): five fixed stages (sources disagree, reviewer decision, recalculation, regeneration, approval gate). Each shows its stored records or "Not recorded yet". Recalculation is shown with the decision because `apply_field_override` recomputes in the same transaction. The gate and its blockers are computed live. Works on the read-only public demo.
+- **Extraction coverage** (`GET /api/cases/{id}/extraction-coverage`): mandatory fields split into cited, reviewer-set, conflict, uncited, not applicable and missing, with every gap listed. Labelled coverage, not accuracy.
+- **Time and effort ledger** (`GET /api/cases/{id}/effort-ledger`, `POST …/effort-ledger/baseline`, reviewer token): paired manual and tool-assisted timings stored as `MANUAL_BASELINE_RECORDED` audit events. A time-saved figure appears only when both sides exist, graded TIMED or ESTIMATE. Demo-seeder and system events are excluded from reviewer activity. **No real timing has been recorded:** the productivity criterion still has no evidence until a team member times both workflows.
+
+Browser walk (Chromium, 1440 px, local build): every sidebar view opened with no page errors; reviewer sign-in, conflict override, pack generation (7 files, integrity checks passed), blocked approval (expected HTTP 409 with blockers listed) and timing entry all worked. Raw backend codes removed from exception details, audit notes, the override unit list and the financial period column. Checks: backend 171 passed, frontend 6 passed, production build passed.

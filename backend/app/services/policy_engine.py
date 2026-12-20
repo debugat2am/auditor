@@ -640,7 +640,7 @@ def compute_clearance_summary(
     unverified = [t.rule_id for t in compliance_tests if t.is_provisional_rule]
     if unverified:
         blockers.append(
-            f"Provisional unverified policy clauses pending sign-off ({len(unverified)} rules)."
+            f"Provisional unverified policy clauses pending sign-off ({len(unverified)} rule{'' if len(unverified) == 1 else 's'})."
         )
 
     if fails:

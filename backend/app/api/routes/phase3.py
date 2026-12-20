@@ -6,6 +6,8 @@ import json
 from uuid import uuid4
 from typing import Any
 
+from decimal import Decimal
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -45,6 +47,14 @@ from app.services.override_service import (
     apply_field_override,
     resolve_exception_record,
     verify_policy_rule_clause,
+)
+from app.services.evidence_service import (
+    BASELINE_METHODS,
+    TIMING_MODES,
+    correction_walkthrough,
+    effort_ledger,
+    extraction_coverage_report,
+    record_manual_baseline,
 )
 from app.services.insight_service import build_metric_lineage, find_binding_constraints
 from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
@@ -409,3 +419,49 @@ def get_metric_lineage(deal_id: str, calc_id: str, db: Session = Depends(get_db)
     if res is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Metric not found for this case.")
     return res
+
+
+class ManualBaselineRequest(BaseModel):
+    minutes: Decimal = Field(gt=0, le=100000)
+    method: str = Field(description="STOPWATCH_TIMED or SELF_REPORTED_ESTIMATE")
+    mode: str = Field(default="MANUAL", description="MANUAL or TOOL_ASSISTED")
+    scope: str = Field(min_length=3, max_length=300, description="What the manual timing covered")
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@router.get("/api/cases/{deal_id}/effort-ledger")
+def get_effort_ledger(deal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Measured runtime, recorded reviewer actions and any manual baseline. No claim without a baseline."""
+    return effort_ledger(db, _get_deal_or_404(deal_id, db))
+
+
+@router.post("/api/cases/{deal_id}/effort-ledger/baseline", status_code=status.HTTP_201_CREATED)
+def post_manual_baseline(
+    deal_id: str,
+    payload: ManualBaselineRequest,
+    reviewer: str = Depends(require_reviewer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Record a manual-process timing as an append-only audit event."""
+    deal = _get_deal_or_404(deal_id, db)
+    if payload.method not in BASELINE_METHODS:
+        raise HTTPException(status_code=422, detail=f"method must be one of {', '.join(BASELINE_METHODS)}")
+    if payload.mode not in TIMING_MODES:
+        raise HTTPException(status_code=422, detail=f"mode must be one of {', '.join(TIMING_MODES)}")
+    record_manual_baseline(
+        db, deal, minutes=payload.minutes, method=payload.method, measured_by=reviewer,
+        scope=payload.scope, notes=payload.notes, mode=payload.mode,
+    )
+    return effort_ledger(db, deal)
+
+
+@router.get("/api/cases/{deal_id}/walkthrough")
+def get_walkthrough(deal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Read-only replay: conflict, reviewer decision, recalculation and the live approval gate."""
+    return correction_walkthrough(db, _get_deal_or_404(deal_id, db))
+
+
+@router.get("/api/cases/{deal_id}/extraction-coverage")
+def get_extraction_coverage(deal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Mandatory-field coverage with every gap listed. Coverage only, not accuracy."""
+    return extraction_coverage_report(db, _get_deal_or_404(deal_id, db))

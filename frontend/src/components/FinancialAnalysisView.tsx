@@ -4,7 +4,7 @@ import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus"
 import { Fragment, useState } from "react";
 import { Calculator, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { apiClient } from "../api/client";
-import { metricLabel } from "../lib/labels";
+import { humanLabel, metricLabel } from "../lib/labels";
 import { formatWithUnit } from "../lib/format";
 import type { CalculatedMetricView, Phase3EvaluationSummary } from "../types/auditor";
 
@@ -135,7 +135,7 @@ export function FinancialAnalysisView({ readOnly, dealId, summary, onReloadAll }
                         <td className="num mono">
                           <strong>{formatWithUnit(m.rounded_display_str, m.unit)}</strong>
                         </td>
-                        <td>{m.period === "IPO_OFFER" ? "Offer" : m.period}</td>
+                        <td>{m.period === "IPO_OFFER" ? "Offer" : humanLabel(m.period)}</td>
                         <td className="mono subtle-id">{m.excel_cell ?? "—"}</td>
                         <td>
                           <StatusPill code={st.code} label={st.label} />

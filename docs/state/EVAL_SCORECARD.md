@@ -30,7 +30,7 @@ Synthetic Benchmark Aero Ltd, extraction `run-34d6686c90`, export `exp-cd8bf6645
 | Source traceability | 15% · 100% material facts | 100% reported citations for populated fields. Number-Lock found zero unbound literals. No independent audit of all material facts. |
 | Policy compliance | 15% · all applicable limits | 10/10 rules executed. 8 pass, 1 fail, 1 manual. Zero clauses human-verified. |
 | Output completeness | 10% · ≥90% standard sections | 10/10 proposed sections stored, 10/10 PDF headings matched. Missing facts remain. Bank template completeness unknown. |
-| Productivity | 10% · ≥60% time saved | 50.14 s for automated setup through export. No timed manual baseline or measured reviewer time. |
+| Productivity | 10% · ≥60% time saved | 50.14 s for automated setup through export. No timed manual baseline or measured reviewer time. The effort ledger (Audit Trail) now records paired manual and tool-assisted timings; none has been recorded yet. |
 | Usability and auditability | 10% · correct, approve, regenerate, inspect | 1 override, 1 scenario, 14 DB audit events, 1 export. Approval blocked in this case. Separate workflow tests exercise approval and forking. No user study. |
 
 ## Missing values and formula checks

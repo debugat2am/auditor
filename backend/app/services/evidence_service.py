@@ -1,0 +1,332 @@
+"""[Proposal modules M8/M10] Evidence for the judging criteria, computed only from recorded data.
+
+* ``effort_ledger``: measured automated runtime, recorded reviewer actions, and paired manual
+  and tool-assisted timings entered by a reviewer. Time saved is reported only when both sides
+  of the pair exist, and is graded TIMED or ESTIMATE. The elapsed span between audit events is
+  shown for context only: it misses reading time before the first click, so it is never used
+  as tool time.
+* ``correction_walkthrough``: read-only replay of conflict -> reviewer decision -> recalculation
+  -> approval gate, built from stored exceptions, overrides and audit events.
+* ``extraction_coverage_report``: mandatory-field coverage with every gap listed. It measures
+  coverage and citation completeness, never accuracy: accuracy needs independent labels.
+
+No LLM is used and nothing here writes except ``record_manual_baseline``.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models import (
+    AuditEvent,
+    ComplianceTest,
+    Deal,
+    ExceptionRecord,
+    ExtractedField,
+    ExtractionRun,
+    FieldOverride,
+)
+from app.services.config_loader import get_field_catalog
+from app.services.policy_engine import compute_clearance_summary
+
+BASELINE_ACTION = "MANUAL_BASELINE_RECORDED"
+BASELINE_METHODS = ("STOPWATCH_TIMED", "SELF_REPORTED_ESTIMATE")
+# Actions written by the demo seeder or system guards are automated, not reviewer effort.
+AUTOMATED_ACTORS = frozenset({"synthetic_demo", "analyst_demo", "system_guard"})
+
+
+def _iso(ts: datetime | None) -> str | None:
+    if ts is None:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.isoformat()
+
+
+def _events(db: Session, deal_id: str) -> list[AuditEvent]:
+    return list(
+        db.execute(select(AuditEvent).where(AuditEvent.deal_id == deal_id).order_by(AuditEvent.ts.asc()))
+        .scalars()
+        .all()
+    )
+
+
+# ----------------------------------------------------------------------------- A. effort ledger
+TIMING_MODES = ("MANUAL", "TOOL_ASSISTED")
+
+
+def record_manual_baseline(
+    db: Session, deal: Deal, *, minutes: Decimal, method: str, measured_by: str, scope: str, notes: str | None,
+    mode: str = "MANUAL",
+) -> AuditEvent:
+    if mode not in TIMING_MODES:
+        raise ValueError(f"mode must be one of {TIMING_MODES}")
+    if method not in BASELINE_METHODS:
+        raise ValueError(f"method must be one of {BASELINE_METHODS}")
+    if minutes <= 0:
+        raise ValueError("minutes must be positive")
+    ev = AuditEvent(
+        event_id=f"evt-{uuid4().hex[:12]}",
+        deal_id=deal.deal_id,
+        actor_id=measured_by,
+        role="REVIEWER",
+        action_type=BASELINE_ACTION,
+        source_ref="effort-ledger",
+        after_json=json.dumps({"minutes": str(minutes), "method": method, "scope": scope, "mode": mode}),
+        reason=notes,
+    )
+    db.add(ev)
+    db.commit()
+    return ev
+
+
+def effort_ledger(db: Session, deal: Deal) -> dict[str, Any]:
+    runs = list(
+        db.execute(select(ExtractionRun).where(ExtractionRun.deal_id == deal.deal_id).order_by(ExtractionRun.run_ts))
+        .scalars()
+        .all()
+    )
+    measured_ms = [r.duration_ms for r in runs if r.duration_ms is not None]
+    events = _events(db, deal.deal_id)
+    human = [
+        e for e in events
+        if e.role in ("ANALYST", "REVIEWER")
+        and e.action_type != BASELINE_ACTION
+        and e.actor_id not in AUTOMATED_ACTORS
+        and e.source_ref != "DEMO_INITIALIZER"
+    ]
+    automated_events = len([e for e in events if e not in human and e.action_type != BASELINE_ACTION])
+    baselines = [e for e in events if e.action_type == BASELINE_ACTION]
+
+    span_min: Decimal | None = None
+    if len(human) >= 2:
+        first, last = human[0].ts, human[-1].ts
+        span_min = (Decimal((last - first).total_seconds()) / Decimal(60)).quantize(Decimal("0.1"), ROUND_HALF_UP)
+
+    def _timing(mode: str) -> dict[str, Any] | None:
+        for b in reversed(baselines):
+            data = json.loads(b.after_json or "{}")
+            if data.get("mode", "MANUAL") == mode:
+                return {
+                    "minutes": data.get("minutes"),
+                    "method": data.get("method"),
+                    "scope": data.get("scope"),
+                    "measured_by": b.actor_id,
+                    "recorded_at": _iso(b.ts),
+                    "notes": b.reason,
+                }
+        return None
+
+    latest = _timing("MANUAL")
+    tool = _timing("TOOL_ASSISTED")
+    saving: dict[str, Any]
+    if latest and tool:
+        manual_m, tool_m = Decimal(latest["minutes"]), Decimal(tool["minutes"])
+        pct = ((manual_m - tool_m) / manual_m * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
+        both_timed = latest["method"] == tool["method"] == "STOPWATCH_TIMED"
+        saving = {
+            "available": True,
+            "manual_minutes": str(manual_m),
+            "tool_minutes": str(tool_m),
+            "pct_saved": str(pct),
+            "evidence_grade": "TIMED" if both_timed else "ESTIMATE",
+            "basis": (
+                f"One manual timing ({latest['method'].replace('_', ' ').lower()}, {latest['measured_by']}) against one "
+                f"tool-assisted timing ({tool['method'].replace('_', ' ').lower()}, {tool['measured_by']}). "
+                "A single pair is an anecdote, not a study: repeat with different reviewers and documents."
+                + ("" if both_timed else " At least one side is an estimate, so treat the figure as indicative only.")
+            ),
+        }
+    else:
+        missing = [n for n, v in (("a manual timing", latest), ("a tool-assisted timing", tool)) if v is None]
+        saving = {
+            "available": False,
+            "reason": f"Time saved is not claimed: record {' and '.join(missing)} for the same scope of work.",
+        }
+
+    return {
+        "deal_id": deal.deal_id,
+        "automated": {
+            "extraction_runs": len(runs),
+            "measured_runs": len(measured_ms),
+            "total_seconds": str((Decimal(sum(measured_ms)) / 1000).quantize(Decimal("0.01"))) if measured_ms else None,
+            "runs": [
+                {"run_id": r.run_id, "seconds": None if r.duration_ms is None else r.duration_ms / 1000, "at": _iso(r.run_ts)}
+                for r in runs
+            ],
+        },
+        "reviewer": {
+            "actions": len(human),
+            "first_action_at": _iso(human[0].ts) if human else None,
+            "last_action_at": _iso(human[-1].ts) if human else None,
+            "elapsed_span_minutes": None if span_min is None else str(span_min),
+            "by_action": _count(h.action_type for h in human),
+            "automated_events_excluded": automated_events,
+        },
+        "manual_baseline": latest,
+        "tool_timing": tool,
+        "baseline_history": len(baselines),
+        "time_saved": saving,
+    }
+
+
+def _count(items: Any) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for i in items:
+        out[i] = out.get(i, 0) + 1
+    return out
+
+
+# ----------------------------------------------------------------------- B. walkthrough replay
+def correction_walkthrough(db: Session, deal: Deal) -> dict[str, Any]:
+    events = _events(db, deal.deal_id)
+    overrides = list(
+        db.execute(select(FieldOverride).where(FieldOverride.deal_id == deal.deal_id).order_by(FieldOverride.created_at))
+        .scalars()
+        .all()
+    )
+    conflicts = list(
+        db.execute(
+            select(ExceptionRecord).where(
+                ExceptionRecord.deal_id == deal.deal_id,
+                ExceptionRecord.category == "CONFLICTING_SOURCE_VALUES",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    steps: list[dict[str, Any]] = []
+
+    for c in conflicts:
+        steps.append(
+            {
+                "kind": "CONFLICT_DETECTED",
+                "title": "Sources disagree",
+                "detail": c.trigger_detail,
+                "status": c.resolution_status,
+                "candidates": json.loads(c.conflict_candidates_json or "[]"),
+                "field_id": c.linked_entity_id,
+                "at": None,
+            }
+        )
+    for o in overrides:
+        steps.append(
+            {
+                "kind": "REVIEWER_DECISION",
+                "title": f"Reviewer set {o.field_name or 'a field'}",
+                "detail": f"{o.original_value or '[none]'} {o.original_unit or ''} -> {o.revised_value} {o.revised_unit or ''}".strip(),
+                "source": o.selected_src,
+                "reason": o.reason,
+                "actor": o.user_id,
+                "original_preserved": True,
+                "at": _iso(o.created_at),
+            }
+        )
+        steps.append(
+            {
+                "kind": "RECALCULATED",
+                "title": "Recalculated",
+                "detail": "Metrics, policy checks and exceptions were recomputed in the same database transaction "
+                "as this decision, so no stale figure can be read in between.",
+                "at": _iso(o.created_at),
+            }
+        )
+    for e in events:
+        if e.action_type in ("POLICY_RE_EVALUATED", "EXPORT_BUNDLE_GENERATED", "SCENARIO_APPROVED", "EXCEPTION_RESOLVED"):
+            steps.append(
+                {
+                    "kind": {
+                        "POLICY_RE_EVALUATED": "RECALCULATED",
+                        "EXPORT_BUNDLE_GENERATED": "REGENERATED",
+                        "SCENARIO_APPROVED": "APPROVED",
+                        "EXCEPTION_RESOLVED": "EXCEPTION_RESOLVED",
+                    }[e.action_type],
+                    "title": e.action_type.replace("_", " ").capitalize(),
+                    "detail": e.reason or "",
+                    "actor": e.actor_id,
+                    "at": _iso(e.ts),
+                    "event_id": e.event_id,
+                }
+            )
+    steps.sort(key=lambda s: (s["at"] is not None, s["at"] or ""))
+
+    tests = list(db.execute(select(ComplianceTest).where(ComplianceTest.deal_id == deal.deal_id)).scalars().all())
+    clearance, blockers = compute_clearance_summary(db, deal.deal_id, tests)
+    steps.append(
+        {
+            "kind": "APPROVAL_GATE",
+            "title": "Approval gate (live)",
+            "detail": clearance,
+            "blockers": blockers,
+            "approval_possible": not blockers,
+            "at": None,
+        }
+    )
+    return {"deal_id": deal.deal_id, "read_only": True, "steps": steps, "recorded_events": len(events)}
+
+
+# -------------------------------------------------------------------- C. extraction coverage
+def extraction_coverage_report(db: Session, deal: Deal) -> dict[str, Any]:
+    catalog = [s for s in get_field_catalog() if s.mandatory]
+    rows = list(db.execute(select(ExtractedField).where(ExtractedField.deal_id == deal.deal_id)).scalars().all())
+    by_name: dict[str, list[ExtractedField]] = {}
+    for r in rows:
+        by_name.setdefault(r.field_name, []).append(r)
+
+    items = []
+    counts = {"CITED": 0, "REVIEWER_SET": 0, "CONFLICT": 0, "NOT_APPLICABLE": 0, "UNCITED": 0, "MISSING": 0}
+    for spec in catalog:
+        rs = by_name.get(spec.name, [])
+        cited = [
+            r for r in rs
+            if r.val_status in ("EXTRACTED", "DERIVED") and r.raw_value and r.doc_id and r.pdf_page_index and r.verbatim_quote
+        ]
+        if any(r.val_status == "OVERRIDDEN" for r in rs):
+            state = "REVIEWER_SET"
+        elif any(r.val_status == "CONFLICTING" for r in rs):
+            state = "CONFLICT"
+        elif cited:
+            state = "CITED"
+        elif any(r.val_status == "NOT_APPLICABLE" for r in rs):
+            state = "NOT_APPLICABLE"
+        elif any(r.raw_value for r in rs):
+            state = "UNCITED"
+        else:
+            state = "MISSING"
+        counts[state] += 1
+        first = (cited or rs or [None])[0]
+        items.append(
+            {
+                "field": spec.name,
+                "domain": spec.domain,
+                "severity": spec.severity,
+                "state": state,
+                "value": getattr(first, "raw_value", None),
+                "page": getattr(first, "pdf_page_index", None),
+                "observations": len(rs),
+            }
+        )
+    total = len(catalog)
+    populated = counts["CITED"] + counts["REVIEWER_SET"]
+    eligible = total - counts["NOT_APPLICABLE"]
+    return {
+        "deal_id": deal.deal_id,
+        "mandatory_total": total,
+        "counts": counts,
+        "raw_coverage": f"{populated}/{total}",
+        "eligible_coverage": f"{populated}/{eligible}",
+        "eligible_definition": "Mandatory fields minus fields recorded as not applicable to this offer.",
+        "accuracy": {
+            "measured": False,
+            "reason": "Coverage is not accuracy. Accuracy needs independent labels; none are stored for this case.",
+        },
+        "gaps": [i for i in items if i["state"] not in ("CITED", "REVIEWER_SET")],
+        "fields": items,
+    }

@@ -499,3 +499,66 @@ export interface MetricLineage {
   ic_note_sentence: string;
   llm_used: boolean;
 }
+
+export interface EffortLedger {
+  deal_id: string;
+  automated: {
+    extraction_runs: number;
+    measured_runs: number;
+    total_seconds: string | null;
+    runs: Array<{ run_id: string; seconds: number | null; at: string | null }>;
+  };
+  reviewer: {
+    actions: number;
+    first_action_at: string | null;
+    last_action_at: string | null;
+    elapsed_span_minutes: string | null;
+    by_action: Record<string, number>;
+    automated_events_excluded: number;
+  };
+  manual_baseline: {
+    minutes: string;
+    method: string;
+    scope: string;
+    measured_by: string;
+    recorded_at: string | null;
+    notes: string | null;
+  } | null;
+  tool_timing: EffortLedger["manual_baseline"];
+  baseline_history: number;
+  time_saved:
+    | { available: false; reason: string }
+    | { available: true; manual_minutes: string; tool_minutes: string; pct_saved: string; basis: string; evidence_grade: "TIMED" | "ESTIMATE" };
+}
+
+export interface WalkthroughStep {
+  kind: "CONFLICT_DETECTED" | "REVIEWER_DECISION" | "RECALCULATED" | "REGENERATED" | "APPROVED" | "EXCEPTION_RESOLVED" | "APPROVAL_GATE";
+  title: string;
+  detail: string;
+  at: string | null;
+  status?: string;
+  reason?: string;
+  actor?: string;
+  source?: string | null;
+  candidates?: Array<Record<string, unknown>>;
+  blockers?: string[];
+  approval_possible?: boolean;
+}
+
+export interface Walkthrough {
+  deal_id: string;
+  read_only: boolean;
+  steps: WalkthroughStep[];
+  recorded_events: number;
+}
+
+export interface ExtractionCoverage {
+  deal_id: string;
+  mandatory_total: number;
+  counts: Record<"CITED" | "REVIEWER_SET" | "CONFLICT" | "NOT_APPLICABLE" | "UNCITED" | "MISSING", number>;
+  raw_coverage: string;
+  eligible_coverage: string;
+  eligible_definition: string;
+  accuracy: { measured: boolean; reason: string };
+  gaps: Array<{ field: string; domain: string; severity: string; state: string; value: string | null; page: number | null; observations: number }>;
+}
