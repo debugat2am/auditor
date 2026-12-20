@@ -9,6 +9,7 @@ import type { CaseSummary, HealthResponse, PolicyRuleSummary } from "../types/au
 interface DashboardProps {
   health: HealthResponse | null;
   healthError: string | null;
+  demoError?: string | null;
   cases: CaseSummary[];
   policyRules: PolicyRuleSummary[];
   loading: boolean;
@@ -23,6 +24,7 @@ interface DashboardProps {
 export function Dashboard({
   health,
   healthError,
+  demoError,
   cases,
   policyRules,
   loading,
@@ -35,6 +37,7 @@ export function Dashboard({
   const [search, setSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState<"ALL" | "SYNTHETIC" | "NON_SYNTHETIC">("ALL");
 
+  const demoPending = readOnly && !cases.some((c) => c.is_synthetic_demo);
   const totalConflicts = cases.reduce((a, c) => a + c.open_conflicts_count, 0);
   const totalOpen = cases.reduce((a, c) => a + c.open_exceptions_count, 0);
 
@@ -68,7 +71,7 @@ export function Dashboard({
           <button type="button" className="btn" title="Refresh portfolio" aria-label="Refresh portfolio" onClick={onRefresh} disabled={loading}>
             <RefreshCw size={14} />
           </button>
-          <button type="button" className="btn" onClick={onLaunchDemo} disabled={loading}>
+          <button type="button" className="btn" onClick={onLaunchDemo} disabled={loading || demoPending || !!healthError}>
             <Play size={14} />
             <span>Open synthetic demo</span>
           </button>
@@ -81,9 +84,11 @@ export function Dashboard({
         </div>
       </div>
 
+      {demoError && !healthError && <div role="alert" className="banner banner-critical">{demoError}</div>}
+
       {healthError && (
         <div className="banner banner-critical">
-          <strong>Backend Connection Error:</strong> {healthError}. Ensure FastAPI is running on port 8000.
+          <strong>Portfolio unavailable.</strong> {healthError}
         </div>
       )}
 
@@ -133,7 +138,7 @@ export function Dashboard({
             {cases.length ? (
               <button className="btn" onClick={() => { setSearch(""); setScopeFilter("ALL"); }}>Clear filters</button>
             ) : (
-              <span>{readOnly ? "The demo case is awaiting setup." : "Start a new IPO case or explore the synthetic demo."}</span>
+              <span>{readOnly ? "The demo case is awaiting setup. Refresh the portfolio once it is available." : "Start a new IPO case or explore the synthetic demo."}</span>
             )}
           </div>
         ) : (

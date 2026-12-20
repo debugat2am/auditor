@@ -110,3 +110,7 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 ### Reference materials
 
 UC2 problem statement · Phase 3 submission · [Timeline, redrawn from the supplied image](../context/timeline.svg)
+
+## 20 Dec 2026 · local submission review
+
+[Submission review](../SUBMISSION_REVIEW.md) records the evidence for Tonbo and the absence of verified Atomberg or Govindah runs. On top of `main` at `2fc8909`, the local dashboard patch disables an unseeded public demo and separates launch errors from API health. Five frontend tests, the production build and 33 targeted backend tests passed. Chromium checks covered 390 and 1440 pixel widths with simulated public mode. Production was not changed.
