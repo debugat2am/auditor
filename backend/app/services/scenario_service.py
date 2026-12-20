@@ -139,13 +139,7 @@ def create_or_fork_scenario(
     )
     mvmt_cr_clean: str | None = None
     if payload.post_cutoff_mvmt == "QUANTIFIED":
-        mv_dec = parse_decimal_safe(payload.post_cutoff_mvmt_cr)
-        if mv_dec is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="post_cutoff_mvmt_cr is required when post_cutoff_mvmt == 'QUANTIFIED'.",
-            )
-        mvmt_cr_clean = str(mv_dec)
+        mvmt_cr_clean = payload.post_cutoff_mvmt_cr
     elif payload.post_cutoff_mvmt == "CONFIRMED_ZERO":
         mvmt_cr_clean = "0"
 
@@ -159,6 +153,7 @@ def create_or_fork_scenario(
         .all()
     )
     prev = existing[0] if existing else None
+    prev_status = prev.status if prev else None
     next_ver = (prev.scenario_ver + 1) if prev else 1
 
     had_approved = any(s.status == "APPROVED" for s in existing)
@@ -203,7 +198,7 @@ def create_or_fork_scenario(
             role="ANALYST",
             action_type="SCENARIO_FORKED_FROM_APPROVED" if had_approved else "SCENARIO_CREATED",
             source_ref=f"{new_sc.scenario_id} (v{next_ver})",
-            before_json=json.dumps({"prev_scenario_id": prev.scenario_id, "prev_status": prev.status}) if prev else None,
+            before_json=json.dumps({"prev_scenario_id": prev.scenario_id, "prev_status": prev_status}) if prev else None,
             after_json=json.dumps(
                 {
                     "scenario_ver": next_ver,
@@ -213,6 +208,7 @@ def create_or_fork_scenario(
                     "proposed_shares_calc": new_sc.proposed_shares_calc,
                     "proposed_allotment_cr": new_sc.proposed_allotment_cr,
                     "post_cutoff_mvmt": new_sc.post_cutoff_mvmt,
+                    "post_cutoff_mvmt_cr": new_sc.post_cutoff_mvmt_cr,
                 }
             ),
             reason=payload.notes or "Created/updated bid scenario",

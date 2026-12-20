@@ -58,7 +58,7 @@ class ScenarioCreate(BaseModel):
     observed_price_inr: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
     current_price_inr: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=8)
     post_cutoff_mvmt: Literal["UNKNOWN", "CONFIRMED_ZERO", "QUANTIFIED"] = "UNKNOWN"
-    post_cutoff_mvmt_cr: str | None = None
+    post_cutoff_mvmt_cr: str | None = Field(default=None, max_length=64)
     author: str = Field(default="analyst_default", min_length=2, max_length=128)
     notes: str | None = None
 
@@ -81,7 +81,15 @@ class ScenarioCreate(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _unify_observed_price(self) -> "ScenarioCreate":
+    def _validate_scenario_inputs(self) -> "ScenarioCreate":
+        if self.post_cutoff_mvmt == "QUANTIFIED":
+            raw = (self.post_cutoff_mvmt_cr or "").strip()
+            sign = raw[:1] if raw.startswith(("+", "-")) else ""
+            try:
+                amount = self.validate_bid_number(raw[len(sign):])
+            except ValueError as exc:
+                raise ValueError("Enter the exposure change as a signed amount in crore, without units or %.") from exc
+            self.post_cutoff_mvmt_cr = ("-" if sign == "-" else "") + amount
         if self.observed_price_inr is None and self.current_price_inr is not None:
             self.observed_price_inr = self.current_price_inr
         return self

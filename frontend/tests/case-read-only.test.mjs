@@ -120,6 +120,7 @@ test("loaded tabs: every write action is enabled exactly when the case is not re
     assert.equal(verifyButtons, readOnly ? 0 : 1, ctx);
 
     const scenariosHtml = render(ScenariosView, { ...base, readOnly });
+    assert.match(scenariosHtml, /<option value="UNKNOWN" selected=""/);
     const scenarios = controls(scenariosHtml);
     assert.equal(scenarios.disabled("Save as new version"), readOnly, ctx);
     assert.equal(/<fieldset[^>]*disabled=""/.test(scenariosHtml), readOnly, ctx);
@@ -179,4 +180,29 @@ test("review drill-down pushes the router's exact case hash, even from a bare or
       else globalThis[k] = v;
     }
   }
+});
+
+test("dashboard waits for a seeded public demo and keeps local demo creation available", async () => {
+  const { Dashboard } = await vite.ssrLoadModule("/src/pages/Dashboard.tsx");
+  const props = { cases: [], policyRules: [], loading: false, readOnly: true };
+  const disabled = (changes) =>
+    controls(render(Dashboard, { ...props, ...changes })).disabled("Open synthetic demo");
+  assert.equal(disabled({}), true);
+  assert.equal(disabled({ readOnly: false }), false);
+  const cases = [{ deal_id: "demo", segment: "MAINBOARD", offer_type: "UNKNOWN",
+    status: "DRAFT", document_count: 0, open_conflicts_count: 0, open_exceptions_count: 0, is_synthetic_demo: true }];
+  assert.equal(disabled({ cases }), false);
+  assert.equal(disabled({ cases, loading: true }), true);
+  assert.equal(disabled({ cases, healthError: "Unavailable" }), true);
+  const error = render(Dashboard, { ...props, demoError: "Demo unavailable" });
+  assert.match(error, /role="alert"[^>]*>Demo unavailable/);
+  assert.doesNotMatch(error, /port 8000/);
+});
+
+test("API validation errors show the message without echoing the rejected input", async (t) => {
+  const { apiClient } = await vite.ssrLoadModule("/src/api/client.ts");
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    detail: [{ loc: ["body"], msg: "Value error, Enter a signed amount in crore.", input: { notes: "private" } }],
+  }, { status: 422 }));
+  await assert.rejects(apiClient.getHealth(), { message: "Enter a signed amount in crore." });
 });

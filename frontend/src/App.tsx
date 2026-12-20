@@ -18,12 +18,14 @@ export function App() {
   const [caseTab, setCaseTab] = useState<CaseTab>("overview");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
+  const [demoError, setDemoError] = useState<string | null>(null);
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [policyRules, setPolicyRules] = useState<PolicyRuleSummary[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<CaseDetail | null>(null);
   const [loading, setLoading] = useState(false);
 
   const loadBaseline = useCallback(async () => {
+    setDemoError(null);
     setLoading(true);
     try {
       const [h, c, r] = await Promise.all([
@@ -106,6 +108,7 @@ export function App() {
   };
 
   const handleOpenSyntheticDemo = async () => {
+    setDemoError(null);
     setLoading(true);
     try {
       let demo: CaseDetail;
@@ -124,7 +127,7 @@ export function App() {
       setCaseTab("overview");
       setView("detail");
     } catch (err) {
-      setHealthError(err instanceof Error ? err.message : "Failed to launch synthetic demo case");
+      setDemoError(err instanceof Error ? err.message : "Failed to launch synthetic demo case");
     } finally {
       setLoading(false);
     }
@@ -152,6 +155,7 @@ export function App() {
         <Dashboard
           health={health}
           healthError={healthError}
+          demoError={demoError}
           cases={cases}
           policyRules={policyRules}
           loading={loading}
