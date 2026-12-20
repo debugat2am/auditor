@@ -81,3 +81,47 @@ IDs follow proposal Table 11.2. A provisional implementation does not resolve a 
 | OQ-16 | Open | Approved India API, local or VPC hosting |
 | OQ-17 | Open | Comparable timed manual first draft |
 | OQ-18 | Open | Confirm stub annualization and EPS basis |
+
+## 20 Dec 2026 · Atomberg real-filing coverage (not accuracy)
+
+Five public filings were used: BSE issue page, demand schedule, exchange anchor notice, anchor letter, and the RHP rebuilt from text. **Extracted rows:** 40 before fixes, 166 after. **Mandatory coverage:** 30/72. **Missing critical:** 26 of 53. **Citation re-check:** 166/166 values and 7/7 metrics. No ground truth was labelled, so this measures coverage and citation integrity, not accuracy. Backend tests: 182 passed. Details: [Atomberg run report](../ATOMBERG_RUN_REPORT.md).
+
+## 20 Dec 2026 · Govindah Nutrition (SME) real-filing coverage (not accuracy)
+
+Three documents were used:
+- the Prospectus, rebuilt from pasted text;
+- the newspaper RHP corrigendum (OCR);
+- a news snapshot.
+
+| | Before fixes | After fixes |
+|---|---|---|
+| Catalog fields populated (of 89) | 6 | 36 |
+| Missing critical | 47 | 25 |
+| Citation re-check | — | 66/66 values, 21/21 metrics |
+| Conflicts | — | 0 |
+
+Metrics:
+- issue size ₹68.44–72.08 cr;
+- post-issue market cap ₹258.41–272.17 cr;
+- P/E at cap 16.38 (pre-issue EPS).
+
+All ten policy rules are `MANUAL_REVIEW`; SME thresholds are not set for PC-01, PC-02 and PC-06.
+
+No ground truth was labelled. Backend tests: 190 passed. Details: [Govindah run report](../GOVINDAH_RUN_REPORT.md).
+
+## 20 Dec 2026 · Govindah review-round re-run (coverage, not accuracy)
+
+Documents: Prospectus (rebuilt from text), RHP corrigendum (OCR), allotment article (tier 5), BSE listing notice 20261217-3 (original PDF), BSE issue page (screenshot, OCR).
+
+| | Baseline | Now |
+|---|---|---|
+| Populated / applicable catalog fields | 36 / 89 | 37 / 78 (47.4%) |
+| Not applicable, cited | 0 | 12 |
+| Mandatory coverage (raw / eligible) | — | 28/72 / 28/63 |
+| Missing critical | 25 | 18 |
+| Provisional | 0 | 4 (subscription from the article) |
+| Re-check | 66/66, 21/21 | 79/79, 21/21 |
+| Conflicts | 0 | 0 |
+
+Policy: all ten rules `MANUAL_REVIEW`. Backend tests: 201 passed (21 files). Frontend: `node --test` and build pass.
+

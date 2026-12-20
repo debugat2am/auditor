@@ -281,7 +281,8 @@ def extraction_coverage_report(db: Session, deal: Deal) -> dict[str, Any]:
         by_name.setdefault(r.field_name, []).append(r)
 
     items = []
-    counts = {"CITED": 0, "REVIEWER_SET": 0, "CONFLICT": 0, "NOT_APPLICABLE": 0, "UNCITED": 0, "MISSING": 0}
+    counts = {"CITED": 0, "REVIEWER_SET": 0, "CONFLICT": 0, "NOT_APPLICABLE": 0, "PROVISIONAL": 0, "UNCITED": 0,
+              "MISSING": 0}
     for spec in catalog:
         rs = by_name.get(spec.name, [])
         cited = [
@@ -294,6 +295,10 @@ def extraction_coverage_report(db: Session, deal: Deal) -> dict[str, Any]:
             state = "CONFLICT"
         elif cited:
             state = "CITED"
+        elif any(r.val_status == "NEEDS_REVIEW" and r.raw_value and r.doc_id and r.pdf_page_index and r.verbatim_quote
+                 for r in rs):
+            # Cited, but low-confidence or from an indicative source only: not counted as populated.
+            state = "PROVISIONAL"
         elif any(r.val_status == "NOT_APPLICABLE" for r in rs):
             state = "NOT_APPLICABLE"
         elif any(r.raw_value for r in rs):
@@ -369,6 +374,18 @@ def traceability_audit(db: Session, deal: Deal) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     status_by_field: dict[str, str] = {}
     for (_name, _period), ev in sorted(by_key.items()):
+        if ev.val_status == "NOT_APPLICABLE" and not ev.is_overridden:
+            # A not-applicable decision carries no value, but its basis quote must still be on the cited page.
+            f = db.get(ExtractedField, ev.field_id)
+            text = page_text(f.doc_id, f.pdf_page_index) if f and f.doc_id and f.pdf_page_index else None
+            ok = bool(text and f.verbatim_quote
+                      and verify_quote_and_value_on_page(text, f.verbatim_quote, f.verbatim_quote).passed)
+            rows.append({"field": ev.field_name, "period": ev.period, "value": None,
+                         "doc_id": f.doc_id if f else None, "page": f.pdf_page_index if f else None,
+                         "kind": "NOT_APPLICABLE_BASIS", "status": "PASS" if ok else "FAIL",
+                         "reason": ("Not-applicable basis quote found on the cited page." if ok
+                                    else "Not-applicable basis quote not found on the cited page.")})
+            continue
         if ev.val_status in ("MISSING_CRITICAL", "MISSING_NON_CRITICAL", "NOT_APPLICABLE") or not (ev.value_text or ev.dec_val is not None):
             continue
         f = db.get(ExtractedField, ev.field_id)

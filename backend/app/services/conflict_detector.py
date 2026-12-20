@@ -115,6 +115,10 @@ def _norm_cmp_text(val: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-zA-Z0-9.%/-]+", " ", val)).strip().lower()
 
 
+# Tier-5 sources the SOT matrix labels "indicative": never final on their own.
+INDICATIVE_DOC_TYPES = frozenset({"PUBLIC_SNAPSHOT"})
+
+
 def is_sot_primary_for_field(field_name: str, domain: str, doc_type: str) -> bool:
     """Return True if `doc_type` matches the primary Field-SOT route in `sot_matrix.yaml`."""
     if field_name in {"price_band_floor", "price_band_cap", "lot_size_shares", "bid_open_date", "bid_close_date"}:
@@ -174,6 +178,13 @@ def check_pair_conflict(
                 True,
                 f"Numeric divergence ({diff_pct:.3f}% > {ratio_tol_pct}% tol): {a.doc_type}={dec_a} vs {b.doc_type}={dec_b}",
             )
+        return False, ""
+
+    # Calendar dates compare as dates, whatever the printed format.
+    da, db = _date_key(a.raw_value), _date_key(b.raw_value)
+    if da and db:
+        if da != db:
+            return True, f"Date divergence: {a.doc_type}='{a.raw_value}' vs {b.doc_type}='{b.raw_value}'"
         return False, ""
 
     # Text comparison
@@ -268,7 +279,26 @@ def detect_stale_and_cutoff_docs(
 _STATED_BASES = {"CONSOLIDATED", "STANDALONE"}
 
 
+_MONTHS3 = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _date_key(raw: str) -> str | None:
+    """'December 16, 2026', 'Dec 16, 2026', '16-Dec-2026' and '16 December 2026' are one calendar date."""
+    t = " ".join(str(raw or "").split())
+    m = re.fullmatch(r"(?:[A-Za-z]+,? )?([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})", t)
+    if m:
+        mon, day, year = m[1], m[2], m[3]
+    elif m := re.fullmatch(r"(\d{1,2})[- ]([A-Za-z]{3,9})\.?[- ,]+(\d{4})", t):
+        day, mon, year = m[1], m[2], m[3]
+    else:
+        return None
+    month = _MONTHS3.get(mon[:3].lower())
+    return f"DT:{year}-{month:02d}-{int(day):02d}" if month else None
+
+
 def _value_key(cand: CandidateObservation) -> str:
+    if (date := _date_key(cand.raw_value)) is not None:
+        return date
     if cand.norm_dec is not None:
         try:
             return f"D:{Decimal(str(cand.norm_dec)).normalize()}"
@@ -279,7 +309,7 @@ def _value_key(cand: CandidateObservation) -> str:
 
 def _ref_key(ref: dict[str, Any]) -> tuple:
     """One reference per document page, basis and value ("2,301.30" and "2301.30" are the same reading)."""
-    value = " ".join(str(ref.get("raw_value") or "").split()).lower()
+    value = _date_key(ref.get("raw_value")) or " ".join(str(ref.get("raw_value") or "").split()).lower()
     if ref.get("norm_dec") is not None:
         try:
             value = f"D:{Decimal(str(ref['norm_dec'])).normalize()}"
@@ -383,7 +413,16 @@ def reconcile_candidates(
                 )
             )
         else:
-            val_status = "EXTRACTED" if top.confidence >= confidence_threshold else "NEEDS_REVIEW"
+            # Other documents that agree (for example the exchange anchor notice and the issuer's anchor letter)
+            # stay visible as corroborating evidence instead of being dropped.
+            add_corroboration(top, [o.to_reference() for o in unique_doc_cands if o.doc_id != top.doc_id])
+            # A value whose best source is an indicative public snapshot (tier 5, e.g. a news article) is
+            # provisional: it stays usable but is flagged for a reviewer until an exchange or filing confirms it.
+            val_status = (
+                "EXTRACTED"
+                if top.confidence >= confidence_threshold and top.doc_type not in INDICATIVE_DOC_TYPES
+                else "NEEDS_REVIEW"
+            )
             decisions.append(
                 ResolvedFieldDecision(
                     selected=top,

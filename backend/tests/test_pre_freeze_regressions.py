@@ -275,7 +275,8 @@ def test_corroborating_references_survive_candidate_selection_and_reach_the_api(
     decisions, _ = reconcile_candidates(cands, get_field_catalog(), 0.5, Decimal("0.5"))
     [dec] = [d for d in decisions if d.selected and d.selected.field_name == "pat"]
     assert dec.val_status == "EXTRACTED"
-    assert sorted(r["pdf_page_index"] for r in dec.selected.corroborating) == [417, 432]
+    # Basis-less duplicates from the RHP come first; the agreeing price-band ad (another document) follows.
+    assert [(r["doc_id"], r["pdf_page_index"]) for r in dec.selected.corroborating] == [("rhp", 417), ("rhp", 432), ("ad", 3)]
 
     app, sessions = workspace
     with TestClient(app) as client:
@@ -286,7 +287,7 @@ def test_corroborating_references_survive_candidate_selection_and_reach_the_api(
             field_id = row.field_id
             db.commit()
         api_field = next(f for f in client.get(f"/api/cases/{deal_id}/fields").json()["fields"] if f["field_id"] == field_id)
-    assert [r["pdf_page_index"] for r in api_field["corroborating_sources"]] == [417, 432]
+    assert [r["pdf_page_index"] for r in api_field["corroborating_sources"]] == [417, 432, 3]
     assert api_field["corroborating_sources"][0]["verbatim_quote"] == "PAT 50.88 p417"
 
 

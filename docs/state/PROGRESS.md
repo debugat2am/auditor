@@ -130,3 +130,80 @@ New on the Audit Trail page, all read from stored data with no LLM:
 Browser walk (Chromium, 1440 px, local build): every sidebar view opened with no page errors; reviewer sign-in, conflict override, pack generation (7 files, integrity checks passed), blocked approval (expected HTTP 409 with blockers listed) and timing entry all worked. Raw backend codes removed from exception details, audit notes, the override unit list and the financial period column. Checks: backend 171 passed, frontend 6 passed, production build passed.
 
 - **Independent citation re-check** (`GET /api/cases/{id}/traceability-audit`): re-reads the page text stored at ingestion and re-verifies the quote and value of every value the IC Note can use, ignoring stored citation flags; reviewer-set values need a reviewer and a reason; a metric passes only if all its inputs pass. Synthetic demo: 55/55 values and 13/13 computable metrics pass. A test tampers with a stored value and confirms the re-check fails it. Backend 172 passed.
+
+## 20 Dec 2026 · Atomberg real-filing run (branch `claude/sleepy-mayer-xx3hcm`)
+
+The pipeline was run end to end on the public Atomberg Technologies filings in a temporary database with offline LLM. The filings were the BSE issue page, the BSE demand schedule, exchange notice 20261210-57, the anchor intimation letter, and the RHP. The RHP was rebuilt from text because the original PDF was not supplied. Full write-up: [Atomberg run report](../ATOMBERG_RUN_REPORT.md).
+
+- **Extracted field rows:** 40 before fixes, 166 after. **Missing critical:** 42 before, 26 after. **Anchor rows:** 12/53 before, 53/53 after, with a sum equal to the letter's total. **Independent citation re-check:** 166/166 values and 7/7 metrics pass. No source conflicts.
+- **Fixed:**
+  - interim columns labelled as fiscal years under spanning headers
+  - "As of" and "Six month period ended / Financial Year" headers
+  - "Total equity and liabilities" read as net worth
+  - anchor table continuation across pages
+  - anchor-letter and exchange-notice wording
+  - false printed page labels ("127", "IM")
+  - BSE lot size and segment
+  - demand-schedule multiples, arithmetic-checked
+  - mixed-offer cover table (OFS shares, fresh-issue amount, pre-offer shares)
+  - agreeing documents now kept as corroboration
+- **Cross-document reconciliation:** anchor 60.00% of QIB; QIB/NII/RII split 75/15/10; demand-schedule rows; price band, lot, dates and intermediaries. All reconcile.
+- **Open:**
+  - the net-worth definition decision (Total Equity including NCI against the RHP's owners' net worth; RoNW −79.98% against the printed (67.05%))
+  - peer metrics and `pure_ofs_na_flag` should be "not applicable" rather than missing-critical when the RHP says so or the offer is mixed
+  - RHP narrative patterns for promoters, sector, objects, litigation and auditor do not match this layout
+  - re-run on the original RHP PDF
+- **Checks:** backend 182 passed (10 new synthetic-layout regressions in `backend/tests/test_real_layout_regressions.py`). Frontend unchanged.
+
+## 20 Dec 2026 · Govindah Nutrition real-filing run (SME; branch `claude/sleepy-mayer-xx3hcm`)
+
+The pipeline was run end to end on the Govindah Nutrition BSE SME filings in a temporary database with offline LLM:
+- the Prospectus (pasted text, rebuilt as a PDF);
+- the Business Standard RHP corrigendum (OCR'd newspaper pages);
+- a Chittorgarh allotment-day article (tier 5).
+
+Full write-up: [Govindah run report](../GOVINDAH_RUN_REPORT.md). Questions for an outside reviewer: [review questions](../REVIEW_QUESTIONS.md).
+
+- **Catalog fields populated:** 6 before fixes, 36 after (of 89). **Values:** 16 before, 66 after. **Missing critical:** 47 before, 25 after.
+- **Citation re-check:** 66/66 values and 21/21 metrics pass. **Conflicts:** 2 false ones before the fixes, 0 after.
+- **Fixed:**
+  - SME offer-document wording;
+  - cover and Definitions terms exempt from chapter scoping;
+  - dd-mm-yyyy, `Jun-26` and "March 31,2025" period headers;
+  - serial-numbered captions;
+  - unit caption lower on the page;
+  - peer footnote setting the issuer's basis;
+  - dates compared as dates;
+  - news-snapshot terms;
+  - clearer message when the accounting basis is not stated.
+- **Correction:** the 16-page newspaper file set aside in the Atomberg run (first page: a Niyogin letter) is the Govindah corrigendum.
+- **Open:**
+  - "not applicable" handling for anchor, rating and OFS fields;
+  - objects table and face value;
+  - basis inference for issuers without subsidiaries;
+  - a `PROSPECTUS` doc type;
+  - weighted-share EPS reconciliation;
+  - re-run on original PDFs.
+- **Checks:** backend 190 passed (8 new synthetic regressions in `backend/tests/test_sme_prospectus_regressions.py`). Frontend unchanged.
+
+## 20 Dec 2026 · Govindah review-round re-run (branch `claude/sleepy-mayer-xx3hcm`)
+
+The outside review's decisions (see `docs/REVIEW_QUESTIONS.md`) were implemented as generic rules and the case was re-run with two new original documents: the BSE listing notice 20261217-3 (PDF) and a screenshot of the BSE issue page. The DRHP (26 Sep 2025, pasted text) was run as a separate case, since it is a superseded draft. Report: [Govindah run report §4](../GOVINDAH_RUN_REPORT.md).
+
+| Final-document case | Baseline (c2dff89) | Now |
+|---|---|---|
+| Catalog fields | 89 | 90 (one optional field: `issue_credit_rating`) |
+| Not applicable (cited) | 0 | 12 (8 anchor, 3 OFS, 1 issue rating) |
+| Populated / applicable | 36 / 89 | 37 / 78 (47.4%) |
+| Values extracted | 66 | 67 |
+| Missing critical | 25 | 18 |
+| Provisional (tier-5 only) | 0 | 4 subscription fields |
+| False values | 1 (`pure_ofs_na_flag` = "NA") | 0 |
+| Citation re-check | 66/66 values, 21/21 metrics | 79/79 rows (67 values + 12 N/A bases), 21/21 metrics |
+| Backend tests | 190 | 201 |
+
+- Atomberg re-run: no regressions; +1 value (offer shares 5,77,36,392 from the BSE issue page); a false value that c2dff89 would have produced (FY24 revenue labelled as the Sep-2026 half year, rebuilt page 451) is now blocked; 167/167 values and 9/9 metrics re-check.
+- DRHP-only case: 21 fields populated, no "[●]" placeholder read as a value, anchor rule correctly not applied (QIB size is "[●]").
+- PC-01..PC-10 all `MANUAL_REVIEW`; PC-08..PC-10 still lack internal bank inputs, which stay local and were not supplied.
+- **Open:** original filed Prospectus PDF; BSE final bid details (to confirm the 2.18x subscription); objects table; basis inference; weighted EPS.
+

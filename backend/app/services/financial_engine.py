@@ -870,7 +870,9 @@ def compute_and_store_financial_metrics(
                     "input_lineage": {"prior": prev_rev.lineage_dict(), "current": curr_rev.lineage_dict()},
                     "unrounded_dec_str": None,
                     "rounded_display_str": (
-                        f"N/A — Cross-basis mismatch ({prev_rev.acct_basis} vs {curr_rev.acct_basis})"
+                        "N/A — Accounting basis not stated on the source pages (standalone or consolidated)"
+                        if prev_rev.acct_basis == curr_rev.acct_basis == "NOT_APPLICABLE"
+                        else f"N/A — Cross-basis mismatch ({prev_rev.acct_basis} vs {curr_rev.acct_basis})"
                     ),
                     "unit": "PERCENT",
                     "period": f"{prev_rev.period}_TO_{curr_rev.period}",

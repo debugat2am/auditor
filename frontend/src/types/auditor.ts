@@ -229,6 +229,8 @@ export interface CoverageSummary {
   total_catalog_fields: number;
   critical_catalog_fields: number;
   populated_catalog_fields: number;
+  not_applicable_fields?: number;
+  applicable_catalog_fields?: number | null;
   populated_pct: number;
   cited_populated_fields: number;
   cited_pct: number;
@@ -555,7 +557,7 @@ export interface Walkthrough {
 export interface ExtractionCoverage {
   deal_id: string;
   mandatory_total: number;
-  counts: Record<"CITED" | "REVIEWER_SET" | "CONFLICT" | "NOT_APPLICABLE" | "UNCITED" | "MISSING", number>;
+  counts: Record<"CITED" | "REVIEWER_SET" | "CONFLICT" | "NOT_APPLICABLE" | "UNCITED" | "MISSING", number> & { PROVISIONAL?: number };
   raw_coverage: string;
   eligible_coverage: string;
   eligible_definition: string;

@@ -19,7 +19,71 @@ Severity reflects impact on a real review. High blocks use with sensitive or dec
 | Medium | All 72 fields are flagged mandatory, including 19 noncritical ones. All 29 missing fields entered the mandatory category. Confirm the required set before scoring accuracy. | `backend/app/services/extractor.py`, `backend/app/configs/field_catalog.yaml` |
 | Medium | Scanned tables lack the word geometry used for wrapped headers. Multi-line OCR headers and multi-row Objects tables remain coverage gaps. | `backend/app/services/restated_table_parser.py`, `backend/app/services/extractor.py` |
 | Medium | Separate issuer, annual and overall checks use one existing exposure value. Confirm distinct utilization bases and instrument scope before relying on headroom. | `backend/app/services/policy_engine.py`, `backend/app/db/models.py` |
+| Medium | Net worth is read from "Total Equity", which includes non-controlling interest. Atomberg FY26: AUditor 1,861.46 against the RHP's "Net worth" 2,220.37, so reconciled RoNW is −79.98% against the printed (67.05%). Decide which definition the IC Note uses. | `backend/app/services/restated_table_parser.py` (label map), `backend/app/services/financial_engine.py` |
+| Medium | Peer metrics stay missing-critical when the RHP states there are no listed peers, and `pure_ofs_na_flag` stays missing-critical for a mixed offer. Both should get a cited "not applicable" rule in `applicability.py` (anchor, OFS and issue-rating rules exist since 20 Dec). | `backend/app/services/filing_terms.py`, `backend/app/services/conflict_detector.py` |
+| Medium | RHP narrative patterns (promoters, sector, registered office, objects, litigation, auditor, subsidiaries, contingent liabilities) are tuned to one layout and missed Atomberg's wording. | `backend/app/services/filing_terms.py` |
+| Medium | Restated statements of issuers without subsidiaries rarely say "standalone", so the basis stays `NOT_APPLICABLE` and revenue growth is blocked. Decide whether a cited "no subsidiary" sentence may set STANDALONE (see `docs/REVIEW_QUESTIONS.md` Q-D1). | `backend/app/services/restated_table_parser.py`, `backend/app/services/financial_engine.py` |
+| Medium | Self-reconciled EPS divides by the current share count, not weighted bonus-adjusted shares (Govindah FY25: ₹7.12 against ₹8.07). | `backend/app/services/financial_engine.py` |
+| Medium | Citations for Atomberg and Govindah prospectuses point at PDFs rebuilt from pasted text, not the filed PDFs. The page text re-checks pass, but printed-page labels and table geometry are the rebuild's, and one Atomberg page (451) only parses safely because of the misaligned-header guard. Re-run on the filed PDFs before relying on page numbers. | `GOVINDAH_RUN_REPORT.md` §4 |
+| Low | `NOT_APPLICABLE` rows raise no exception, so a reviewer confirms them from the field list, not the exception queue. An override still works on them. | `backend/app/services/extractor.py` |
+| Low | No `PROSPECTUS` doc type: a final Prospectus is uploaded as `RHP`. SME objects table, face value, registered office and peer table are not matched. | `backend/app/services/document_classifier.py`, `backend/app/services/filing_terms.py` |
 | Low | The scorecard labels successful ad extraction RapidOCR on Python 3.12 without checking the actual engine. The label can become stale after configuration changes. | `backend/scripts/run_phase5_evaluation.py` |
+
+## Fixed in the review round on the Govindah re-run (20 Dec 2026)
+
+- **Not applicable, cited (new `backend/app/services/applicability.py`).** A field becomes `NOT_APPLICABLE` only when a tier-1 offer document states or arithmetically implies it cannot exist. The row keeps the page and quote, has no value (never zero) and raises no missing-field exception:
+  - OFS fields when the cited offer type is a fresh issue only;
+  - all anchor-book fields when the document says there is no anchor portion, or when its stated maximum anchor share of the QIB portion (valued as printed) is below the minimum anchor bid it defines;
+  - the new non-mandatory `issue_credit_rating` field when the document says no rating is required for an equity-only issue. `credit_rating_grade` (issuer, PC-01) is never touched.
+- **Completeness:** `applicable_catalog_fields` and `not_applicable_fields` added to the run summary; `populated_pct` now uses the applicable denominator. Coverage report counts `PROVISIONAL` separately from `UNCITED`.
+- **Tier-5 values provisional:** a value whose best source is a `PUBLIC_SNAPSHOT` is `NEEDS_REVIEW` with an exception that names the snapshot and asks for exchange bid details.
+- **Traceability:** each not-applicable basis quote is re-checked on its page (`NOT_APPLICABLE_BASIS` rows).
+- **Bug I introduced in c2dff89:** `pure_ofs_na_flag` stored "NA" for a fresh issue, reading as pure OFS; now "Fresh Issue".
+- **False value:** issuer name read as "Scrip Code | Symbol | ISIN No." from a BSE notice table header; names must contain Limited/Ltd.
+- **False value:** cash and equivalents "3" from "Accounting Standard 3"; numbered standards, sections, notes and annexures are stripped before an amount is parsed.
+- **False value (pre-existing):** Atomberg revenue 7,969.76 (FY24) labelled six months to Sep 2026 on a page whose bare-year header row was not under the columns; columns that do not receive their own bare year, or whose header carries two different years, are no longer read.
+- **Missed on SME exchange pages:** BSE issue page lot read only when minimum bid equalled one lot; SME minimum bid is two lots. Price band without a rupee sign, "Issue Size – No. of Shares" and face value now read.
+- **Missed in drafts:** cover offer-type row with "upto" and "₹ [●] lakhs"; summary statements headed "As at March 31st" over bare years; ordinal day suffixes.
+- **UI:** field table shows "Not applicable to this offer (cited)" instead of `[DATA UNAVAILABLE]`; domain counts and the coverage card exclude not-applicable fields; `NOT_APPLICABLE` added to the status filter; Number-Lock and workbook show `[NOT APPLICABLE]`.
+
+## Fixed in the Govindah (SME) real-filing run (20 Dec 2026)
+
+Found by running the pipeline on the Govindah Nutrition BSE SME filings ([report](../GOVINDAH_RUN_REPORT.md)). Regressions are in `backend/tests/test_sme_prospectus_regressions.py` (synthetic values).
+
+- `filing_terms.py`:
+  - SME cover, Definitions and "The Issue" wording is read: price band, lot, fresh and total issue shares, fresh amount in lakhs (converted to crore), no-OFS flag, bid dates, segment, BRLM, registrar, pre- and post-issue shares, promoters, subsidiaries and sector.
+  - The programme dates accept "On or before" and "Stock Exchange" (singular).
+  - OCR'd corrigendum text is read.
+  - A tier-5 news snapshot is read for price band, lot, dates and subscription.
+- `extractor.py`: those full-sentence cover terms are exempt from chapter scoping.
+- `restated_table_parser.py`:
+  - Periods printed as `30-06-2026`, `31.03.2025`, `Jun-26` and "March 31,2025" are recognised, and fused multi-date header cells are split.
+  - Serial numbers and note letters around captions are removed before mapping.
+  - The page unit falls back to the single unit every caption on the page agrees on.
+  - Peer footnotes no longer set the issuer's basis.
+- `conflict_detector.py`: dates compare as calendar dates ("December 16, 2026" = "Dec 16, 2026").
+- `financial_engine.py`: the revenue-growth block says "basis not stated" instead of "mismatch (NOT_APPLICABLE vs NOT_APPLICABLE)".
+
+## Fixed in the Atomberg real-filing run (20 Dec 2026)
+
+Found by running the pipeline on public Atomberg filings ([report](../ATOMBERG_RUN_REPORT.md)). Regressions are in `backend/tests/test_real_layout_regressions.py` (synthetic values).
+
+- `restated_table_parser.py`:
+  - Spanning headers over bare years ("As at September 30, | As at March 31," over "2026 2025 2026 2025 2024") no longer label interim columns as fiscal years. Before the fix, Sep-2025 revenue was stored as FY25.
+  - "As of" and "Six month period ended / Financial Year" headers are parsed.
+  - "Total equity and liabilities" is no longer net worth.
+- `extractor.py`:
+  - The anchor allocation table is followed across pages by serial number up to its Total row. Mutual-fund and insurer sub-tables are not read as allocations. Before the fix, 12 of 53 rows were captured.
+- `filing_terms.py`:
+  - Anchor-letter wording without "in aggregate" or "the" is matched.
+  - The mutual-fund scheme count is captured.
+  - The exchange anchor notice is read.
+  - BSE lot size and segment are read.
+  - Demand-schedule multiples are accepted only if within 0.01 of bid ÷ offered.
+  - The mixed-offer cover table is read: issue mode, OFS shares and fresh-issue amount. Fresh-issue shares are never inferred.
+  - Pre-offer shares are read.
+- `pdf_parser.py`: a bare number that repeats on the page is not a page label (it was "127", the anchor price). "PGIM" is no longer read as page "IM".
+- `conflict_detector.py`: when documents agree, the lower-ranked readings are kept as corroborating references instead of being dropped.
 
 ## Fixed on `fix/pre-freeze-overhaul` (16 Dec 2026)
 
@@ -70,3 +134,24 @@ Decision: all shipped rules except PC-09 are human-verified, so strict mode chan
 **No Tonbo document quirks have been verified.** Only the problem statement, design proposal and an incomplete benchmark are available for context. The real RHP, ads, anchor data, policy, exposure source and bank templates remain outstanding.
 
 The synthetic ad says ₹220 and the exchange notice ₹225. A logged override selects ₹220. The September exposure snapshot predates the October appraisal. Negative numbers in parentheses, stub periods and dual accounting bases belong to the separate test fixture. None of these observations should be attributed to Tonbo.
+
+**Atomberg (public filings, 20 Dec 2026):**
+- Restated losses in FY24, FY25 and FY26, so PC-03 FAIL is genuine. H1 FY27 PAT of 158.96 rests on +930.42 of exceptional income, which EBITDA of 902.08 includes.
+- The RHP computes RoNW as total PAT over owners' net worth, which mixes bases.
+- Page cross-references for Objects (181/182) and Basis for Offer Price (195/196) are inconsistent.
+- The total offer (104,697,909 shares) is only derivable as anchor plus the BSE issue size, which is about ₹1,329.7 crore at ₹127. It would fail PC-02 if a reviewer enters it.
+- The ₹9 employee discount is inferred (₹40 million ÷ 338,983), not read from a document.
+
+### Govindah Nutrition (SME, Dec 2026) observations
+
+The full list, with page numbers, is in [Govindah run report](../GOVINDAH_RUN_REPORT.md) §3. The main ones:
+- **RoNW.** Printed figures use average net worth; the issuer's own Definitions and Annexure ZD say year-end (37.58% against 31.80% for FY26).
+- **EBITDA.** The KPI figure adds back interest only (2,087.46). Definitions and CareEdge add back all finance cost (2,223.06), and CareEdge prints 2,223.06 as Q1 EBITDA.
+- **EPS.** Restated FY24 and FY25 EPS are not bonus-adjusted.
+- **Peer P/E.** The "average" (44.53) is the midpoint of high and low; the mean is 35.07.
+- **Working-capital object.** Projected FY27 working capital is below the current level, so the ₹3,300 lakh object reads as replacing bank lines.
+- **D2C revenue.** It equals sales to the promoter's LLP.
+- **Disclosure errors:**
+  - two different ISINs;
+  - litigation materiality threshold mis-stated;
+  - Section 454 adjudications not shown under regulatory actions.

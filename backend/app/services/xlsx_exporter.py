@@ -195,6 +195,8 @@ def export_ipo_working_xlsx(
     def _display_value(ev) -> str | float:
         if not ev or ev.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL"}:
             return "[DATA UNAVAILABLE]"
+        if ev.val_status == "NOT_APPLICABLE":
+            return "[NOT APPLICABLE — cited basis]"
         if ev.val_status == "DERIVED":
             return "[DERIVED — see calculated metric]"
         if ev.val_status == "CONFLICTING":

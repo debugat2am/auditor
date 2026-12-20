@@ -32,7 +32,7 @@ At the end of every major feature, bug fix, or daily test run, update the releva
 
 - **Backend (`backend/`):** Python `3.12` (`pyproject.toml` pins `>=3.12,<3.13` for Linux `rapidocr-onnxruntime` wheels), FastAPI, SQLAlchemy 2.x, SQLite WAL (`auditor.db` default under `STORAGE_ROOT` / `$RAILWAY_VOLUME_MOUNT_PATH/storage`; auto-preserves an existing `tracenote.db` when `auditor.db` is absent).
 - **Frontend (`frontend/`):** React 18, TypeScript, Vite 6 across 9 views (`Dashboard`, `New IPO Case` + `Deal Workspace`, `Documents`, `Extraction & Evidence`, `Financial Analysis`, `Policy Checks`, `Scenarios`, `Reports & Exports`, `Audit Trail`).
-- **Governance YAML (`backend/app/configs/`):** `field_catalog.yaml` (`0.3-dictionary`: `89` fields across 8 domains, 53 `CRITICAL` and 36 `NON-CRITICAL`; `mandatory_set_verified: false`), `sot_matrix.yaml` (6-tier precedence & Field-SOT routing), `policy_rules.yaml` (`PC-01`..`PC-10`), `allocation_profiles.yaml`.
+- **Governance YAML (`backend/app/configs/`):** `field_catalog.yaml` (`0.3-dictionary`: `90` fields across 8 domains, 53 `CRITICAL` and 37 `NON-CRITICAL`; `mandatory_set_verified: false`), `sot_matrix.yaml` (6-tier precedence & Field-SOT routing), `policy_rules.yaml` (`PC-01`..`PC-10`), `allocation_profiles.yaml`.
 - **OCR & Office Backends:**
   - OCR order: `RapidOCR` (primary) -> `Tesseract` (local fallback / Re-OCR alternate) -> `PaddleOCR` (optional).
   - Office recalc & DOCX->PDF: `OFFICE_BACKEND=auto` uses native Microsoft Excel/Word COM (`pywin32`, `com` backend with `CalculateFullRebuild` + Word TOC/bookmark sync) on Windows with Office installed, or headless LibreOffice (`OFFICE_BACKEND=libreoffice`) on Linux/containers (XLSX recalc + DOCX->PDF without Word COM sync).
@@ -53,7 +53,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-# Full backend test suite (17 test files; 166 passed in CI on efe9cd8, 19 Dec 2026)
+# Full backend test suite (21 test files; 201 passed locally on 20 Dec 2026)
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Reproducible Phase 5 L1-L6 synthetic evaluation CLI (writes backend/storage/cache/phase5_synthetic_scorecard.json)

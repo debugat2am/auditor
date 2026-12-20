@@ -110,6 +110,7 @@ const OVERRIDE_UNITS = ["INR", "INR_CRORE", "INR_MILLION", "INR_LAKH", "SHARES",
 
 const FIELD_STATUS_OPTIONS = [
   "EXTRACTED", "OVERRIDDEN", "DERIVED", "CONFLICTING", "NEEDS_REVIEW", "MISSING_CRITICAL", "MISSING_NON_CRITICAL",
+  "NOT_APPLICABLE",
 ];
 
 function periodLabel(period: string, basis: string): string {
@@ -348,7 +349,7 @@ export function CaseDetailView({
         null;
       if (firstPopulated) handleSelectField(firstPopulated);
       setActionMsg(
-        `Run ${run.run_id} completed in ${run.duration_ms} ms (${run.docs_scanned} docs, ${run.coverage.populated_catalog_fields}/${run.coverage.total_catalog_fields} provisional catalog fields, ${run.coverage.cited_pct}% cited, ${run.local_only_isolated_docs.length} local-only docs, ${run.coverage.external_llm_calls_made} external LLM calls).`
+        `Run ${run.run_id} completed in ${run.duration_ms} ms (${run.docs_scanned} docs, ${run.coverage.populated_catalog_fields}/${run.coverage.applicable_catalog_fields ?? run.coverage.total_catalog_fields} applicable catalog fields, ${run.coverage.cited_pct}% cited, ${run.local_only_isolated_docs.length} local-only docs, ${run.coverage.external_llm_calls_made} external LLM calls).`
       );
       await loadWorkspaceData();
       onRefreshCase();
@@ -633,7 +634,7 @@ export function CaseDetailView({
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-title">Documents &amp; evidence</div>
               <div className="stat-value tabular">
-                {docs.length} docs · {coverage ? `${coverage.populated_catalog_fields} of ${coverage.total_catalog_fields}` : "0"} fields
+                {docs.length} docs · {coverage ? `${coverage.populated_catalog_fields} of ${coverage.applicable_catalog_fields ?? coverage.total_catalog_fields}` : "0"} fields
               </div>
               <div className="stat-detail">
                 With page + quote: <strong className="mono">{coverage?.cited_pct ?? 0}%</strong> · Kept local (never sent to AI):{" "}
@@ -1136,9 +1137,14 @@ export function CaseDetailView({
               <div className="card" style={{ marginBottom: 0 }}>
                 <div className="card-title">Fields populated with citations</div>
                 <div className="stat-value tabular">
-                  {coverage.populated_catalog_fields} of {coverage.total_catalog_fields}{" "}
+                  {coverage.populated_catalog_fields} of {coverage.applicable_catalog_fields ?? coverage.total_catalog_fields}{" "}
                   <span className="stat-detail">({coverage.populated_pct}%)</span>
                 </div>
+                {(coverage.not_applicable_fields ?? 0) > 0 && (
+                  <div className="stat-detail">
+                    {coverage.not_applicable_fields} of {coverage.total_catalog_fields} fields not applicable to this offer, each with a cited basis
+                  </div>
+                )}
                 <div className="stat-detail">
                   With page and verbatim quote: <strong className="mono">{coverage.cited_pct}%</strong>
                 </div>
@@ -1235,15 +1241,16 @@ export function CaseDetailView({
                 </div>
               ) : (
                 groupedDomains.map(([domName, domFields]) => {
+                  const naCnt = domFields.filter((f) => f.val_status === "NOT_APPLICABLE").length;
                   const popCnt = domFields.filter(
-                    (f) => f.val_status !== "MISSING_CRITICAL" && f.val_status !== "MISSING_NON_CRITICAL"
+                    (f) => f.val_status !== "MISSING_CRITICAL" && f.val_status !== "MISSING_NON_CRITICAL" && f.val_status !== "NOT_APPLICABLE"
                   ).length;
                   return (
                     <div key={domName} className="card" style={{ padding: 0, overflow: "hidden" }}>
                       <div className="domain-header">
                         <strong style={{ fontSize: "0.8125rem" }}>{DOMAIN_LABELS[domName] ?? domName}</strong>
                         <span className="stat-detail">
-                          {popCnt} of {domFields.length} available
+                          {popCnt} of {domFields.length - naCnt} available{naCnt > 0 ? ` · ${naCnt} not applicable` : ""}
                         </span>
                       </div>
                       <div className="table-wrap">
@@ -1291,6 +1298,10 @@ export function CaseDetailView({
                                       </span>
                                     ) : f.val_status === "DERIVED" ? (
                                       <span className="subtle-id">Derived: see Financial Analysis</span>
+                                    ) : f.val_status === "NOT_APPLICABLE" ? (
+                                      <span className="subtle-id" title={f.confidence_basis ?? undefined}>
+                                        Not applicable to this offer (cited)
+                                      </span>
                                     ) : (
                                       <span className="data-unavailable">[DATA UNAVAILABLE]</span>
                                     )}
