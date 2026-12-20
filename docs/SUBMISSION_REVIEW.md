@@ -2,13 +2,13 @@
 
 ## Decision
 
-**Freeze new features today.** The team can review one small dashboard fix. Keep the current deployment if there is no time to run CI, redeploy, rehearse the public link and roll back if necessary. No financial logic, policy rules, database schema or backend permissions changed.
+**Freeze new features today.** Review the dashboard, scenario validation and audit fixes before deployment. Keep the current deployment if there is no time to run CI, redeploy, rehearse the public link and roll back if necessary. Policy thresholds, database schema and backend permissions are unchanged. The scenario form now requires explicit confirmation before assuming zero exposure change.
 
 ## Sync and review log
 
 - Synced the previous local checkout at `55c4d72`, which was 36 commits behind, to GitHub [main at 2fc8909](https://github.com/debugat2am/auditor/commit/2fc8909fcb95210c2af97ee85e9f524dfd03c795). Local main and remote main matched. The previous branch was preserved.
 - Checked the company names against tracked files, available Git history, tests and GitHub PR descriptions. Reviewed the dashboard at phone and desktop widths.
-- Isolated the proposed UI fix on local branch `fix/submission-demo-availability`. No push, merge or Railway deployment was made. The production revision and submission portal status remain unverified.
+- Isolated the changes on branch `fix/submission-demo-availability`. The production revision and submission portal status remain unverified.
 
 ## Was the app tested against Atomberg and Govindah IPOs?
 
@@ -29,7 +29,7 @@ With an empty public case list, **Open synthetic demo** was enabled. Clicking it
 | Check | Result |
 |---|---|
 | [GitHub CI on main](https://github.com/debugat2am/auditor/actions/runs/50548481176) | Backend and frontend jobs passed before this patch |
-| Frontend tests | 4 passed before, 5 passed after adding the regression test |
+| Frontend tests | 6 passed including demo availability and validation error handling |
 | TypeScript and Vite production build | Passed |
 | Local backend subset | 33 passed in 128.69 seconds. The complete suite was not rerun locally. |
 | Headless Chromium | Empty public list kept Connected and disabled launch at both widths. Local and seeded public-mode flows opened the case overview. Public mode was simulated against an isolated local API. |
@@ -40,7 +40,7 @@ The existing requirements installed the missing python-pptx dependency locally. 
 .venv/bin/python -m pytest -q tests/test_mandatory_score.py tests/test_reconciliation.py tests/test_review_phase1.py tests/test_pre_freeze_regressions.py
 ```
 
-From `frontend/`, run `npm test` and `npm run build`. Changed files are `frontend/src/App.tsx`, `frontend/src/pages/Dashboard.tsx` and `frontend/tests/case-read-only.test.mjs`.
+From `frontend/`, run `npm test` and `npm run build`. The additional scenario suite passed 9 tests in `backend/tests/test_phase3_engine.py`. The new regression rejects ambiguous amounts, verifies signed movement against PC-06, and checks the audit event before and after values.
 
 ## Before submission
 

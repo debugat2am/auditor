@@ -42,6 +42,15 @@ export class ApiError extends Error {
 function detailMessage(data: unknown): string | null {
   const detail = (data as { detail?: unknown } | null)?.detail;
   if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((issue) => {
+      if (typeof issue?.msg !== "string") return [];
+      const field = Array.isArray(issue.loc) ? issue.loc[issue.loc.length - 1] : undefined;
+      const label = typeof field === "string" && field !== "body" ? field.replace(/_/g, " ") + ": " : "";
+      return [label + issue.msg.replace(/^Value error, /, "")];
+    });
+    return messages.join(" ") || null;
+  }
   if (detail && typeof detail === "object") {
     const d = detail as { message?: unknown; error?: unknown; blockers?: unknown };
     if (Array.isArray(d.blockers) && d.blockers.length) {

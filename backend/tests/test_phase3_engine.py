@@ -721,3 +721,30 @@ def test_bid_quantities_and_review_authority(tmp_path, monkeypatch, reviewer_hea
             assert client.post(base + "/comments", json=body, headers=reviewer_headers).status_code == 503
     finally:
         eng.dispose()
+
+
+def test_exposure_change_must_be_explicit_and_audited(tmp_path, monkeypatch):
+    app, eng, sessions = _make_isolated_env(tmp_path, monkeypatch)
+    try:
+        with sessions() as db:
+            deal, _ = _seed_deal_and_fields(db, existing_exp_cr="42")
+            url = f"/api/cases/{deal.deal_id}/scenarios"
+        with TestClient(app) as client:
+            bid = {"input_mode": "ALLOTMENT_CR", "lots_or_shares": "6", "assumed_price_inr": "100"}
+            for invalid in ("3%", "1 to 5", "1,2", "3.1.2", "", None):
+                response = client.post(url, json={**bid, "post_cutoff_mvmt": "QUANTIFIED",
+                                                  "post_cutoff_mvmt_cr": invalid})
+                assert response.status_code == 422, invalid
+            first = client.post(url, json=bid).json()
+            assert first["active_scenario"]["scenario_ver"] == 1
+            assert next(t for t in first["compliance_tests"] if t["rule_id"] == "PC-06")["status_4state"] == "MANUAL_REVIEW"
+            for amount, expected in [("+3", "FAIL"), ("-1.25", "PASS")]:
+                result = client.post(url, json={**bid, "post_cutoff_mvmt": "QUANTIFIED",
+                                                "post_cutoff_mvmt_cr": amount}).json()
+                assert next(t for t in result["compliance_tests"] if t["rule_id"] == "PC-06")["status_4state"] == expected
+            with sessions() as db:
+                event = db.query(AuditEvent).filter_by(action_type="SCENARIO_CREATED", version_tag="v3.0").one()
+                assert json.loads(event.before_json)["prev_status"] == "ACTIVE"
+                assert json.loads(event.after_json)["post_cutoff_mvmt_cr"] == "-1.25"
+    finally:
+        eng.dispose()

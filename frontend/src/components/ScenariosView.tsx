@@ -26,8 +26,8 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
   const [observedPrice, setObservedPrice] = useState("");
   const [assumedPrice, setAssumedPrice] = useState(defaultPrice);
   const priceTouched = useRef(false);
-  const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("CONFIRMED_ZERO");
-  const [mvmtCr, setMvmtCr] = useState("0");
+  const [postCutoffMvmt, setPostCutoffMvmt] = useState<"UNKNOWN" | "CONFIRMED_ZERO" | "QUANTIFIED">("UNKNOWN");
+  const [mvmtCr, setMvmtCr] = useState("");
   const [author, setAuthor] = useState(defaultAuthor);
   const [notes, setNotes] = useState("");
 
@@ -169,7 +169,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
                 {postCutoffMvmt === "QUANTIFIED" && (
                   <div className="form-field">
                     <label className="form-label" htmlFor="sc-mvmt-cr">Change in exposure (INR Cr)</label>
-                    <input id="sc-mvmt-cr" className="input mono" value={mvmtCr} onChange={(e) => setMvmtCr(e.target.value)} />
+                    <input id="sc-mvmt-cr" required placeholder="e.g. 2.5 or -1.25" className="input mono" value={mvmtCr} onChange={(e) => setMvmtCr(e.target.value)} />
                   </div>
                 )}
 

@@ -114,3 +114,7 @@ UC2 problem statement · Phase 3 submission · [Timeline, redrawn from the suppl
 ## 20 Dec 2026 · local submission review
 
 [Submission review](../SUBMISSION_REVIEW.md) records the evidence for Tonbo and the absence of verified Atomberg or Govindah runs. On top of `main` at `2fc8909`, the local dashboard patch disables an unseeded public demo and separates launch errors from API health. Five frontend tests, the production build and 33 targeted backend tests passed. Chromium checks covered 390 and 1440 pixel widths with simulated public mode. Production was not changed.
+
+### Submission patch validation
+
+The scenario form now defaults to unknown movement. Confirm nil explicitly or supply a signed amount in crore. The API rejects ambiguous movement such as `3%`, which previously created a scenario. Audit events retain the prior status before supersession and the movement amount. Validation errors show the message without echoing the rejected request. Local checks passed for 9 scenario tests, 6 frontend tests and the production build. See [submission review](../SUBMISSION_REVIEW.md).
