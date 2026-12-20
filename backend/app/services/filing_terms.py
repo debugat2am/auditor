@@ -52,10 +52,10 @@ def terms(kind: str, text: str):
         if m := match(r"Employee Reservation Portion of (?:up to )?([\d,]+) Equity Shares"):
             yield item("employee_reserved_shares", m, 1, 1)
     if kind == "RHP":
-        planned = r" On or about (?:[A-Za-z]+, )?([A-Za-z]+ \d{1,2}, \d{4})"
+        planned = r" On or (?:about|before) (?:[A-Za-z]+,? )?([A-Za-z]+ \d{1,2}, \d{4})"
         if m := match(r"Finali[sz]ation of (?:the )?Basis of Allotment with the Designated Stock Exchange" + planned):
             yield item("allotment_date", m)
-        if m := match(r"Commencement of trading of (?:the )?Equity Shares on the Stock Exchanges" + planned):
+        if m := match(r"Commencement of trading of (?:the )?Equity Shares on the Stock Exchanges?" + planned):
             yield item("listing_date", m)
         if m := match(r"Overview We are an? (?:global |leading )?([a-z &/-]{3,65}?) original equipment manufacturer\b"):
             yield item("sector_industry", m)
@@ -65,13 +65,13 @@ def terms(kind: str, text: str):
                 scale = Decimal("0.1") if m[1].lower().startswith("million") else Decimal(1)
                 yield item("contingent_liabilities_cr", m, 4, scale)
                 yield item("contingent_liabilities_nature", m, 2)
-        if m := match(r"statutory auditors of our Company, namely, (.{2,120}?, Chartered Accountants)"):
+        if m := match(r"statutory auditors of our Company, (?:namely|being),? (.{2,120}?,? Chartered Accountants)"):
             yield item("statutory_auditor", m)
         if m := match(r"The subsidiaries of our Company, being (.{2,350}?) For further details"):
             yield item("subsidiaries", m)
         if m := match(r"listed on the Stock Exchanges, being (.{2,180}?) \(“NSE”"):
             yield item("listing_exchange", m)
-        if m := match(r"OUR PROMOTERS:\s*(.{3,400}?) DETAILS OF THE OFFER"):
+        if m := match(r"OUR PROMOTERS?:\s*(.{3,400}?) DETAILS OF THE (?:OFFER|ISSUE)"):
             yield item("promoters_list", m)
         if m := match(r"TYPE FRESH ISSUE SIZE OFFER FOR SALE SIZE TOTAL OFFER SIZE .{0,90}?Offer for Sale (Not applicable|Nil) Up to"):
             yield "fresh_issue_shares", m[1], m[0], "0"
@@ -97,6 +97,10 @@ def terms(kind: str, text: str):
                 yield "object_amounts_inr", m[1], m[0], "0"
         if m := match(r"((?:BSE Limited|BSE) and (?:National Stock Exchange of India Limited|NSE))\s*\("):
             yield item("listing_exchange", m)
+    if kind in {"RHP", "RHP_ADDENDUM"}:
+        yield from sme_offer_document_terms(t)
+    if kind == "PUBLIC_SNAPSHOT":
+        yield from snapshot_terms(t)
     if kind == "EXCHANGE_NSE_BSE":
         yield from demand_schedule_terms(t)
     if kind == "ANCHOR_LETTER":
@@ -176,3 +180,79 @@ def peer_terms(text):
         for name, col in (("peer_pe_ratio", 6), ("peer_ronw_pct", 9)):
             if re.fullmatch(r"-?[\d,]+(?:\.\d+)?", row[col]):
                 yield name, row[col], row[0], row[col].replace(",", ""), key
+
+
+LAKH_TO_CRORE = Decimal("0.01")
+# OCR'd newspaper text: "PIJBLIC", "t 10.00" for "₹ 10.00".
+_OCR_RUPEE = r"(?:Rs\.?|INR|₹|t)\s*"
+
+
+def sme_offer_document_terms(t: str):
+    """SME (Chapter IX) offer-document wording: cover, definitions, 'The Issue' table and issue programme.
+
+    Each pattern needs the full phrase, so a figure is taken only from its own sentence. Amounts in lakhs are
+    converted to crore; nothing is computed from other figures.
+    """
+    def m_(pattern):
+        return re.search(pattern, t, re.I)
+
+    if m := m_(rf"Price band of a minimum price of {RUPEES}({NUMBER}) per Equity Share \(Floor Price\) and the maximum "
+               rf"price of {RUPEES}({NUMBER}) per Equity Share \(Cap Price\)"):
+        yield "price_band_floor", m[1], m[0], m[1].replace(",", "")
+        yield "price_band_cap", m[2], m[0], m[2].replace(",", "")
+    if m := m_(r"Bid Lot ([\d,]+) Equity Shares and in multiples of ([\d,]+) Equity Shares thereafter"):
+        yield "lot_size_shares", m[2], m[0], m[2].replace(",", "")
+    if m := m_(rf"(?:Fresh Issue of|ISSUE OF UP TO) (?:up to )?([\d,]{{5,}})\*? EQUITY SHARES OF FACE VALUE OF {_OCR_RUPEE}10"):
+        yield "fresh_issue_shares", m[1], m[0], m[1].replace(",", "")
+    elif m := m_(r"Fresh Issue Up to ([\d,]{5,}) Equity Shares"):
+        yield "fresh_issue_shares", m[1], m[0], m[1].replace(",", "")
+    if m := m_(rf"FRESH ISSUE OF UP TO [\d,]+ EQUITY SHARES OF FACE VALUE OF {RUPEES}[\d.]+ EACH AGGREGATING UP TO "
+               rf"{RUPEES}({NUMBER}) LAKHS BY OUR COMPANY"):
+        yield "fresh_issue_amount_cr", m[1], m[0], str(Decimal(m[1].replace(",", "")) * LAKH_TO_CRORE)
+    if m := m_(r"OFFER FOR SALE SIZE TOTAL ISSUE SIZE .{0,140}?Fresh Issue of [\d,]+ Equity Shares aggregating up to "
+               rf"{RUPEES}{NUMBER} lakhs (NA|Nil|Not applicable) Up to ([\d,]+) Equity Shares"):
+        yield "pure_ofs_na_flag", m[1], m[0], None
+        yield "issue_mode", "Fresh Issue", m[0], None
+        yield "total_offer_shares", m[2], m[0], m[2].replace(",", "")
+    if m := m_(r"BID\s*/\s*ISSUE OPENS ON:? (?:[A-Za-z]+[.,]? )?([A-Za-z]+ \d{1,2}, \d{4})"):
+        yield "bid_open_date", m[1], m[0], None
+    if m := m_(r"BID\s*/\s*ISSUE CLOSES ON:? (?:[A-Za-z]+[.,]? )?([A-Za-z]+ \d{1,2}, \d{4})"):
+        yield "bid_close_date", m[1], m[0], None
+    if m := m_(r"proposed to be listed on the (SME Platform of BSE Limited|SME Platform of National Stock Exchange of India Limited|EMERGE Platform of NSE)"):
+        yield "ipo_segment", "SME", m[0], None
+        yield "listing_exchange", m[1], m[0], None
+    if m := m_(r"The book running (?:lead )?manager to the issue, i\.e\.? (.{3,90}?), SEBI Regist"):
+        yield "brlm_names", m[1], m[0], None
+    if m := m_(r"Registrar to the Issue being (.{3,90}?)\. "):
+        yield "registrar_name", m[1], m[0], None
+    if m := m_(r"Equity Shares outstanding prior to the Issue ([\d,]+) Equity shares"):
+        yield "pre_post_issue_share_count", m[1], m[0], m[1].replace(",", "")
+    if m := m_(r"Equity Shares outstanding after the Issue ([\d,]+) Equity shares"):
+        yield "post_issue_total_shares", m[1], m[0], m[1].replace(",", "")
+    if m := m_(r"our Company does not have any subsidiary(?: company)?"):
+        yield "subsidiaries", "None", m[0], None
+    if m := m_(r"We are an? ([a-z &-]{3,40}?) company based out of [A-Za-z, ]{3,40} in the business of ([a-z ,&-]{5,120}?) under the brand"):
+        yield "sector_industry", f"{m[1]} ({m[2]})", m[0], None
+
+
+def snapshot_terms(t: str):
+    """Tier-5 news snapshot (for example an allotment-day article). Never overrides an offer document."""
+    def m_(pattern):
+        return re.search(pattern, t, re.I)
+
+    if m := m_(rf"Price band {RUPEES}({NUMBER}) to {RUPEES}({NUMBER}) per share"):
+        yield "price_band_floor", m[1], m[0], m[1].replace(",", "")
+        yield "price_band_cap", m[2], m[0], m[2].replace(",", "")
+    if m := m_(r"Lot size ([\d,]+) shares"):
+        yield "lot_size_shares", m[1], m[0], m[1].replace(",", "")
+    if m := m_(r"Allotment date ([A-Za-z]{3} \d{1,2}, \d{4})"):
+        yield "allotment_date", m[1], m[0], None
+    if m := m_(r"Listing date ([A-Za-z]{3} \d{1,2}, \d{4})"):
+        yield "listing_date", m[1], m[0], None
+    if m := m_(rf"Overall subscription ({NUMBER}) times"):
+        yield "total_subscription_times", m[1], m[0], m[1]
+    for name, label in (("rii_subscription_times", r"Retail Individual category subscribed"),
+                        ("nii_subscription_times", r"Non-Institutional Investors \(NIIs\) subscribed"),
+                        ("qib_subscription_times", r"Qualified Institutional Buyers \(QIBs\) booked")):
+        if m := m_(label + rf" ({NUMBER}) times"):
+            yield name, m[1], m[0], m[1]

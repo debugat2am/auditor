@@ -85,3 +85,26 @@ IDs follow proposal Table 11.2. A provisional implementation does not resolve a 
 ## 20 Dec 2026 · Atomberg real-filing coverage (not accuracy)
 
 Five public filings were used: BSE issue page, demand schedule, exchange anchor notice, anchor letter, and the RHP rebuilt from text. **Extracted rows:** 40 before fixes, 166 after. **Mandatory coverage:** 30/72. **Missing critical:** 26 of 53. **Citation re-check:** 166/166 values and 7/7 metrics. No ground truth was labelled, so this measures coverage and citation integrity, not accuracy. Backend tests: 182 passed. Details: [Atomberg run report](../ATOMBERG_RUN_REPORT.md).
+
+## 20 Dec 2026 · Govindah Nutrition (SME) real-filing coverage (not accuracy)
+
+Three documents were used:
+- the Prospectus, rebuilt from pasted text;
+- the newspaper RHP corrigendum (OCR);
+- a news snapshot.
+
+| | Before fixes | After fixes |
+|---|---|---|
+| Catalog fields populated (of 89) | 6 | 36 |
+| Missing critical | 47 | 25 |
+| Citation re-check | — | 66/66 values, 21/21 metrics |
+| Conflicts | — | 0 |
+
+Metrics:
+- issue size ₹68.44–72.08 cr;
+- post-issue market cap ₹258.41–272.17 cr;
+- P/E at cap 16.38 (pre-issue EPS).
+
+All ten policy rules are `MANUAL_REVIEW`; SME thresholds are not set for PC-01, PC-02 and PC-06.
+
+No ground truth was labelled. Backend tests: 190 passed. Details: [Govindah run report](../GOVINDAH_RUN_REPORT.md).

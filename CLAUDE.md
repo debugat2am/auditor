@@ -53,7 +53,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-# Full backend test suite (17 test files; 166 passed in CI on efe9cd8, 19 Dec 2026)
+# Full backend test suite (20 test files; 190 passed locally on 20 Dec 2026)
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Reproducible Phase 5 L1-L6 synthetic evaluation CLI (writes backend/storage/cache/phase5_synthetic_scorecard.json)

@@ -50,6 +50,15 @@ def detect_unit(text: str) -> tuple[str, Decimal] | None:
     return None
 
 
+def detect_page_unit(text: str) -> tuple[str, Decimal] | None:
+    """Unit for a whole page: the caption near the top, else the single unit every caption on the page agrees on."""
+    top = detect_unit((text or "")[:1500])
+    if top:
+        return top
+    found = {_UNIT_WORD[m.group(1).lower()] for rx in (_UNIT_CAPTION, _UNIT_CAPTION2) for m in rx.finditer(text or "")}
+    return found.pop() if len(found) == 1 else None
+
+
 # --------------------------------------------------------------------------- periods
 _MONTHS = {m: i for i, m in enumerate(
     ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"], 1)}
@@ -69,7 +78,7 @@ def _fy_of(month: int, year: int) -> int:
 
 
 def _find_date(text: str) -> tuple[int, int] | None:
-    for m in re.finditer(r"([A-Za-z]{3,9})\.?\s+\d{1,2},?\s+(\d{4})|\d{1,2}\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})", text):
+    for m in re.finditer(r"([A-Za-z]{3,9})\.?\s+\d{1,2},?\s*(\d{4})|\d{1,2}\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})", text):
         mon = m.group(1) or m.group(3)
         yr = int(m.group(2) or m.group(4))
         mn = _month_no(mon)
@@ -91,6 +100,16 @@ def normalise_period(text: str) -> str | None:
             return {3: "", 6: "3M", 9: "6M", 12: "9M"}[month] + f"FY{_fy_of(month, int(short[2])) % 100:02d}"
     if not t:
         return None
+    numeric = re.search(r"\b(\d{1,2})[-./](\d{1,2})[-./]((?:19|20)\d{2})\b", t)
+    if numeric and int(numeric[1]) <= 31 and 1 <= int(numeric[2]) <= 12 and not re.search(r"[A-Za-z]{3,9}\.?\s+\d{1,2},", t):
+        month, year = int(numeric[2]), int(numeric[3])
+        if month in (3, 6, 9, 12):
+            return {3: "", 6: "3M", 9: "6M", 12: "9M"}[month] + f"FY{_fy_of(month, year) % 100:02d}"
+        return None
+    mon_yy = re.fullmatch(r"([A-Za-z]{3})[-' ](\d{2})", t)
+    if mon_yy and _month_no(mon_yy[1]) in (3, 6, 9, 12):
+        month = _month_no(mon_yy[1])
+        return {3: "", 6: "3M", 9: "6M", 12: "9M"}[month] + f"FY{_fy_of(month, 2000 + int(mon_yy[2])) % 100:02d}"
     m = re.search(r"\b(three|six|nine|twelve|3|6|9|12)\s*[- ]?\s*months?\s+(?:period\s+)?ended\s+(.*)", t, re.I)
     if m:
         d = _find_date(m.group(2))
@@ -273,6 +292,10 @@ FIN_LABEL_MAP: list[tuple[str, str, re.Pattern[str], re.Pattern[str] | None]] = 
 
 def map_label(label: str) -> tuple[str, str] | None:
     lab = " ".join((label or "").split())
+    # Restated annexures print a serial ("1", "(a)", "b.", "A:") before the caption and the note letter after it
+    # ("1 Revenue From Operations P"); neither is part of the caption.
+    lab = re.sub(r"^(?:\d{1,2}\.?|\(?[a-z]\)|[a-z]\.|[A-Z]:)\s+", "", lab)
+    lab = re.sub(r"\s+[A-Z]{1,2}$", "", lab) if re.search(r"[a-z]", lab) else lab
     for fname, kind, rx, excl in FIN_LABEL_MAP:
         if rx.search(lab) and not (excl and excl.search(lab)):
             return fname, kind
@@ -335,7 +358,8 @@ def _numeric_row(line: Line) -> tuple[str, list[Cell]] | None:
     return label, nums
 
 
-_MULTI_PERIOD_RX = re.compile(r"(?:fiscal(?:\s+year)?|fy|financial\s+year)\s*'?\s*\d{4}(?:\s*[-/]\s*\d{2,4})?", re.I)
+_MULTI_PERIOD_RX = re.compile(r"(?:fiscal(?:\s+year)?|fy|financial\s+year)\s*'?\s*\d{4}(?:\s*[-/]\s*\d{2,4})?"
+                              r"|\b\d{1,2}[-./]\d{1,2}[-./](?:19|20)\d{2}\b|\b(?:Mar|Jun|Sep|Dec)-\d{2}\b", re.I)
 
 
 def _split_multi_period_cell(cell: Cell) -> list[Cell]:
@@ -374,7 +398,7 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
             i += 1
 
     out: list[ParsedCellValue] = []
-    page_unit = detect_unit(page_text[:1500]) or default_unit
+    page_unit = detect_page_unit(page_text) or default_unit
     for gi, g in enumerate(groups):
         end_idx = groups[gi + 1].first if gi + 1 < len(groups) else len(lines)
         rows: list[tuple[int, str, list[Cell]]] = []
@@ -425,7 +449,10 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
         unit = detect_unit(ctx) or page_unit
         basis = detect_basis(" ".join([title] + ctx_lines)) if title or ctx_lines else "NOT_APPLICABLE"
         if basis == "NOT_APPLICABLE":
-            basis = detect_basis(page_text[:1200])
+            # A peer-comparison footnote ("financials of the listed peers are on a consolidated basis") says nothing
+            # about the issuer's own statements.
+            own = " ".join(x for x in re.split(r"(?<=[.;])\s+", page_text[:1200]) if not re.search(r"\bpeers?\b", x, re.I))
+            basis = detect_basis(own)
         # 4) rows
         for idx, label, nums in rows:
             mapped = map_label(label)

@@ -12,7 +12,7 @@ This is the first run of the AUditor pipeline on a real mainboard IPO, using pub
 | Anchor intimation letter | `ANCHOR_LETTER` | 5 | 53 allocations, MF sub-table and insurer sub-table |
 | RHP dated 6 Dec 2026 | `RHP` | 586 | **Rebuilt from pasted text, not the original PDF.** See the caveat below. |
 
-Duplicate uploads had identical hashes and were processed once. One other upload, a 16-page Regulation 30/51 intimation from a different BSE-listed company (scrip 538772), is not an Atomberg document and was not processed.
+Duplicate uploads had identical hashes and were processed once. One other upload, a 16-page newspaper file, was set aside here as another company's intimation because its first page is a Niyogin Fintech (BSE 538772) letter. **Correction:** pages 2–15 are the Govindah Nutrition RHP corrigendum; it is processed in `docs/GOVINDAH_RUN_REPORT.md`.
 
 **RHP caveat:** the original RHP PDF was not supplied. Its text, 581 pages with page 279 unreadable, was rebuilt into a PDF with one page per printed page. The rebuild places numbers and period headers in columns so that the geometric table parser can run, but spanning or wrapped headers in the original cannot be reproduced faithfully. RHP coverage figures below are therefore indicative. The original PDF should be re-run.
 

@@ -1122,6 +1122,11 @@ def run_deal_extraction(
                         # Explicit corporate governance and legal summary headings can
                         # sit outside the inferred risk chapter in a long prospectus.
                         "governance_notes", "material_litigations",
+                        # Offer terms printed on the cover, in Definitions and in the issue programme; the
+                        # patterns need the whole sentence, so they are not limited to the offer chapter.
+                        "price_band_floor", "price_band_cap", "lot_size_shares", "fresh_issue_shares",
+                        "fresh_issue_amount_cr", "bid_open_date", "bid_close_date", "ipo_segment", "brlm_names",
+                        "registrar_name", "promoters_list", "issue_mode", "total_offer_shares",
                     })
                 )
         finally:

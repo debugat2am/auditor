@@ -153,4 +153,35 @@ The pipeline was run end to end on the public Atomberg Technologies filings in a
   - peer metrics and `pure_ofs_na_flag` should be "not applicable" rather than missing-critical when the RHP says so or the offer is mixed
   - RHP narrative patterns for promoters, sector, objects, litigation and auditor do not match this layout
   - re-run on the original RHP PDF
-- **Checks:** backend 182 passed (10 new synthetic-layout regressions in `backend/tests/test_real_layout_regressions.py`). Frontend unchanged. Govindah run deferred.
+- **Checks:** backend 182 passed (10 new synthetic-layout regressions in `backend/tests/test_real_layout_regressions.py`). Frontend unchanged.
+
+## 20 Dec 2026 · Govindah Nutrition real-filing run (SME; branch `claude/sleepy-mayer-xx3hcm`)
+
+The pipeline was run end to end on the Govindah Nutrition BSE SME filings in a temporary database with offline LLM:
+- the Prospectus (pasted text, rebuilt as a PDF);
+- the Business Standard RHP corrigendum (OCR'd newspaper pages);
+- a Chittorgarh allotment-day article (tier 5).
+
+Full write-up: [Govindah run report](../GOVINDAH_RUN_REPORT.md). Questions for an outside reviewer: [review questions](../REVIEW_QUESTIONS.md).
+
+- **Catalog fields populated:** 6 before fixes, 36 after (of 89). **Values:** 16 before, 66 after. **Missing critical:** 47 before, 25 after.
+- **Citation re-check:** 66/66 values and 21/21 metrics pass. **Conflicts:** 2 false ones before the fixes, 0 after.
+- **Fixed:**
+  - SME offer-document wording;
+  - cover and Definitions terms exempt from chapter scoping;
+  - dd-mm-yyyy, `Jun-26` and "March 31,2025" period headers;
+  - serial-numbered captions;
+  - unit caption lower on the page;
+  - peer footnote setting the issuer's basis;
+  - dates compared as dates;
+  - news-snapshot terms;
+  - clearer message when the accounting basis is not stated.
+- **Correction:** the 16-page newspaper file set aside in the Atomberg run (first page: a Niyogin letter) is the Govindah corrigendum.
+- **Open:**
+  - "not applicable" handling for anchor, rating and OFS fields;
+  - objects table and face value;
+  - basis inference for issuers without subsidiaries;
+  - a `PROSPECTUS` doc type;
+  - weighted-share EPS reconciliation;
+  - re-run on original PDFs.
+- **Checks:** backend 190 passed (8 new synthetic regressions in `backend/tests/test_sme_prospectus_regressions.py`). Frontend unchanged.
