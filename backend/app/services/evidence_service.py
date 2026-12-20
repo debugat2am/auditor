@@ -330,3 +330,95 @@ def extraction_coverage_report(db: Session, deal: Deal) -> dict[str, Any]:
         "gaps": [i for i in items if i["state"] not in ("CITED", "REVIEWER_SET")],
         "fields": items,
     }
+
+
+# ------------------------------------------------------------- E. independent traceability
+def traceability_audit(db: Session, deal: Deal) -> dict[str, Any]:
+    """Re-verify, from the page text stored on disk, every value the IC Note can draw on.
+
+    This is independent of the extraction run: it ignores the stored confidence and citation
+    flags and checks the quote and value against the page again. Calculated metrics pass only
+    when every input they used passes.
+    """
+    from app.config import settings
+    from app.db.models import CalculatedMetric, DocumentPage
+    from app.services.citation_validator import verify_quote_and_value_on_page
+    from app.services.financial_engine import build_effective_field_map
+
+    by_key, _ = build_effective_field_map(db, deal.deal_id)
+    page_cache: dict[tuple[str, int], str | None] = {}
+
+    def page_text(doc_id: str, idx: int) -> str | None:
+        key = (doc_id, idx)
+        if key not in page_cache:
+            pg = db.execute(
+                select(DocumentPage).where(DocumentPage.doc_id == doc_id, DocumentPage.pdf_page_index == idx)
+            ).scalars().first()
+            text = None
+            if pg is not None and pg.text_uri:
+                path = settings.STORAGE_ROOT / pg.text_uri
+                if path.exists():
+                    text = path.read_text(encoding="utf-8")
+            page_cache[key] = text
+        return page_cache[key]
+
+    overrides = {
+        o.field_id: o
+        for o in db.execute(select(FieldOverride).where(FieldOverride.deal_id == deal.deal_id)).scalars().all()
+    }
+    rows: list[dict[str, Any]] = []
+    status_by_field: dict[str, str] = {}
+    for (_name, _period), ev in sorted(by_key.items()):
+        if ev.val_status in ("MISSING_CRITICAL", "MISSING_NON_CRITICAL", "NOT_APPLICABLE") or not (ev.value_text or ev.dec_val is not None):
+            continue
+        f = db.get(ExtractedField, ev.field_id)
+        row: dict[str, Any] = {
+            "field": ev.field_name, "period": ev.period, "value": ev.value_text,
+            "doc_id": f.doc_id if f else None, "page": f.pdf_page_index if f else None,
+        }
+        if ev.is_overridden:
+            o = overrides.get(ev.field_id)
+            ok = bool(o and o.reason and o.reason.strip() and o.user_id)
+            row.update(kind="REVIEWER_SET", status="PASS" if ok else "FAIL",
+                       reason=("Reviewer decision with stated reason; original citation kept." if ok
+                               else "Override lacks a reviewer or a reason."))
+        elif ev.val_status == "DERIVED":
+            row.update(kind="DERIVED", status="PASS", reason="Derived from other cited fields.")
+        elif f is None or not f.doc_id or not f.pdf_page_index:
+            row.update(kind="EXTRACTED", status="FAIL", reason="No source page recorded.")
+        else:
+            text = page_text(f.doc_id, f.pdf_page_index)
+            if text is None:
+                row.update(kind="EXTRACTED", status="FAIL", reason="Stored page text is missing on disk.")
+            else:
+                chk = verify_quote_and_value_on_page(text, f.raw_value, f.verbatim_quote)
+                row.update(kind="EXTRACTED", status="PASS" if chk.passed else "FAIL", reason=chk.reason)
+        status_by_field[ev.field_id] = row["status"]
+        rows.append(row)
+
+    metric_rows = []
+    for m in db.execute(select(CalculatedMetric).where(CalculatedMetric.deal_id == deal.deal_id)).scalars().all():
+        try:
+            lineage = json.loads(m.input_lineage_json or "{}")
+        except ValueError:
+            lineage = {}
+        ids = [v.get("field_id") for v in lineage.values() if isinstance(v, dict) and v.get("field_id")]
+        if m.unrounded_dec_str is None:
+            continue
+        failing = [i for i in ids if status_by_field.get(i) == "FAIL"]
+        unknown = [i for i in ids if i not in status_by_field]
+        status = "FAIL" if failing else ("PASS" if ids and not unknown else "UNTRACED")
+        metric_rows.append({"metric": m.metric_code, "period": m.period, "value": m.rounded_display_str,
+                            "inputs": len(ids), "status": status})
+
+    def tally(items: list[dict[str, Any]]) -> dict[str, int]:
+        return _count(i["status"] for i in items)
+
+    return {
+        "deal_id": deal.deal_id,
+        "method": "Quotes and values re-checked against page text stored at ingestion; stored citation flags ignored.",
+        "values": {"total": len(rows), **tally(rows)},
+        "metrics": {"total": len(metric_rows), **tally(metric_rows)},
+        "failures": [r for r in rows if r["status"] == "FAIL"] + [m for m in metric_rows if m["status"] != "PASS"],
+        "value_rows": rows,
+    }

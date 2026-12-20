@@ -562,3 +562,11 @@ export interface ExtractionCoverage {
   accuracy: { measured: boolean; reason: string };
   gaps: Array<{ field: string; domain: string; severity: string; state: string; value: string | null; page: number | null; observations: number }>;
 }
+
+export interface TraceabilityAudit {
+  deal_id: string;
+  method: string;
+  values: { total: number; PASS?: number; FAIL?: number };
+  metrics: { total: number; PASS?: number; FAIL?: number; UNTRACED?: number };
+  failures: Array<{ field?: string; metric?: string; period: string; value: string | null; status: string; reason?: string; page?: number | null }>;
+}

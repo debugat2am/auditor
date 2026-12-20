@@ -5,7 +5,7 @@ import { formatIst } from "../lib/format";
 import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import { StatusPill } from "./StatusPill";
-import type { EffortLedger, ExtractionCoverage, Walkthrough, WalkthroughStep } from "../types/auditor";
+import type { EffortLedger, ExtractionCoverage, TraceabilityAudit, Walkthrough, WalkthroughStep } from "../types/auditor";
 
 const STAGES: Array<{ title: string; kinds: WalkthroughStep["kind"][]; tone: string; hint?: string }> = [
   { title: "Sources disagree", kinds: ["CONFLICT_DETECTED"], tone: "alert", hint: "no conflicting sources were found" },
@@ -65,13 +65,15 @@ export function JudgingEvidence({ dealId, readOnly, refreshKey }: { dealId: stri
   const [walk, setWalk] = useState<Walkthrough | null>(null);
   const [cov, setCov] = useState<ExtractionCoverage | null>(null);
   const [ledger, setLedger] = useState<EffortLedger | null>(null);
+  const [trace, setTrace] = useState<TraceabilityAudit | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [showGaps, setShowGaps] = useState(false);
 
   useEffect(() => {
     setLoadErr(null);
-    Promise.all([apiClient.getWalkthrough(dealId), apiClient.getExtractionCoverage(dealId), apiClient.getEffortLedger(dealId)])
-      .then(([w, c, l]) => {
+    Promise.all([apiClient.getWalkthrough(dealId), apiClient.getExtractionCoverage(dealId), apiClient.getEffortLedger(dealId), apiClient.getTraceabilityAudit(dealId)])
+      .then(([w, c, l, t]) => {
+        setTrace(t);
         setWalk(w);
         setCov(c);
         setLedger(l);
@@ -80,7 +82,7 @@ export function JudgingEvidence({ dealId, readOnly, refreshKey }: { dealId: stri
   }, [dealId, refreshKey]);
 
   if (loadErr) return <div className="banner banner-critical">{loadErr}</div>;
-  if (!walk || !cov || !ledger) return <div className="card stat-detail">Loading evidence…</div>;
+  if (!walk || !cov || !ledger || !trace) return <div className="card stat-detail">Loading evidence…</div>;
 
   return (
     <div>
@@ -152,6 +154,41 @@ export function JudgingEvidence({ dealId, readOnly, refreshKey }: { dealId: stri
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Independent citation re-check</h2>
+          {(trace.values.FAIL ?? 0) + (trace.metrics.FAIL ?? 0) === 0 ? (
+            <StatusPill code="PASS" label="No failures" />
+          ) : (
+            <StatusPill code="FAIL" label={`${(trace.values.FAIL ?? 0) + (trace.metrics.FAIL ?? 0)} failed`} />
+          )}
+        </div>
+        <div className="grid-3" style={{ marginBottom: 10 }}>
+          <div>
+            <div className="stat-value tabular">{trace.values.PASS ?? 0}/{trace.values.total}</div>
+            <div className="stat-detail">Values the IC Note can use whose quote and value were found again on the stored page (or set by a reviewer with a reason)</div>
+          </div>
+          <div>
+            <div className="stat-value tabular">{trace.metrics.PASS ?? 0}/{trace.metrics.total}</div>
+            <div className="stat-detail">Calculated metrics whose every input passed the re-check</div>
+          </div>
+          <div>
+            <div className="stat-value tabular">{trace.failures.length}</div>
+            <div className="stat-detail">Items needing attention</div>
+          </div>
+        </div>
+        <div className="stat-detail">{trace.method}</div>
+        {trace.failures.length > 0 && (
+          <ul className="walk-list" style={{ marginTop: 8 }}>
+            {trace.failures.map((f, i) => (
+              <li key={i}>
+                <strong>{f.field ? fieldLabel(f.field) : f.metric}</strong> ({humanLabel(f.period)}): {f.reason ?? humanLabel(f.status)}
+              </li>
+            ))}
+          </ul>
         )}
       </div>
 

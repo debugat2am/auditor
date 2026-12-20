@@ -138,3 +138,29 @@ def test_seeded_demo_actions_are_not_counted_as_reviewer_time(
             assert led["time_saved"]["available"] is False
     finally:
         eng.dispose()
+
+
+def test_traceability_audit_rechecks_pages_and_catches_tampering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer_headers,
+) -> None:
+    from app.db.models import ExtractedField
+
+    app, eng, session_factory = _isolated_client(tmp_path, monkeypatch)
+    try:
+        with TestClient(app, headers=reviewer_headers) as client:
+            deal_id, fields = _demo_case(client)
+            au = client.get(f"/api/cases/{deal_id}/traceability-audit").json()
+            assert au["values"]["total"] > 20
+            assert au["values"].get("FAIL", 0) == 0, au["failures"][:3]
+            assert au["metrics"].get("PASS", 0) > 0
+
+            # Tamper with a stored value: the re-check must catch it even though citation flags are unchanged.
+            with session_factory() as db:
+                f = db.get(ExtractedField, fields["face_value_per_share"]["field_id"])
+                f.raw_value = "99"
+                db.commit()
+            au2 = client.get(f"/api/cases/{deal_id}/traceability-audit").json()
+            bad = [r for r in au2["failures"] if r.get("field") == "face_value_per_share"]
+            assert bad and "not supported" in bad[0]["reason"]
+    finally:
+        eng.dispose()

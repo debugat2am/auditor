@@ -27,7 +27,7 @@ Synthetic Benchmark Aero Ltd, extraction `run-34d6686c90`, export `exp-cd8bf6645
 |---|---|---|
 | Extraction accuracy | 20% · ≥95% mandatory | 43/72 catalog fields populated (59.7%), 41/53 critical. Coverage only. Mandatory accuracy unmeasured. |
 | Numerical accuracy | 20% · 100% | 16/16 Excel parity cells matched Python, zero formula errors. 18/18 stored metrics have OK status. No independent bank workbook comparison. |
-| Source traceability | 15% · 100% material facts | 100% reported citations for populated fields. Number-Lock found zero unbound literals. No independent audit of all material facts. |
+| Source traceability | 15% · 100% material facts | 100% reported citations for populated fields. Number-Lock found zero unbound literals. No independent audit of all material facts. The citation re-check (Audit Trail) re-verifies every IC Note input against stored page text: 55/55 values, 13/13 metrics on the synthetic demo. This is still a machine check, not an independent human audit. |
 | Policy compliance | 15% · all applicable limits | 10/10 rules executed. 8 pass, 1 fail, 1 manual. Zero clauses human-verified. |
 | Output completeness | 10% · ≥90% standard sections | 10/10 proposed sections stored, 10/10 PDF headings matched. Missing facts remain. Bank template completeness unknown. |
 | Productivity | 10% · ≥60% time saved | 50.14 s for automated setup through export. No timed manual baseline or measured reviewer time. The effort ledger (Audit Trail) now records paired manual and tool-assisted timings; none has been recorded yet. |

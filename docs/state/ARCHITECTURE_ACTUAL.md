@@ -77,6 +77,7 @@ GET        /api/cases/{deal_id}/walkthrough
 GET        /api/cases/{deal_id}/extraction-coverage
 GET        /api/cases/{deal_id}/effort-ledger
 POST       /api/cases/{deal_id}/effort-ledger/baseline
+GET        /api/cases/{deal_id}/traceability-audit
 POST       /api/cases/{deal_id}/exports/generate
 GET        /api/cases/{deal_id}/exports/latest
 GET        /api/cases/{deal_id}/exports/{export_run_id}/download/{filename}

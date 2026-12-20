@@ -55,6 +55,7 @@ from app.services.evidence_service import (
     effort_ledger,
     extraction_coverage_report,
     record_manual_baseline,
+    traceability_audit,
 )
 from app.services.insight_service import build_metric_lineage, find_binding_constraints
 from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
@@ -465,3 +466,9 @@ def get_walkthrough(deal_id: str, db: Session = Depends(get_db)) -> dict[str, An
 def get_extraction_coverage(deal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     """Mandatory-field coverage with every gap listed. Coverage only, not accuracy."""
     return extraction_coverage_report(db, _get_deal_or_404(deal_id, db))
+
+
+@router.get("/api/cases/{deal_id}/traceability-audit")
+def get_traceability_audit(deal_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Independent re-check of every value and metric the IC Note can use."""
+    return traceability_audit(db, _get_deal_or_404(deal_id, db))

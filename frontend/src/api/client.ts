@@ -22,6 +22,7 @@ import type {
   EffortLedger,
   Walkthrough,
   ExtractionCoverage,
+  TraceabilityAudit,
   VisionFallbackResult,
 } from "../types/auditor";
 
@@ -363,6 +364,8 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getTraceabilityAudit: (dealId: string) =>
+    requestJson<TraceabilityAudit>(`/api/cases/${encodeURIComponent(dealId)}/traceability-audit`),
   getWalkthrough: (dealId: string) =>
     requestJson<Walkthrough>(`/api/cases/${encodeURIComponent(dealId)}/walkthrough`),
   getExtractionCoverage: (dealId: string) =>
