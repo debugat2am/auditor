@@ -88,7 +88,7 @@ Done means exercised for the stated synthetic scope. Partial means a concrete ga
 | M9 exports | Partial | XLSX, DOCX/PDF, exceptions and audit exports generated. Bank templates unavailable. |
 | M10 review | Partial | Overrides, comments, audit and approval checks. Per-reviewer credentials enforced, viewer masking outstanding (`PUBLIC_DEMO_MODE=true` separately locks public deployments to read-only synthetic access). |
 | Public demo mode (`0de8d6d`) | Done | Server-side `403` write guard (`PublicDemoWriteGuard`), synthetic-only case scoping (`404`), redacted `/api/health`, disabled OpenAPI docs, `scripts/seed_public_demo.py`, and read-only UI mode. |
-| UI workbench | Partial | React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
+| UI workbench | Partial | AU-inspired palette, single sidebar navigation, shape-coded status pills, human enum labels, real workflow state, deal-status hero, lineage drawer and binding-constraint card (before/after shots in `docs/screenshots/`). React production build passed. Dashboard, intake, extraction, financials, policy, scenarios, exports and audit views exist. No fresh browser acceptance run. |
 | UI Vision success path | Mocked | Test adapter supplies transcription. Offline requests report unavailable configuration. |
 | Real Tonbo benchmark | Todo | Only an incomplete annotation scaffold and schema are present. |
 
@@ -118,3 +118,15 @@ UC2 problem statement · Phase 3 submission · [Timeline, redrawn from the suppl
 ### Submission patch validation
 
 The scenario form now defaults to unknown movement. Confirm nil explicitly or supply a signed amount in crore. The API rejects ambiguous movement such as `3%`, which previously created a scenario. Audit events retain the prior status before supersession and the movement amount. Validation errors show the message without echoing the rejected request. Local checks passed for 9 scenario tests, 6 frontend tests and the production build. See [submission review](../SUBMISSION_REVIEW.md).
+
+## 20 Dec 2026 · judging-evidence panels (branch `claude/admiring-gates-n2ncvq`)
+
+New on the Audit Trail page, all read from stored data with no LLM:
+
+- **Correction walkthrough** (`GET /api/cases/{id}/walkthrough`): five fixed stages (sources disagree, reviewer decision, recalculation, regeneration, approval gate). Each shows its stored records or "Not recorded yet". Recalculation is shown with the decision because `apply_field_override` recomputes in the same transaction. The gate and its blockers are computed live. Works on the read-only public demo.
+- **Extraction coverage** (`GET /api/cases/{id}/extraction-coverage`): mandatory fields split into cited, reviewer-set, conflict, uncited, not applicable and missing, with every gap listed. Labelled coverage, not accuracy.
+- **Time and effort ledger** (`GET /api/cases/{id}/effort-ledger`, `POST …/effort-ledger/baseline`, reviewer token): paired manual and tool-assisted timings stored as `MANUAL_BASELINE_RECORDED` audit events. A time-saved figure appears only when both sides exist, graded TIMED or ESTIMATE. Demo-seeder and system events are excluded from reviewer activity. **No real timing has been recorded:** the productivity criterion still has no evidence until a team member times both workflows.
+
+Browser walk (Chromium, 1440 px, local build): every sidebar view opened with no page errors; reviewer sign-in, conflict override, pack generation (7 files, integrity checks passed), blocked approval (expected HTTP 409 with blockers listed) and timing entry all worked. Raw backend codes removed from exception details, audit notes, the override unit list and the financial period column. Checks: backend 171 passed, frontend 6 passed, production build passed.
+
+- **Independent citation re-check** (`GET /api/cases/{id}/traceability-audit`): re-reads the page text stored at ingestion and re-verifies the quote and value of every value the IC Note can use, ignoring stored citation flags; reviewer-set values need a reviewer and a reason; a metric passes only if all its inputs pass. Synthetic demo: 55/55 values and 13/13 computable metrics pass. A test tampers with a stored value and confirms the re-check fails it. Backend 172 passed.

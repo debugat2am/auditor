@@ -3,7 +3,7 @@ import { EvidenceImpact } from "../components/EvidenceImpact";
 import { useReviewTrail } from "../lib/useReviewTrail";
 import { StatusPill } from "../components/StatusPill";
 import { DisclaimerStrip } from "../components/DisclaimerStrip";
-import { fieldLabel, humanLabel, unitLabel } from "../lib/labels";
+import { fieldLabel, humanLabel, humanizeText, unitLabel } from "../lib/labels";
 import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
 import { IDLE, InlineStatus, errorText, type InlineState } from "../components/InlineStatus";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -27,6 +27,7 @@ import { FinancialAnalysisView } from "../components/FinancialAnalysisView";
 import { Phase4Panel } from "../components/Phase4Panel";
 import { PolicyReviewView } from "../components/PolicyReviewView";
 import { ReviewAuditView } from "../components/ReviewAuditView";
+import { JudgingEvidence } from "../components/JudgingEvidence";
 import { ScenariosView } from "../components/ScenariosView";
 import type {
   AuditEventSummary,
@@ -102,6 +103,8 @@ const DOMAIN_LABELS: Record<string, string> = {
   objects_of_issue: "Domain 7 · Objects of the Offer",
   anchor_book: "Domain 8 · Anchor Book",
 };
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const OVERRIDE_UNITS = ["INR", "INR_CRORE", "INR_MILLION", "INR_LAKH", "SHARES", "PERCENT", "RATIO", "COUNT", "DATE", "TEXT", "ENUM"];
 
@@ -667,7 +670,7 @@ export function CaseDetailView({
                   tab: "extraction" as CaseTab,
                   step: "Step 03 · Extraction & Evidence",
                   state: fields.length === 0 ? "pending" : openCritical.length > 0 ? "blocked" : "done",
-                  statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} fields cited · ${exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length} conflicts` : "Run extraction",
+                  statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} fields cited · ${plural(exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length, "conflict")}` : "Run extraction",
                 },
                 {
                   tab: "financials" as CaseTab,
@@ -1144,7 +1147,7 @@ export function CaseDetailView({
               <div className="card" style={{ marginBottom: 0 }}>
                 <div className="card-title">Items needing a reviewer</div>
                 <div className="stat-value tabular">
-                  {coverage.conflicting_fields_count} conflicts · {coverage.needs_review_count} low confidence
+                  {plural(coverage.conflicting_fields_count, "conflict")} · {coverage.needs_review_count} low confidence
                 </div>
                 <div className="stat-detail">
                   Missing critical fields: <span className="mono">{coverage.missing_critical_count}</span> · Open exceptions:{" "}
@@ -1186,7 +1189,7 @@ export function CaseDetailView({
                       .map((e) => (
                         <tr key={e.exception_id}>
                           <td>
-                            <div style={{ fontWeight: 600 }}>{e.trigger_detail}</div>
+                            <div style={{ fontWeight: 600 }} title={e.trigger_detail}>{humanizeText(e.trigger_detail)}</div>
                             {e.conflict_candidates.length > 0 && (
                               <ul className="candidate-list">
                                 {e.conflict_candidates.map((cand, idx) => (
@@ -1510,7 +1513,7 @@ export function CaseDetailView({
                           <span className="form-label">Unit</span>
                           <select className="select" value={ovUnit} onChange={(e) => setOvUnit(e.target.value)}>
                             {Array.from(new Set([ovUnit, ...OVERRIDE_UNITS].filter(Boolean))).map((u) => (
-                              <option key={u} value={u}>{u === "TEXT" ? "Text" : `${u}${unitLabel(u) && unitLabel(u) !== u ? ` (${unitLabel(u)})` : ""}`}</option>
+                              <option key={u} value={u} title={u}>{unitLabel(u) && unitLabel(u) !== u ? unitLabel(u) : humanLabel(u)}</option>
                             ))}
                           </select>
                         </label>
@@ -1604,6 +1607,7 @@ export function CaseDetailView({
 
       {trail.mounted("audit") && (
         <div hidden={activeTab !== "audit"}>
+        <JudgingEvidence dealId={detail.deal_id} readOnly={readOnly} refreshKey={auditEvents.length} />
         <ReviewAuditView
           readOnly={readOnly}
           dealId={detail.deal_id}

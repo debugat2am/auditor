@@ -829,3 +829,15 @@ tr[tabindex="-1"]:focus { outline: 2px solid var(--au-purple-soft); outline-offs
   .source-page, .inspector { scroll-margin-top: 120px; }
   .inspector { max-height: calc(100dvh - 136px); top: 120px; }
 }
+
+/* Judging evidence: walkthrough replay */
+.walkthrough { list-style: none; margin: 0; padding: 0; border-left: 3px solid var(--au-lavender); }
+.walk-step { position: relative; padding: 8px 0 12px 16px; }
+.walk-step::before { content: ""; position: absolute; left: -8px; top: 12px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--au-purple); }
+.walk-conflict_detected::before, .walk-approval_gate::before { border-color: var(--au-orange); }
+.walk-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 2px; }
+.walk-list { margin: 4px 0 0 16px; padding: 0; font-size: 12px; }
+.walk-alert::before { border-color: var(--au-orange); }
+.walk-empty { opacity: 0.6; }
+.walk-empty::before { border-style: dashed; }
+.walk-item { margin-top: 4px; }

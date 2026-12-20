@@ -80,7 +80,12 @@ const LABELS: Record<string, string> = {
   LICENSED_EXTERNAL: "Licensed external data",
   INTERNAL_POLICY: "Internal policy (local only)",
   RESTRICTED_EXPOSURE: "Restricted exposure (local only)",
+  // Periods, stages, statuses
+  IPO_OFFER: "Offer terms",
+  OPEN_FOR_BIDDING: "Open for bidding",
+  NOT_APPLICABLE: "Not applicable",
   // Units
+  INR: "INR",
   INR_CRORE: "INR Cr",
   INR_MILLION: "INR Mn",
   INR_LAKH: "INR lakh",
@@ -177,6 +182,9 @@ const ACTION_LABELS: Record<string, string> = {
   RE_OCR_RUN: "Re-OCR run",
   VISION_FALLBACK_REFUSED: "Vision fallback refused",
   POLICY_CLAUSE_VERIFIED: "Policy clause verified",
+  MANUAL_BASELINE_RECORDED: "Timing recorded for the effort ledger",
+  VISION_FALLBACK_USED: "Vision fallback used",
+  VISION_FALLBACK_NOT_CONFIGURED: "Vision fallback not configured",
 };
 
 export function actionLabel(code: string): string {
@@ -192,4 +200,13 @@ export function pillKindFor(code: string | null | undefined): PillKind {
   if (c === "PASS" || c.startsWith("READY") || c === "RESOLVED" || c === "ACKNOWLEDGED" || c === "DONE" || c === "EXTRACTED" || c === "OVERRIDDEN" || c === "DERIVED" || c === "APPROVED") return "pass";
   if (c.includes("REVIEW")) return "review";
   return "info";
+}
+
+
+/** Replace backend codes embedded in free text (exception details, audit notes) with banker labels. */
+export function humanizeText(text: string | null | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, (code) => (code in LABELS && LABELS[code] ? LABELS[code] : code))
+    .replace(/(?<![\w./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w.-])/g, (name) => fieldLabel(name));
 }
