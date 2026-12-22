@@ -1056,7 +1056,7 @@ export function CaseDetailView({
                     {currentPage.png_url ? (
                       <div className="crop-frame">
                         <img
-                          src={currentPage.png_url}
+                          src={apiUrl(currentPage.png_url)}
                           alt={`Rendered page ${currentPage.pdf_page_index}`}
                         />
                       </div>
