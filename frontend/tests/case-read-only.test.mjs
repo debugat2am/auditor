@@ -206,3 +206,18 @@ test("API validation errors show the message without echoing the rejected input"
   }, { status: 422 }));
   await assert.rejects(apiClient.getHealth(), { message: "Enter a signed amount in crore." });
 });
+
+test("every image source goes through apiUrl so asset URLs reach the backend, not the frontend origin", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const walk = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx$/.test(e.name) ? [join(dir, e.name)] : [],
+    );
+  const offenders = walk("src").flatMap((file) =>
+    [...readFileSync(file, "utf8").matchAll(/<img\b[^>]*?\bsrc=\{([^}]*)\}/gs)]
+      .filter(([, expr]) => !/^\s*apiUrl\(/.test(expr))
+      .map(([, expr]) => `${file}: src={${expr.trim()}}`),
+  );
+  assert.deepEqual(offenders, []);
+});
