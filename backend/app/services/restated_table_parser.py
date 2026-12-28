@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from typing import Any
 
 # ----------------------------------------------------------------------------- units
@@ -147,8 +148,13 @@ def normalise_period(text: str) -> str | None:
 
 
 # ----------------------------------------------------------------------------- basis
+# "five standalone cafés", "standalone products": the word describes a thing there, not the accounts.
+_STANDALONE_THING = re.compile(r"\b(?:S|s)tand[-‐‑–\s]?alone\s+(?!(?:financials?|basis|bases|statements?|restated|audited|unaudited|figures?|information|results?|"
+                               r"summary|accounts?|profits?|loss|balance|cash|revenues?|eps|ebitda|pat|net|and|or|as|for|in|of|on|at|to|from|unless|ind)\b)(?=[a-z])")
+
+
 def detect_basis(text: str) -> str:
-    low = (text or "").lower()
+    low = re.sub(r"stand[-‐‑–\s]alone", "standalone", _STANDALONE_THING.sub("", text or "").lower())
     cons, stand = "consolidated" in low, "standalone" in low
     if cons and not stand:
         return "CONSOLIDATED"
@@ -182,7 +188,7 @@ class Line:
         return " ".join(c.text for c in self.cells)
 
 
-_NUM_RX = re.compile(r"^\(?-?(?:₹|rs\.?)?\s*\d[\d,]*(?:\.\d+)?\)?%?$", re.I)
+_NUM_RX = re.compile(r"^\(?[-−–]?(?:₹|rs\.?)?\s*\d[\d,]*(?:\.\d+)?\s?%?\)?%?$", re.I)
 _DASH_RX = re.compile(r"^[-–—]+$")
 
 
@@ -195,7 +201,10 @@ def parse_amount(t: str) -> Decimal | None:
     t = t.strip()
     if _DASH_RX.match(t):
         return None
-    neg = t.startswith("(") and t.endswith(")") or t.startswith("-")
+    if t.count("(") != t.count(")"):
+        return None  # one bracket was lost, so the sign is not known; the cell still holds its column
+    bare = t.rstrip("% ")  # "(4.00)%" is as negative as "(4.00%)"
+    neg = bare.startswith("(") and bare.endswith(")") or bare.startswith(("-", "−", "–")) or t.startswith("(") and t.endswith("%)")
     core = re.sub(r"[^\d.]", "", t)
     if not core:
         return None
@@ -269,6 +278,21 @@ def lines_from_text(page_text: str) -> list[Line]:
 
 # --------------------------------------------------------------------- label map
 # (field_name, kind, label regex, exclusion regex) - first match wins. kind: amount | inr | percent | ratio | days
+# A label that divides or grows an amount names a ratio, whatever amount it starts with ("Total debt / equity",
+# "Total borrowings to EBITDA", "Revenue from operations - Growth (%)").
+_BASE = r"(?:total\s+|net\s+|average\s+|tangible\s+|shareholders[’']?\s+)*(?:equity|ebitda|net\s*worth|assets?|revenue|sales|debt|borrowings|capital|income|funds?)\b"
+RATIO_LABEL = re.compile(
+    rf"\bratio\b|\btimes\b|\bgrowth\b|\bcagr\b|\bmargin\b|%|\bdays\b|(?<!as )\bper\b|\bas\s+a\s+(?:share|percentage)\b"
+    rf"|(?:/|\bto\b)\s*{_BASE}(?!\s*(?:share)?\s*(?:holders|owners))", re.I)
+
+
+def _operating_cash() -> re.Pattern[str]:
+    """"Net cash flow (used in) / generated from operating activities". A label that only says "used in" is left out: its
+    figure may be printed without a sign."""
+    word = r"(?:generated|used|utili[sz]ed|provided|inflow|outflow|from|in|by|and|or)"
+    return re.compile(rf"^(?=.*\b(?:from|by)\b.*operating)net\s+cash\s*(?:(?:in|out)?flows?)?(?:[(/)\s]*{word})+[(/)\s]*operating\b", re.I)
+
+
 FIN_LABEL_MAP: list[tuple[str, str, re.Pattern[str], re.Pattern[str] | None]] = [
     ("revenue_from_operations", "amount", re.compile(r"^(?:total\s+)?revenue\s+from\s+operations", re.I), None),
     ("ebitda", "amount", re.compile(r"^(?:adjusted\s+|restated\s+)?ebitda\b", re.I), re.compile(r"margin|%", re.I)),
@@ -281,25 +305,28 @@ FIN_LABEL_MAP: list[tuple[str, str, re.Pattern[str], re.Pattern[str] | None]] = 
     ("net_worth", "amount", re.compile(r"^net\s+worth|^total\s+equity|^restated\s+net\s+worth", re.I), re.compile(r"liabilities", re.I)),
     ("total_debt", "amount", re.compile(r"^total\s+(?:borrowings|debt)|^total\s+financial\s+debt", re.I), None),
     ("cash_and_equivalents", "amount", re.compile(r"^cash\s+and\s+cash\s+equivalents", re.I), re.compile(r"other\s+bank|beginning|opening", re.I)),
-    ("operating_cash_flow", "amount", re.compile(r"^net\s+cash\s+(?:generated\s+from|from|flows?\s+from|provided\s+by)\s+operating", re.I), None),
+    ("operating_cash_flow", "amount", _operating_cash(), None),
     ("eps_basic_or_diluted", "inr", re.compile(r"^basic\s+(?:eps|earnings)|^basic\s*\(|^earnings\s+per\s+(?:equity\s+)?share.*basic|^basic\b.*\beps\b", re.I), None),
     ("roe_ronw_pct", "percent", re.compile(r"^(?:ronw|return\s+on\s+net\s+worth|return\s+on\s+equity|roe)\b", re.I), None),
     ("roce_pct", "percent", re.compile(r"^(?:roce|return\s+on\s+capital\s+employed)\b", re.I), None),
-    ("debt_to_equity", "ratio", re.compile(r"^debt[\s/-]*(?:to[\s/-]*)?equity", re.I), None),
+    ("debt_to_equity", "ratio", re.compile(r"^(?:total\s+)?debt[\s/-]*(?:to[\s/-]*)?equity", re.I), None),
     ("nav_per_share", "inr", re.compile(r"^(?:net\s+asset\s+value|nav)\b", re.I), None),
     ("working_capital_days", "days", re.compile(r"^(?:net\s+)?working\s+capital\s+days", re.I), None),
     ("asset_turnover", "ratio", re.compile(r"^asset\s+turnover", re.I), None),
 ]
 
 
+_RUNS_ON = re.compile(r"\b(?:from|in|by|of|for|and|operating)$|/$", re.I)
+
+
 def map_label(label: str) -> tuple[str, str] | None:
     lab = " ".join((label or "").split())
-    # Restated annexures print a serial ("1", "(a)", "b.", "A:") before the caption and the note letter after it
+    # Restated annexures print a serial ("1", "(a)", "b.", "A:", "(ii)", "V.") before the caption and the note letter after it
     # ("1 Revenue From Operations P"); neither is part of the caption.
-    lab = re.sub(r"^(?:\d{1,2}\.?|\(?[a-z]\)|[a-z]\.|[A-Z]:)\s+", "", lab)
+    lab = re.sub(r"^(?:\d{1,2}\.?|\(?[a-z]\)|[a-z]\.|[A-Z]:|\(?[ivx]{1,5}\)|\(?[IVX]{1,5}[.)])\s+", "", lab)
     lab = re.sub(r"\s+[A-Z]{1,2}$", "", lab) if re.search(r"[a-z]", lab) else lab
     for fname, kind, rx, excl in FIN_LABEL_MAP:
-        if rx.search(lab) and not (excl and excl.search(lab)):
+        if rx.search(lab) and not (excl and excl.search(lab)) and not (kind == "amount" and RATIO_LABEL.search(lab)):
             return fname, kind
     return None
 
@@ -319,6 +346,9 @@ class ParsedCellValue:
     label: str
     title: str
     y: float
+    primary: bool = False   # read from the restated statement itself
+    scope_note: str = ""    # caption that leaves the owner of the figures uncertain
+    basis_note: str = ""    # the source note under the table, when only that states the basis
 
 
 @dataclass
@@ -361,7 +391,87 @@ def _numeric_row(line: Line) -> tuple[str, list[Cell]] | None:
 
 
 _MULTI_PERIOD_RX = re.compile(r"(?:fiscal(?:\s+year)?|fy|financial\s+year)\s*'?\s*\d{4}(?:\s*[-/]\s*\d{2,4})?"
-                              r"|\b\d{1,2}[-./]\d{1,2}[-./](?:19|20)\d{2}\b|\b(?:Mar|Jun|Sep|Dec)-\d{2}\b", re.I)
+                              r"|\b\d{1,2}[-./]\d{1,2}[-./](?:19|20)\d{2}\b|\b(?:Mar|Jun|Sep|Dec)-\d{2}\b"
+                              r"|(?:ended\s+|as\s+(?:at|on|of)\s+)?(?:January|February|March|April|May|June|July|August|September"
+                              r"|October|November|December)\s+\d{1,2},?\s+(?:19|20)\d{2}\b", re.I)
+# Whose figures a table holds is read from its caption before its accounting basis. Subsidiary, segment and
+# hypothetical tables are printed inside the issuer's own document, often under a "consolidated" running header.
+_GROUP_WORDING = re.compile(
+    r"(?:\band|\bwith|\bincluding|\bexcluding|\bwithout|&)\s+(?:(?:its|our|the|their|all)\s+)?(?:\w+\s+){0,2}"
+    r"(?:subsidiar\w+|associates?|joint\s+ventures?)(?:\s*(?:,|and|&)\s*(?:its\s+|our\s+)?(?:associates?|joint\s+ventures?))*", re.I)
+_OTHER_SCOPE = re.compile(
+    r"\bsubsidiar(?:y|ies)\b|\bassociate\s+compan(?:y|ies)\b|\bassociates?\s+(?:of|and\s+joint)\b|\bjoint\s+ventures?\b|non[- ]?controlling\s+interest"
+    r"|\bsegment(?:al|[- ]?wise)?\s+(?:information|report(?:ing)?|revenues?|disclosures?|details|performance)\b|\bsegment\s+results?\b(?!\s+before)"
+    r"|\b(?:operating|reportable|business|geographical)\s+segments?\s*$|(?<!sub-)(?<!sub )\bdivision\b(?!\s+bench)"
+    r"|\bour\s+associates?\b|\bgroup\s+compan(?:y|ies)\b|\b(?:financial|results|revenue|performance)\b.*\b(?:corporate|our)\s+promoters?\b(?!\s+(?:group|and|sharehold))"
+    r"|\b(?:industry|listed)\s+peers?\b|\btarget\s+(?:company|entity|business)\b|\bacquisition\s+of\b|\bbusiness\s+vertical\b"
+    r"|\bpro[- ]?forma\b|\bcarve[- ]?out\b|\bproject(?:ed|ions)\b|\bforecasts?\b", re.I)
+_ISSUER_SCOPE = re.compile(r"\brestated\b|key\s+performance\s+indicators"
+    r"|(?=.*\b(?:financial|results?|statements?|revenue|profit|performance)\b).*\b(?:our|the)\s+(?:company|issuer|group)\b", re.I)
+_STATEMENT_CAPTION = re.compile(r"\bstatements?\s+of\s+(?:profit|assets|cash)|\b(?:consolidated|stand[- ]?alone)\b.*\b(?:financial|results|statement)", re.I)
+_NUMBERED_CAPTION = re.compile(r"^(?:note\s+)?\d{1,2}(?:\.\d{1,2})?[.):]?\s+[A-Z][A-Za-z]")
+# A subsidiary's own profile page ("the shareholding pattern of ATBL is as follows") carries that company's figures,
+# often in a table whose heading stayed on the previous page.
+_OTHER_ENTITY_PROFILE = re.compile(
+    r"(?:shareholding\s+pattern|capital\s+structure)\s+of\s+(?!(?:our|the|this)\s+(?:company|issuer))[^.\n]{2,80}?\s+is\s+as\s+follows", re.I)
+_COMPANY_NAME = re.compile(r"\b(?:limited|ltd|llp|inc)\b", re.I)
+ISSUER, UNCERTAIN, OTHER = "ISSUER", "UNCERTAIN", "OTHER"
+
+
+def _names_other_scope(text: str) -> bool:
+    return bool(_OTHER_SCOPE.search(_GROUP_WORDING.sub(" ", text)))
+
+
+def _is_caption(text: str) -> bool:
+    """A short heading, as opposed to a line of running prose."""
+    return bool(text) and (text[0].isupper() or text[0].isdigit() or text[0] in "(“\"") and len(text) <= 95 and not text.endswith((".", ",", ";"))
+
+
+def table_scopes(lines: list[Line], page_text: str = "") -> list[tuple[str, str, bool]]:
+    """(scope, caption, primary statement) in force at every line. The nearest specific caption above wins.
+
+    After another entity's caption only wording that names the issuer or "restated" returns to the issuer; a plain
+    statement title or a new numbered note leaves the scope uncertain.
+    """
+    profile = bool(_OTHER_ENTITY_PROFILE.search(page_text))
+    scope, caption, primary = (OTHER, "company profile page", False) if profile else (ISSUER, "", False)
+    out: list[tuple[str, str, bool]] = []
+    prose: tuple[float, str] | None = None
+    for ln in lines:
+        text = " ".join(ln.text.split())
+        if _numeric_row(ln) is None and re.search(r"[A-Za-z]{3}", text):
+            other = _names_other_scope(text)
+            if _is_caption(text):
+                if other:
+                    scope, caption, primary, prose = OTHER, text, False, None
+                elif _ISSUER_SCOPE.search(text):
+                    scope, caption, primary, prose = ISSUER, text, bool(_PRIMARY_STATEMENT.search(text)), None
+                elif _STATEMENT_CAPTION.search(text):
+                    primary = False
+                    scope = UNCERTAIN if scope == OTHER else scope
+                elif _NUMBERED_CAPTION.search(text) and scope == OTHER and not profile and not _COMPANY_NAME.search(text):
+                    scope = UNCERTAIN
+            elif other:
+                prose = (ln.y, text)
+        near = prose if prose and scope == ISSUER and 0 <= ln.y - prose[0] < 45 else None
+        out.append((UNCERTAIN, near[1], False) if near else (scope, caption, primary))
+    return out
+
+
+def rows_of_other_scopes(lines: list[Line], page_text: str = "") -> list[str]:
+    """Printed rows that belong to another entity, a segment or a hypothetical: no reader may use them."""
+    return [ln.text for ln, (scope, _c, _p) in zip(lines, table_scopes(lines, page_text)) if scope == OTHER and _DIGIT.search(ln.text)]
+
+
+_DIGIT = re.compile(r"\d")
+_PRIMARY_STATEMENT = re.compile(
+    r"^(?:annexure\s+\S+\s*[-–:]?\s*)?restated\s+(?:consolidated\s+|standalone\s+)?(?:summary\s+)?statements?\s+of\s+"
+    r"(?:profit|assets\s+and\s+liabilities|cash\s+flows?)", re.I)
+
+
+def is_primary_statement(page_text: str) -> bool:
+    """True on the restated statement itself, not on its notes, summaries or ratio tables."""
+    return any(_PRIMARY_STATEMENT.search(" ".join(line.split())) for line in page_text.splitlines()[:12])
 
 
 def _split_multi_period_cell(cell: Cell) -> list[Cell]:
@@ -386,8 +496,237 @@ def _bare_year_line(line: Line) -> bool:
     return len(line.cells) >= 2 and all(_BARE_YEAR.fullmatch(c.text.strip()) for c in line.cells)
 
 
-def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit: tuple[str, Decimal] | None = None) -> list[ParsedCellValue]:
-    """Return one `ParsedCellValue` per mapped (row label, period column)."""
+_OUR_COMPANY = re.compile(r"^(?:our|the)\s+company\b|^(?:the\s+)?issuer\b", re.I)
+_BASIS_WORD = r"(un-?consolidated|consolidated|stand[-‐‑–\s]?alone)"
+_BASIS_CELL = re.compile(rf"\(?(?:(?:restated|audited|unaudited)\s+)*{_BASIS_WORD}\)?(?:\s+(?:basis|financials?|information))?[*#^]*", re.I)
+
+
+def company_key(name: str) -> str:
+    """A company's name without its legal form, for comparing two printed names."""
+    name = re.sub(r"\(\s*(?:formerly|earlier)[^)]*\)?", " ", name or "", flags=re.I)
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"\b(?:the|private|pvt|limited|ltd|llp|inc)\b", " ", name.lower()))
+
+
+def is_issuer_heading(text: str, issuer: str = "") -> bool:
+    key = company_key(issuer)
+    return bool(_OUR_COMPANY.search(text.strip()) or key and key == company_key(text))
+
+
+def _above_columns(lines: list[Line], g: _HeaderGroup, left: float) -> list[list[Cell]]:
+    """Heading cells that stand over the figure columns, line by line, nearest line first."""
+    near = [ln for ln in lines[max(0, g.first - 5): g.last + 1] if ln.y >= g.lines[0].y - 60]
+    while any(_numeric_row(ln) for ln in near[:-1]) and _numeric_row(near[-1]) is None:
+        near = near[next(i for i, ln in enumerate(near) if _numeric_row(ln)) + 1:]  # nothing above an earlier table's rows
+    return [[c for c in ln.cells if c.xc >= left] for ln in reversed(near)]
+
+
+def _blocks(periods: list[str | None]) -> list[list[int]]:
+    """Columns split where a period starts again: "FY26 FY25 | FY26 FY25"."""
+    out: list[list[int]] = [[]]
+    for k, period in enumerate(periods):
+        if period and period in {periods[j] for j in out[-1]}:
+            out.append([])
+        out[-1].append(k)
+    return out
+
+
+def _shares(cells: list[Cell], anchors: list[Cell]) -> dict[int, int]:
+    """Column -> heading cell, when each heading is centred over its own run of neighbouring columns; empty when unclear.
+
+    "Consolidated" over three years and "Standalone" over the fourth: the third year can be nearer to the second heading,
+    so distance alone is not enough. The split must fit well, and clearly better than any other split.
+    """
+    n, m = len(anchors), len(cells)
+    if not 2 <= m <= n <= 12:
+        return {}
+    pitch = min(anchors[k + 1].xc - anchors[k].xc for k in range(n - 1))
+    fits = []
+    for cuts in combinations(range(1, n), m - 1):
+        edges = [0, *cuts, n]
+        miss = max(abs(c.xc - (anchors[a].xc + anchors[b - 1].xc) / 2) for c, a, b in zip(cells, edges, edges[1:]))
+        fits.append((miss, edges))
+    fits.sort()
+    if pitch <= 0 or fits[0][0] > pitch * 0.25 or len(fits) > 1 and fits[1][0] - fits[0][0] < pitch * 0.2:
+        return {}
+    edges = fits[0][1]
+    return {k: i for i in range(m) for k in range(edges[i], edges[i + 1])}
+
+
+def _spread(cells: list[Cell], anchors: list[Cell], blocks: list[list[int]]) -> dict[int, int]:
+    """Column -> heading cell. Columns that do not clearly stand under one heading are left out."""
+    if len(cells) == len(anchors):
+        return {k: k for k in range(len(anchors))}
+    if len(cells) == len(blocks):
+        return {k: i for i, block in enumerate(blocks) for k in block}
+    if centred := _shares(cells, anchors):
+        return centred
+    out = {}
+    for k, a in enumerate(anchors):
+        order = sorted((abs(a.xc - c.xc), i) for i, c in enumerate(cells))
+        if len(order) == 1 or order[0][0] < order[1][0] * 0.6:
+            out[k] = order[0][1]
+    return out
+
+
+def _column_bases(rows: list[list[Cell]], anchors: list[Cell], blocks: list[list[int]]) -> dict[int, str] | None:
+    """Basis printed over each column, when the columns of one table do not share it. None when they do."""
+    for cells in rows:
+        named = [(c, m) for c in cells if (m := _BASIS_CELL.fullmatch(c.text.strip()))
+                 or len(c.text) <= 70 and _PERIOD_VOCAB.search(c.text) and (m := re.search(rf"\b{_BASIS_WORD}\b", c.text, re.I))]
+        values = ["CONSOLIDATED" if m[1].lower() == "consolidated" else "STANDALONE" for _c, m in named]
+        if len(set(values)) > 1:
+            under = _spread([c for c, _m in named], anchors, blocks)
+            return {k: values[under[k]] if k in under else _UNCLEAR for k in range(len(anchors))}
+    return None
+
+
+_UNCLEAR = "UNCLEAR"
+
+
+@dataclass
+class SplitStatement:
+    """A restated statement whose columns are printed on two bases, whatever its title says."""
+    heading: str                                             # the printed basis headings, "Consolidated Standalone"
+    bases: dict[str, str]                                    # period -> basis printed over its column
+    figures: dict[tuple[str, str], tuple[str, str, str]]     # (field, period) -> (printed figure, normalised figure, printed row)
+
+
+def split_statement(lines: list[Line], page_text: str) -> SplitStatement | None:
+    """The basis over each period of a restated statement with two basis headings. Periods that are not clear are left out."""
+    if not is_primary_statement(page_text):
+        return None
+    scopes = table_scopes(lines, page_text)
+    for at, ln in enumerate(lines):
+        named = [(c, m) for c in ln.cells if (m := _BASIS_CELL.fullmatch(c.text.strip()))]
+        values = ["CONSOLIDATED" if m[1].lower() == "consolidated" else "STANDALONE" for _c, m in named]
+        if len(set(values)) < 2 or scopes[at][0] == OTHER:
+            continue
+        head = []
+        for below in lines[at + 1:]:
+            if _numeric_row(below) or below.y - ln.y > 80:
+                break
+            head.append(below)
+        # One cell per column: the heading line with the most dates or years. The other lines complete it.
+        dated = [[c for c in h.cells if re.search(r"\b(?:19|20)\d{2}\b|\b(?:March|June|September|December)\b", c.text, re.I)] for h in head]
+        columns = max(dated, key=len, default=[])
+        if len(columns) < 2:
+            return None
+        pitch = min(b.xc - a.xc for a, b in zip(columns, columns[1:]))
+        words: dict[int, list[str]] = {}
+        for h in head:
+            for c in h.cells:
+                d, k = min((abs(c.xc - a.xc), k) for k, a in enumerate(columns))
+                if d <= pitch * 0.5:
+                    words.setdefault(k, []).append(c.text)
+        periods = {k: normalise_period(" ".join(w)) for k, w in words.items()}
+        under = _spread([c for c, _m in named], columns, [])
+        found: dict[str, set[str]] = {}
+        for k, period in periods.items():
+            if period:
+                found.setdefault(period, set()).add(values[under[k]] if k in under else _UNCLEAR)
+        bases = {p: b for p, (b, *more) in found.items() if not more and b != _UNCLEAR}
+        figures = {}
+        unit = detect_page_unit(page_text)
+        for i in range(at + 1, len(lines)):
+            row = _numeric_row(lines[i])
+            mapped = map_label(row[0]) if row and scopes[i][0] != OTHER else None
+            if not mapped or len(row[1]) < len(columns):
+                continue
+            for k, cell in enumerate(row[1][-len(columns):]):  # a note number can stand in front of the figures
+                amount = parse_amount(cell.text)
+                if periods.get(k) in bases and amount is not None and (unit or mapped[1] != "amount"):
+                    norm = (amount * unit[1]).quantize(Decimal("0.0001")) if mapped[1] == "amount" else amount
+                    figures.setdefault((mapped[0], periods[k]), (cell.text.strip(), str(norm), lines[i].text))
+        return SplitStatement(ln.text, bases, figures) if bases else None
+    return None
+
+
+def _issuer_columns(rows: list[list[Cell]], anchors: list[Cell], periods: list[str | None], blocks: list[list[int]],
+                    bases: dict[int, str] | None, issuer: str) -> tuple[set[int], str]:
+    """Columns that hold the issuer's own figures, and a note when their owner stays uncertain.
+
+    A comparison prints the same years once for the issuer and once for each peer. Its columns are read only under a heading
+    that names the issuer. Without such headings a repeated year has no known owner, so no column is read. Two bases of one
+    company also repeat the years; their own basis headings tell them apart.
+    """
+    every = set(range(len(anchors)))
+    owners = next((cells for cells in rows if any(is_issuer_heading(c.text, issuer) for c in cells)), None) or next(
+        ([c for c in cells if _COMPANY_NAME.search(c.text)] for cells in rows
+         if any(_COMPANY_NAME.search(c.text) and len(c.text) <= 80 for c in cells)), [])
+    own = [i for i, c in enumerate(owners) if is_issuer_heading(c.text, issuer)]
+    if len(owners) > 1 or owners and not own:
+        if len(own) != 1:
+            # Another company's heading alone. Without the issuer's name on record it may still be the issuer itself.
+            return (every, owners[0].text) if not own and not issuer and len(owners) == 1 and len(blocks) == 1 else (set(), "")
+        if len(blocks) > 1 and len(owners) not in {len(blocks), len(anchors)}:
+            return set(), ""
+        return {k for k, i in _spread(owners, anchors, blocks).items() if i == own[0]}, ""
+    if len(blocks) > 1:
+        seen = [(p, (bases or {}).get(k)) for k, p in enumerate(periods) if p]
+        if bases is None or len(set(seen)) < len(seen) or any(b == _UNCLEAR for _p, b in seen):
+            return set(), ""
+    return every, ""
+
+
+# "Financials of our Company are taken from Restated Consolidated Financial Statements." Nothing else may stand in the note.
+_SOURCE_NOTE = re.compile(
+    r"\W*(?:sources?\s*:\s*)?(?:(?:the|all|above|aforesaid|said|these|key)\s+)*(?:financials?|(?:financial\s+)?(?:information|data|figures|details)|kpis?|key\s+performance\s+indicators)"
+    r"(?:\s+(?:(?:of|for|relating\s+to)\s+(?:our|the)\s+(?:company|issuer)|(?:given|shown|presented|stated|set\s+out)?\s*(?:above|in\s+(?:the\s+)?(?:above\s+)?table(?:\s+above)?)))?"
+    r"\s+(?:is|are|has\s+been|have\s+been)\s+(?:taken|derived|extracted|sourced|obtained)\s+from\s+(?:(?:our|the)\s+)?(?:company['’]?s\s+)?"
+    rf"restated\s+{_BASIS_WORD}\s+(?:summary\s+)?financial\s+(?:statements?|information)\W*", re.I)
+
+
+# Wording that takes a figure out of the source note. "Excluding" inside a definition ("... excluding other income") does not start a line's sentence.
+_LIMITS = r"(?:except|excluding|other\s+than|save\s+(?:for|as)|apart\s+from|barring|but|however|unless|subject\s+to|provided|with\s+the\s+exception)\b"
+_LIMIT_SENTENCE = re.compile(rf"(?:^|(?<=[.;])\s)\W*(?:(?:\d{{1,2}}|[a-z]|[ivx]{{1,4}})[.)]\s+)?(?-i:(?=[A-Z])){_LIMITS}", re.I)
+_OTHER_SOURCE = re.compile(r"\b(?:management\s+(?:accounts?|information|estimates?)|unaudited|books\s+of\s+accounts?|previous\s+GAAP|special\s+purpose)\b", re.I)
+_NEW_NOTE = re.compile(r"\W*(?:notes?\b|source\b|\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[.)]\s)|[*#^•]", re.I)
+_QUALIFIED = "QUALIFIED"
+
+
+def _source_note(lines: list[Line], end: float) -> tuple[str, str] | None:
+    """The one basis stated by the source note directly under a table, with the note. `lines` follow its last figures, printed at `end`.
+
+    The note belongs to the table only when nothing but other notes stands between them. Any other wording about the other
+    basis among those notes leaves the question open. The whole note is read, over all its lines: when it is limited, on its
+    own line or on the next one ("..., / except for EBITDA."), the basis is QUALIFIED and gives nothing.
+    """
+    texts, last = [], end
+    for ln in lines:
+        if ln.y - last > 30 or len(ln.cells) > 3 or _numeric_row(ln):
+            break
+        texts.append(" ".join(ln.text.split()))
+        last = ln.y
+    # Printed lines -> notes. A line goes on when it has no full stop and the next one does not open a note of its own.
+    notes: list[str] = []
+    for text in texts:
+        above = notes[-1] if notes else ""
+        goes_on = bool(above) and not above.endswith((".", ":")) and not _NEW_NOTE.match(text) and (
+            text[:1].islower() or above.endswith(",") or not _SOURCE_NOTE.fullmatch(above))
+        if goes_on:
+            notes[-1] = f"{above} {text}"
+        else:
+            notes.append(text)
+    plain = [(m, n) for n in notes if (m := _SOURCE_NOTE.fullmatch(n))]
+    if not plain:
+        return (_QUALIFIED, "") if any(_SOURCE_NOTE.search(n) and re.search(rf"\b{_LIMITS}", n, re.I) for n in notes) else None
+    if any(_LIMIT_SENTENCE.search(n) or _OTHER_SOURCE.search(n) for n in notes):
+        return _QUALIFIED, ""
+    named = {"CONSOLIDATED" if w.lower() == "consolidated" else "STANDALONE" for w in re.findall(rf"\b{_BASIS_WORD}\b", " ".join(texts), re.I)}
+    m, note = plain[0]
+    return ("CONSOLIDATED" if m[1].lower() == "consolidated" else "STANDALONE", note) if len(named) == 1 else None
+
+
+def _undated_heading(line: Line, left: float) -> bool:
+    """Column headings without a period: another table starts, and the dates above do not reach into it."""
+    cells = [c for c in line.cells if c.xc >= left]
+    return (_numeric_row(line) is None and len(cells) >= 3 and not _PERIOD_VOCAB.search(line.text)
+            and all(re.search(r"[A-Za-z]{3}", c.text) and not re.fullmatch(r"\W*(?:nil|not\s+\w+|refer\b.*)\W*", c.text, re.I) for c in cells))
+
+
+def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit: tuple[str, Decimal] | None = None,
+                           issuer: str = "") -> list[ParsedCellValue]:
+    """Return one `ParsedCellValue` per mapped (row label, period column) that holds the issuer's own figure."""
     # 1) header groups
     groups: list[_HeaderGroup] = []
     i = 0
@@ -397,7 +736,7 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
             j = i
             while j + 1 < len(lines) and (_numeric_row(lines[j + 1]) is None or _bare_year_line(lines[j + 1])) \
                     and lines[j + 1].y - lines[j].y < 16 and (_PERIOD_VOCAB.search(lines[j + 1].text)
-                    or re.fullmatch(r"(?:June|March|September|December)\s+\d+,?", lines[j + 1].text, re.I)):
+                    or re.fullmatch(r"(?:June|March|September|December)\s+\d+,?|particulars", lines[j + 1].text.strip(), re.I)):
                 j += 1
             groups.append(_HeaderGroup(i, j, lines[i:j + 1]))
             i = j + 1
@@ -405,6 +744,7 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
             i += 1
 
     out: list[ParsedCellValue] = []
+    scopes = table_scopes(lines, page_text)
     page_unit = detect_page_unit(page_text) or default_unit
     for gi, g in enumerate(groups):
         end_idx = groups[gi + 1].first if gi + 1 < len(groups) else len(lines)
@@ -413,29 +753,43 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
             nr = _numeric_row(lines[idx])
             if nr:
                 rows.append((idx, nr[0], nr[1]))
-        if not rows:
+            elif rows and _undated_heading(lines[idx], max(rows, key=lambda r: len(r[2]))[2][0].x0 - 20):
+                break
+        # The scope at the first figure covers a caption printed above or inside the heading.
+        scope, caption, primary = scopes[g.last]
+        rows = [r for r in rows if scopes[r[0]][0] != OTHER]
+        if not rows or scope == OTHER:
             continue
+        scope_note = caption if scope == UNCERTAIN else ""
         # 2) column anchors from the widest numeric row
         anchor_row = max(rows, key=lambda r: len(r[2]))[2]
-        # header cells -> anchors
+        # header cells -> anchors. Left-aligned years over right-aligned figures can sit nearer to the previous column,
+        # so a line with one bare year per column is matched by order and the rest of the heading by those years.
+        heads = next(([c for c in hl.cells if _BARE_YEAR.fullmatch(c.text.strip())] for hl in g.lines
+                      if _bare_year_line(hl) and len(hl.cells) == len(anchor_row)), anchor_row)
         col_text: dict[int, list[str]] = {}
         spanned: set[int] = set()
-        pitch = min((abs(anchor_row[k + 1].xc - anchor_row[k].xc) for k in range(len(anchor_row) - 1)), default=50.0)
+        pitch = min((abs(heads[k + 1].xc - heads[k].xc) for k in range(len(heads) - 1)), default=50.0)
         has_bare_years = any(_BARE_YEAR.fullmatch(c.text.strip()) for hl in g.lines for c in hl.cells)
         for hl in g.lines:
-            for hc in [x for c in hl.cells for x in _split_multi_period_cell(c)]:
-                if hc.text.lower().startswith("particulars"):
+            line_cells = [x for c in hl.cells for x in _split_multi_period_cell(c) if not x.text.lower().startswith("particulars")]
+            # A line with one cell per column ("September 30, | September 30, | March 31, | ...") heads its own columns.
+            own_column = len(line_cells) == len(anchor_row)
+            for hc in line_cells:
+                if len(line_cells) == 1 and re.fullmatch(r"as\s+(?:at|on|of)", hc.text.strip(), re.I):
+                    for k in range(len(anchor_row)):  # a lone "As at" is the heading of the whole table
+                        col_text.setdefault(k, []).append(hc.text)
                     continue
-                if has_bare_years and not re.search(r"\b(?:19|20)\d{2}\b", hc.text) and _SPAN_FRAGMENT.search(hc.text):
+                if has_bare_years and not own_column and not re.search(r"\b(?:19|20)\d{2}\b", hc.text) and _SPAN_FRAGMENT.search(hc.text):
                     # Spanning fragment: attach to every column whose centre lies under it (nearest when none does).
-                    under = [k for k, n in enumerate(anchor_row) if hc.x0 - pitch * 0.5 <= n.xc <= hc.x1 + pitch * 0.5]
+                    under = [k for k, n in enumerate(heads) if hc.x0 - pitch * 0.5 <= n.xc <= hc.x1 + pitch * 0.5]
                     if not under:
-                        under = [min((abs(n.xc - hc.xc), k) for k, n in enumerate(anchor_row))[1]]
+                        under = [min((abs(n.xc - hc.xc), k) for k, n in enumerate(heads))[1]]
                     for k in under:
                         col_text.setdefault(k, []).append(hc.text)
                         spanned.add(k)
                     continue
-                d, k = min((_dist(hc, n), k) for k, n in enumerate(anchor_row))
+                d, k = min((_dist(hc, n), k) for k, n in enumerate(heads))
                 if d <= max(pitch * 0.62, 8.0):
                     col_text.setdefault(k, []).append(hc.text)
         periods = {k: normalise_period(" ".join(v)) for k, v in col_text.items()}
@@ -462,6 +816,13 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
                     periods[k] = "FY" + parts[0][-2:]
         if not any(periods.values()):
             continue
+        # Whose figures each column holds, and on which basis, before any figure is taken.
+        by_column = [periods.get(k) for k in range(len(anchor_row))]
+        blocks = _blocks(by_column)
+        headings = _above_columns(lines, g, heads[0].xc - pitch * 0.75)
+        bases = _column_bases(headings, anchor_row, blocks)
+        own_columns, owner_note = _issuer_columns(headings, anchor_row, by_column, blocks, bases, issuer)
+        scope_note = scope_note or owner_note
         # 3) title / unit / basis context: lines just above the header group (nearest first)
         above = [lines[x] for x in range(g.first - 1, max(-1, g.first - 7), -1)]
         ctx_lines = [a.text for a in above if g.lines[0].y - a.y < 70] + [l.text for l in g.lines]
@@ -469,40 +830,55 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
         title = next((a.text for a in above if re.search(r"statement|restated|basis|ratio|kpi|financial|assets", a.text, re.I)), "")
         unit = detect_unit(ctx) or page_unit
         basis = detect_basis(" ".join([title] + ctx_lines)) if title or ctx_lines else "NOT_APPLICABLE"
-        if basis == "NOT_APPLICABLE":
+        noted = _source_note(lines[rows[-1][0] + 1:end_idx], lines[rows[-1][0]].y) if basis == "NOT_APPLICABLE" and bases is None else None
+        if basis == "NOT_APPLICABLE" and not (noted and noted[0] == _QUALIFIED):
             # A peer-comparison footnote ("financials of the listed peers are on a consolidated basis") says nothing
             # about the issuer's own statements.
             own = " ".join(x for x in re.split(r"(?<=[.;])\s+", page_text[:1200]) if not re.search(r"\bpeers?\b", x, re.I))
             basis = detect_basis(own)
+        basis_note = ""
+        if basis == "NOT_APPLICABLE" and noted and noted[0] != _QUALIFIED:
+            basis, basis_note = noted
+        table_basis, table_note = basis, scope_note
         # 4) rows
         for idx, label, nums in rows:
             mapped = map_label(label)
+            quote = lines[idx].text
+            if _RUNS_ON.search(label) and idx + 1 < end_idx and 0 < lines[idx + 1].y - lines[idx].y < 15 and len(lines[idx + 1].cells) == 1 \
+                    and abs(lines[idx + 1].cells[0].x0 - lines[idx].cells[0].x0) < 4 and not is_num_cell(lines[idx + 1].text):
+                # "Net cash generated from" beside the figures and "Operating Activities (A)" below them.
+                label = f"{label} {lines[idx + 1].text}"
+                mapped, quote = map_label(label), " ".join([label, *(n.text for n in nums)])
             if not mapped:
                 continue
             fname, kind = mapped
-            quote = lines[idx].text
             for n in nums:
                 _d, k = min((_dist(n, a), kk) for kk, a in enumerate(anchor_row))
                 period = periods.get(k)
-                if not period:
+                if not period or k not in own_columns:
                     continue
+                basis, scope_note = table_basis, table_note
+                if bases is not None:
+                    basis = bases[k]
+                    if basis == _UNCLEAR:
+                        basis, scope_note = "NOT_APPLICABLE", scope_note or "columns on two accounting bases"
                 dec = parse_amount(n.text)
                 if dec is None:
                     continue
                 if kind == "amount":
-                    if unit is None:
+                    if unit is None or "%" in n.text:  # "100.00%" beside the amount is its share
                         continue  # never guess scale: caller will raise the unit as missing
                     code, mult = unit
                     norm = (dec * mult).quantize(Decimal("0.0001"))
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), code, str(norm), "INR_CRORE", quote, label, title, lines[idx].y))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), code, str(norm), "INR_CRORE", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
                 elif kind == "shares":
                     if dec > 0 and dec == dec.to_integral_value():
-                        out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "SHARES", str(dec), "SHARES", quote, label, title, lines[idx].y))
+                        out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "SHARES", str(dec), "SHARES", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
                 elif kind == "inr":
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "INR", str(dec), "INR", quote, label, title, lines[idx].y))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "INR", str(dec), "INR", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
                 elif kind == "percent":
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip().rstrip("%"), "PERCENT", str(dec), "PERCENT", quote, label, title, lines[idx].y))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip().rstrip("%"), "PERCENT", str(dec), "PERCENT", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
                 else:
                     unit_name = "DAYS" if kind == "days" else "RATIO"
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), unit_name, str(dec), unit_name, quote, label, title, lines[idx].y))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), unit_name, str(dec), unit_name, quote, label, title, lines[idx].y, primary, scope_note, basis_note))
     return out

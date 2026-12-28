@@ -255,7 +255,7 @@ def test_health_is_redacted_but_keeps_ui_shape(demo_env) -> None:
     assert "binary" not in resp.text
     # Fields the frontend renders are still present.
     assert h["database"]["journal_mode"] == "wal"
-    assert h["database"]["table_count"] == 16
+    assert h["database"]["table_count"] == 18
     assert "selected" in h["capabilities"]["office"]
     assert "restricted_tiers_blocked_externally" in h["capabilities"]["llm"]
     _no_internal_paths(resp.text, demo_env["tmp"])

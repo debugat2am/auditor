@@ -32,7 +32,7 @@ At the end of every major feature, bug fix, or daily test run, update the releva
 
 - **Backend (`backend/`):** Python `3.12` (`pyproject.toml` pins `>=3.12,<3.13` for Linux `rapidocr-onnxruntime` wheels), FastAPI, SQLAlchemy 2.x, SQLite WAL (`auditor.db` default under `STORAGE_ROOT` / `$RAILWAY_VOLUME_MOUNT_PATH/storage`; auto-preserves an existing `tracenote.db` when `auditor.db` is absent).
 - **Frontend (`frontend/`):** React 18, TypeScript, Vite 6 across 9 views (`Dashboard`, `New IPO Case` + `Deal Workspace`, `Documents`, `Extraction & Evidence`, `Financial Analysis`, `Policy Checks`, `Scenarios`, `Reports & Exports`, `Audit Trail`).
-- **Governance YAML (`backend/app/configs/`):** `field_catalog.yaml` (`0.3-dictionary`: `90` fields across 8 domains, 53 `CRITICAL` and 37 `NON-CRITICAL`; `mandatory_set_verified: false`), `sot_matrix.yaml` (6-tier precedence & Field-SOT routing), `policy_rules.yaml` (`PC-01`..`PC-10`), `allocation_profiles.yaml`.
+- **Governance YAML (`backend/app/configs/`):** `field_catalog.yaml` (`0.3-dictionary`: `96` fields across 8 domains, 53 `CRITICAL` and 43 `NON-CRITICAL`; `mandatory_set_verified: false`), `sot_matrix.yaml` (6-tier precedence & Field-SOT routing), `policy_rules.yaml` (`PC-01`..`PC-10`), `allocation_profiles.yaml`.
 - **OCR & Office Backends:**
   - OCR order: `RapidOCR` (primary) -> `Tesseract` (local fallback / Re-OCR alternate) -> `PaddleOCR` (optional).
   - Office recalc & DOCX->PDF: `OFFICE_BACKEND=auto` uses native Microsoft Excel/Word COM (`pywin32`, `com` backend with `CalculateFullRebuild` + Word TOC/bookmark sync) on Windows with Office installed, or headless LibreOffice (`OFFICE_BACKEND=libreoffice`) on Linux/containers (XLSX recalc + DOCX->PDF without Word COM sync).

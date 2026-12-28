@@ -35,23 +35,36 @@ from app.db.models import (
     CalculatedMetric,
     ComplianceTest,
     Deal,
+    DocumentRecord,
     ExceptionRecord,
-    ExposureSnapshot,
     FieldOverride,
     ICNoteSection,
     InvestmentScenario,
 )
-from app.schemas.export import DocxPdfSyncResult, NumberLockResult
+from app.schemas.export import DocxPdfSyncResult, ExportReviewStatus, NumberLockResult
 from decimal import Decimal
-from app.services.financial_engine import build_effective_field_map, format_decimal_display, fiscal_window
+from app.services.committee_metrics import GROWTH, anchor_book, anchor_note, ev_note, peer_summary, book_value_per_share
+from app.services.financial_table import STATEMENT_LINES, basis_sentence, financial_table
+from app.services.contingent import parse_item, printed_unit
+from app.services.litigation import COLUMNS as LITIGATION_COLUMNS
+from app.services.litigation import amount_unit, parse_row
+from app.services.exposure_source import governing_exposure
+from app.services.financial_engine import (
+    build_effective_field_map, concentration_base, fiscal_window, format_decimal_display,
+)
 from app.services.number_lock import (
     NumberLockEntry,
     build_number_lock_registry,
     resolve_number_lock_template,
 )
 from app.services.office_bridge import get_office_bridge, office_backend_label
+from app.services.change_service import changes_since_decision
+from app.services.decision_summary import correction_label, correction_periods, decision_summary, new_files
+from app.services.gap_reasons import critical_gaps
+from app.services.display_labels import field_label
 from app.services.display_labels import label as code_label
 from app.services.policy_engine import policy_clause_summary
+from app.services.risk_draft import accepted_risk_draft
 
 MAX_PREVIEW_PAGES = 60
 
@@ -63,7 +76,7 @@ SECTION_TITLES = [
     "2. Issuer Profile & Corporate Overview",
     "3. Offer Structure, Pricing & Timeline",
     "4. Restated Financial Performance & Key Ratios",
-    "5. Issuer-Stated Strengths, Anchor Book & Market Context",
+    "5. Anchor Book, Subscription & Market Context",
     "6. Key Risks, Litigations & Credit Rating Assessment",
     "7. Objects of the Offer & Valuation Benchmarking",
     "8. Open Exceptions & Reviewer Overrides Ledger",
@@ -200,6 +213,7 @@ def _add_styled_table(
     headers: list[str],
     rows: list[list[str]],
     col_widths: list[float] | None = None,
+    fixed_grid: bool = False,
 ) -> None:
     tbl = doc.add_table(rows=1 + len(rows), cols=len(headers))
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -231,6 +245,16 @@ def _add_styled_table(
             for idx, width_in in enumerate(col_widths):
                 if idx < len(row.cells):
                     row.cells[idx].width = Inches(width_in)
+        if fixed_grid:  # LibreOffice takes column widths from the table grid, not from the cells
+            for column, width_in in zip(tbl.columns, col_widths, strict=False):
+                column.width = Inches(width_in)
+    # Compact rows, and a short table stays on one page.
+    for r_idx, row in enumerate(tbl.rows):
+        for cell in row.cells:
+            for p in cell.paragraphs:
+                p.paragraph_format.space_before = p.paragraph_format.space_after = Pt(2)
+                p.paragraph_format.line_spacing = 1.0
+                p.paragraph_format.keep_with_next = r_idx == 0 or len(rows) <= 9 and r_idx < len(rows)
     # A row never breaks across pages (a split row puts the page footer/header inside a value),
     # and the header row repeats on continuation pages.
     for r_idx, row in enumerate(tbl.rows):
@@ -239,6 +263,39 @@ def _add_styled_table(
         if r_idx == 0:
             tr_pr.append(OxmlElement("w:tblHeader"))
     doc.add_paragraph("")
+
+
+_SHORT = {"RHP": "RHP", "RHP_ADDENDUM": "Addendum", "PRICE_BAND_AD": "Price band ad", "ANCHOR_LETTER": "Anchor letter", "EXCHANGE_NSE_BSE": "Exchange",
+          "RATING_RATIONALE": "Rating", "PUBLIC_SNAPSHOT": "Snapshot"}
+
+
+def _short_source_names(db: Session, deal: Deal) -> dict[str, str]:
+    """A short name for each public file whose own name is too long for a table cell. Two files of one kind are numbered."""
+    docs = db.execute(select(DocumentRecord).where(DocumentRecord.deal_id == deal.deal_id, DocumentRecord.is_active.is_(True))
+                      .order_by(DocumentRecord.doc_type, DocumentRecord.file_name)).scalars().all()
+    kinds: dict[str, list[str]] = {}
+    for d in docs:
+        if d.doc_type in _SHORT and len(d.file_name) > 16 and d.file_name not in kinds.get(d.doc_type, []):
+            kinds.setdefault(d.doc_type, []).append(d.file_name)
+    return {name: _SHORT[kind] + (f" {i}" if len(names) > 1 else "") for kind, names in kinds.items() for i, name in enumerate(names, 1)}
+
+
+def _use_short_names(doc, names: dict[str, str]) -> None:
+    """Shorten the file name wherever a page follows it. A file named without a page, as in the list of files, keeps its full name."""
+    if not names:
+        return
+    any_name = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    cited = re.compile(rf"({any_name})(?=,? \(?(?:PDF )?p\.)")
+    paragraphs = [*doc.paragraphs, *(p for t in doc.tables for row in t.rows for cell in row.cells for p in cell.paragraphs)]
+    for run in (run for p in paragraphs for run in p.runs):
+        if cited.search(run.text):
+            run.text = cited.sub(lambda m: names[m[1]], run.text)
+
+
+def _plain_amount(text: str) -> str:
+    """"INR 428.19 Cr" under an INR Crore heading is "428.19". Anything else, such as an open conflict, is shown in full."""
+    m = re.fullmatch(r"INR (-?[\d,]+(?:\.\d+)?)(?: Cr)?", text)
+    return m[1] if m else text
 
 
 def _add_notice_box(doc: docx.Document, heading: str, body: str) -> None:
@@ -272,6 +329,7 @@ def export_ic_note_docx_and_pdf(
     metrics: list[CalculatedMetric],
     compliance_tests: list[ComplianceTest],
     active_scenario: InvestmentScenario | None,
+    review: ExportReviewStatus | None = None,
 ) -> tuple[Path, Path, NumberLockResult, DocxPdfSyncResult]:
     """Generate Number-Lock DOCX, update fields & export PDF via Word COM, and verify sync."""
     docx_path.parent.mkdir(parents=True, exist_ok=True)
@@ -310,11 +368,7 @@ def export_ic_note_docx_and_pdf(
         .scalars()
         .all()
     )
-    exp_snap = (
-        db.execute(select(ExposureSnapshot).where(ExposureSnapshot.deal_id == deal.deal_id).order_by(ExposureSnapshot.as_of_date.desc()))
-        .scalars()
-        .first()
-    )
+    exp_snap = governing_exposure(db, deal)
 
     all_tokens_referenced: list[str] = []
     all_missing_tokens: list[str] = []
@@ -333,7 +387,10 @@ def export_ic_note_docx_and_pdf(
         if not e:
             all_missing_tokens.append(token)
             return [label, "[DATA UNAVAILABLE]", "Unavailable", "Missing across sources"]
-        return [label, e.display_text, code_label(e.badge), e.citation]
+        return [label, e.display_text, "Not calculated" if e.badge == "N/A" else code_label(e.badge), e.citation]
+
+    def _periods(name: str, prefix: str) -> list[str]:
+        return sorted({v.period for v in by_name.get(name, []) if v.period.startswith(prefix) and not v.val_status.startswith("MISSING")})
 
     def _disclosure_rows(label, name):
         entries = sorted({v.period for v in by_name.get(name, [])})
@@ -401,6 +458,16 @@ def export_ic_note_docx_and_pdf(
     r_sub.font.size = Pt(12)
     r_sub.font.color.rgb = _INK_MUTED
 
+    if review:
+        # The summary lists every blocking condition under "Held", so the box keeps to the version of the evidence.
+        # File names can be long, so the box gives their number and page 2 the full list.
+        state = review.lines()[0]
+        if review.pending_files:
+            state += f". Figures are historical: {len(review.pending_files)} file(s) not yet extracted, listed from page 2."
+        _add_notice_box(doc, review.heading, state)
+        summary = decision_summary(db, deal, review=review, metrics=metrics, tests=compliance_tests,
+                                   exceptions=exceptions, overrides=overrides)
+        _add_styled_table(doc, ["Decision summary", "This is not a recommendation"], summary, [1.1, 5.6], fixed_grid=True)
     _add_notice_box(
         doc,
         "POLICY CLAUSE VERIFICATION",
@@ -413,6 +480,20 @@ def export_ic_note_docx_and_pdf(
             "All inputs and calculations in this draft come from clearly labeled HYPOTHETICAL SYNTHETIC FIXTURES for prototype verification — NOT Tonbo Imaging India Limited or AU Bank confidential data.",
         )
 
+    # Page 2: populated Table of Contents. The entries are the cached result of a real Word TOC field,
+    # so Word can still refresh it, while LibreOffice (which does not update TOC fields headlessly)
+    # prints the deterministic entries. Page numbers are filled from the rendered PDF (second pass).
+    # The break belongs to the heading: a break in its own paragraph leaves a blank page when page 1 is exactly full.
+    p_toc_h = doc.add_paragraph()
+    p_toc_h.paragraph_format.page_break_before = True
+    r_th = p_toc_h.add_run(TOC_HEADING)
+    r_th.bold = True
+    r_th.font.size = Pt(11)
+    r_th.font.color.rgb = _INK_BLACK
+    pending = review.pending_files if review else []
+    toc_page_runs = _add_static_toc(doc, SECTION_TITLES)
+    doc.add_paragraph("")
+    # The case details share the contents page, so the first page stays with the decision summary.
     _add_styled_table(
         doc,
         ["Appraisal Parameter", "Recorded Value"],
@@ -425,21 +506,16 @@ def export_ic_note_docx_and_pdf(
             ["System IC Clearance Status", code_label(clearance_status)],
             ["Export Run ID & Generated UTC", f"{export_run_id} · {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"],
             ["Calculation Method", "Deterministic Python Decimal (0 LLM math/policy calls)"],
+            # One row per file, because a table row does not break across pages.
+            *[[f"File not yet extracted ({i} of {len(pending)})", name] for i, name in enumerate(pending, 1)],
+            *[["New file since the last decision", name] for name in new_files(changes_since_decision(db, deal)) if name not in pending],
         ],
         [2.6, 4.2],
     )
-
-    # Page 2: populated Table of Contents. The entries are the cached result of a real Word TOC field,
-    # so Word can still refresh it, while LibreOffice (which does not update TOC fields headlessly)
-    # prints the deterministic entries. Page numbers are filled from the rendered PDF (second pass).
-    doc.add_page_break()
-    p_toc_h = doc.add_paragraph()
-    r_th = p_toc_h.add_run(TOC_HEADING)
-    r_th.bold = True
-    r_th.font.size = Pt(11)
-    r_th.font.color.rgb = _INK_BLACK
-    toc_page_runs = _add_static_toc(doc, SECTION_TITLES)
-    doc.add_page_break()
+    short_names = _short_source_names(db, deal)
+    if short_names:
+        doc.add_paragraph("Sources. The citations in this note use the short names below. \"p.\" is the page of the PDF file and \"Pr.\" the page number printed on it.")
+        _add_styled_table(doc, ["Short name", "File"], [[short, name] for name, short in short_names.items()], [1.4, 5.4], fixed_grid=True)
 
     # Persist ICNoteSection records cleanly for UC2 Object 4
     db.execute(delete(ICNoteSection).where(ICNoteSection.deal_id == deal.deal_id))
@@ -491,25 +567,48 @@ def export_ic_note_docx_and_pdf(
         )
 
     # -------- Section 1 --------
-    doc.add_heading(SECTION_TITLES[0], level=1)
+    # The break belongs to the heading, so a full page 2 is not followed by an empty one.
+    doc.add_heading(SECTION_TITLES[0], level=1).paragraph_format.page_break_before = True
     s1_text = _bind(
         "This draft appraisal evaluates {{field.issuer_legal_name}} under deal cut-off date "
-        f"{deal.appraisal_as_of_date}. Under Scenario {{{{scenario.version}}}} proposing "
-        "{{scenario.proposed_allotment_cr}}, implied post-issue market capitalization at the cap price is "
+        f"{deal.appraisal_as_of_date}. " + (
+            "Under Scenario {{scenario.version}}, the proposed bid is {{scenario.proposed_allotment_cr}}. " if active_scenario
+            else "No bid has been entered yet, so no amount is proposed and the limits that depend on the bid are not tested. ")
+        + "Post-issue market capitalization at the cap price is "
         "{{calc.post_issue_mcap_cap_cr}} and issue size is {{calc.issue_size_cap_cr}}. "
         f"Automated system gate status: {code_label(clearance_status)}. Human Investment Committee sign-off is required."
     )
     doc.add_paragraph(s1_text)
+    last = fiscal_window(by_name)[-1]
+    glance = [(label, token) for label, token in (
+        ("Business, in the issuer's words", "field.business_description"),
+        ("Offer", "field.issue_mode"),
+        ("Price band, floor", "field.price_band_floor"),
+        ("Price band, cap", "field.price_band_cap"),
+        ("Issue size at cap", "calc.issue_size_cap_cr"),
+        (f"Revenue ({last})", f"field.revenue_from_operations.{last}"),
+        (f"PAT ({last})", f"field.pat.{last}"),
+        ("PAT margin", "calc.pat_margin_latest_pct"),
+        ("Debt / equity", "calc.reconciled_debt_to_equity"),
+        ("P/E at cap", "calc.implied_pe_cap"),
+        ("Peer median P/E", "calc.peer_median_pe"),
+        ("Credit rating", "field.credit_rating_grade"),
+        ("First risk in the prospectus", "field.risk_factor_headings.RISK_001"),
+    ) if (e := registry.get(token)) and e.badge not in {"DATA_UNAVAILABLE"}]
+    s1_rows = [_reg_row(label, token) for label, token in glance]
+    if s1_rows:
+        _add_styled_table(doc, ["At a glance", "Value", "Tag", "Source Citation"], s1_rows, [1.5, 3.1, 0.8, 1.4], fixed_grid=True)
     if blockers:
         doc.add_paragraph("Active Blocking Conditions:")
         for b in blockers:
             doc.add_paragraph(f"• {b}")
-    _record_section(1, SECTION_TITLES[0], s1_text, [])
+    _record_section(1, SECTION_TITLES[0], s1_text, s1_rows)
 
     # -------- Section 2 --------
     doc.add_heading(SECTION_TITLES[1], level=1)
     s2_rows = [
         _reg_row("Issuer Legal Name", "field.issuer_legal_name"),
+        *([_reg_row("Business, in the issuer's words", "field.business_description")] if "field.business_description" in registry else []),
         _reg_row("CIN Number", "field.cin_number"),
         _reg_row("Sector / Industry", "field.sector_industry"),
         _reg_row("Promoters", "field.promoters_list"),
@@ -517,8 +616,32 @@ def export_ic_note_docx_and_pdf(
         _reg_row("Registered Office", "field.registered_office"),
         _reg_row("Statutory Auditor", "field.statutory_auditor"),
     ]
-    _add_styled_table(doc, ["Issuer Field", "Value", "Tag", "Source Citation"], s2_rows, [1.6, 2.2, 1.0, 2.0])
-    _record_section(2, SECTION_TITLES[1], "Structured issuer overview verified via citations.", s2_rows)
+    _add_styled_table(doc, ["Issuer Field", "Value", "Tag", "Source Citation"], s2_rows, [1.3, 3.1, 0.8, 1.6], fixed_grid=True)
+    s2_text = "Structured issuer overview verified via citations."
+    # A field nobody could read still has a placeholder row, which is not a quote.
+    quoted = {name: sorted({v.period for v in by_name.get(name, []) if not v.val_status.startswith("MISSING")})
+              for name in ("issuer_strengths", "industry_statements", "industry_report_source")}
+    claims = [
+        _reg_row(f"{label} {number}", f"field.{name}.{period}")
+        for label, name in (("Strength", "issuer_strengths"), ("Industry", "industry_statements"))
+        for number, period in enumerate(quoted[name], start=1)
+    ]
+    missing = [words for words, name in (("strengths", "issuer_strengths"), ("industry figures", "industry_statements")) if not quoted[name]]
+    if claims:
+        if quoted["industry_report_source"]:
+            claims.append(_reg_row("Report the chapter cites", "field.industry_report_source"))
+        claims_text = ("Strengths and industry profile, as the prospectus states them. These are the issuer's own claims, quoted word for "
+                       "word. The bank has not verified them, and they feed no ratio or policy check. Strengths are the printed titles; "
+                       "industry lines are the first sentences of that chapter that give a market size or growth figure. A report the chapter "
+                       "cites is not matched to single figures.")
+        doc.add_paragraph(claims_text)
+        _add_styled_table(doc, ["Issuer's claim", "Words of the prospectus", "Tag", "Source Citation"], claims, [1.1, 3.2, 0.8, 1.6], fixed_grid=True)
+        s2_text, s2_rows = f"{s2_text} {claims_text}", s2_rows + claims
+    if missing:
+        gap = f"No {' or '.join(missing)} could be quoted from the prospectus. The analyst should add them from the offer document."
+        doc.add_paragraph(gap)
+        s2_text = f"{s2_text} {gap}"
+    _record_section(2, SECTION_TITLES[1], s2_text, s2_rows)
 
     # -------- Section 3 --------
     doc.add_heading(SECTION_TITLES[2], level=1)
@@ -544,33 +667,60 @@ def export_ic_note_docx_and_pdf(
 
     # -------- Section 4 --------
     doc.add_heading(SECTION_TITLES[3], level=1)
-    s4_text = _bind(
-        "Historical financials are normalized to INR Crore on extracted accounting basis {{field.accounting_basis}}. "
+    years = fiscal_window(by_name)
+    s4_text = f"{basis_sentence(by_name, years)} " + _bind(
         "Latest computed EBITDA margin is {{calc.ebitda_margin_latest_pct}}, PAT margin is {{calc.pat_margin_latest_pct}}, "
-        "and self-reconciled RoNW is {{calc.reconciled_ronw_pct}}."
+        "and self-reconciled RoNW on closing net worth is {{calc.reconciled_ronw_pct}}."
     )
     doc.add_paragraph(s4_text)
-    fin_rows: list[list[str]] = []
-    years = fiscal_window(by_name)
-    for label, field in (("Revenue", "revenue_from_operations"), ("EBITDA", "ebitda"),
-                         ("PAT", "pat"), ("Net Worth", "net_worth")):
-        for year in years if field in {"revenue_from_operations", "pat"} else years[-1:]:
-            fin_rows.append(_reg_row(f"{label} ({year})", f"field.{field}.{year}"))
+    fin_rows: list[list[str]] = []   # one fact per figure, as recorded for the section
+    table = financial_table(by_name, years)
+    for label, field in STATEMENT_LINES:
+        for column in table.columns:
+            token = f"field.{field}.{column}"
+            if token in registry or field in {"revenue_from_operations", "pat"} and column in years:
+                fin_rows.append(_reg_row(f"{label} ({column}{'' if column in years else ', interim, not annualised'})", token))
+    not_found = table.missing
+    cells = {row[0]: row for row in fin_rows}
+    grid = [["Accounting basis", *(table.basis[c] for c in table.columns), "As stated on the pages below"]]
+    for label, field in STATEMENT_LINES:
+        found = {c: cells.get(f"{label} ({c}{'' if c in years else ', interim, not annualised'})") for c in table.columns}
+        by_source: dict[str, list[str]] = {}
+        for column, row in found.items():
+            if row and row[2] != "Unavailable" and row[1] != "[DATA UNAVAILABLE]":
+                by_source.setdefault(row[3], []).append(column)
+        source = "; ".join(cite if len(by_source) == 1 else f"{', '.join(cols)}: {cite}" for cite, cols in by_source.items())
+        grid.append([f"{label} (INR per share)" if field == "eps_basic_or_diluted" else label,
+                     *(_plain_amount(row[1]) if row else "Not extracted" for row in found.values()), source or "Missing across sources"])
+    heads = ["Year not found" if c.startswith("FY_MISSING") else c if c in years else f"{c} (interim, not annualised)" for c in table.columns]
+    first = 1.05
+    each = min(0.95, 4.1 / len(heads))  # "Consolidated" has to fit on one line with five periods
+    _add_styled_table(doc, ["INR Crore", *heads, "Source"], grid, [first, *([each] * len(heads)), 6.8 - first - each * len(heads)], fixed_grid=True)
+    ratio_rows: list[list[str]] = []
     if "calc.reconciled_debt_to_equity" in registry:
-        token = f"field.total_debt.{years[-1]}"
-        if token in registry:
-            fin_rows.append(_reg_row(f"Borrowings ({years[-1]})", token))
-        fin_rows.append(_reg_row(f"Debt / equity ({years[-1]})", "calc.reconciled_debt_to_equity"))
+        ratio_rows.append(_reg_row(f"Debt / equity ({years[-1]})", "calc.reconciled_debt_to_equity"))
     growth = f"calc.revenue_yoy_growth_{years[-1].lower()}_pct"
     if growth in registry:
-        fin_rows.append(_reg_row("Latest Revenue YoY Growth", growth))
-    _add_styled_table(doc, ["Financial Metric", "Normalized Value", "Tag", "Source / Formula Citation"], fin_rows, [1.8, 1.6, 1.0, 2.4])
+        ratio_rows.append(_reg_row("Latest Revenue YoY Growth", growth))
+    ratio_rows += [_reg_row(f"{label} growth per year, {years[0]} to {years[-1]} (CAGR)", f"calc.{key}_cagr_pct") for key, label, *_ in GROWTH]
+    _add_styled_table(doc, ["Ratio or growth", "Value", "Tag", "Formula Citation"], ratio_rows, [1.8, 2.2, 0.8, 2.0], fixed_grid=True)
+    fin_rows += ratio_rows
+    gaps = [f"No figure was extracted for: {', '.join(not_found)}."] if not_found else []
+    if undated := registry.get("field.total_debt.IPO_OFFER"):
+        if undated.badge == "EXTRACTED" and "Borrowings " + years[-1] in not_found:
+            row = _reg_row("Borrowings, no year read", "field.total_debt.IPO_OFFER")
+            fin_rows.append(row)
+            gaps.append(f"Total borrowings of {row[1]} are printed in the prospectus, but not beside one of these years {row[3]}. "
+                        "They are not used for the yearly table.")
+    if len(table.columns) == len(years):
+        gaps.append("No interim-period figures were extracted.")
+    if gaps:
+        doc.add_paragraph(" ".join(gaps))
     _record_section(4, SECTION_TITLES[3], s4_text, fin_rows)
 
     # -------- Section 5 --------
     doc.add_heading(SECTION_TITLES[4], level=1)
     s5_text = _bind(
-        "Issuer-Stated Positioning & Market Snapshots (neutrally framed without endorsement): "
         "Anchor shares reported: {{field.anchor_total_shares}}; Total QIB subscription: {{field.qib_subscription_times}}. "
         "Indicative Grey Market Premium (if supplied): {{field.indicative_gmp_snapshot}} (UNOFFICIAL & INDICATIVE ONLY — excluded from valuation and policy gates)."
     )
@@ -584,48 +734,160 @@ def export_ic_note_docx_and_pdf(
         _reg_row("NII subscription (x)", "field.nii_subscription_times"),
         _reg_row("Retail subscription (x)", "field.rii_subscription_times"),
     ]
+    s5_rows += [_reg_row(f"Share of the {size} largest anchor investors", f"calc.anchor_top_{size}_pct") for size in ("five", "ten")]
     _add_styled_table(doc, ["Market / Anchor Item", "Value", "Tag", "Source Citation"], s5_rows, [1.8, 1.8, 1.0, 2.2])
+    investors, book = anchor_book(by_name)
+    if book.dec is not None:
+        largest = [[v.name, format_decimal_display(v.shares, "SHARES"), f"{format_decimal_display(v.shares / book.dec * 100, 'PERCENT')}%",
+                    f"[{v.lineage[0].source_desc}]"] for v in investors[:10]]
+        _add_styled_table(doc, ["Largest anchor investors", "Shares", "Share of book", "Source Citation"], largest, [2.6, 1.2, 1.0, 2.0])
+        doc.add_paragraph(anchor_note(by_name))
+        s5_text = f"{s5_text} {anchor_note(by_name)}"
+        s5_rows += largest
     _record_section(5, SECTION_TITLES[4], s5_text, s5_rows)
 
     # -------- Section 6 --------
     doc.add_heading(SECTION_TITLES[5], level=1)
+    headings = _periods("risk_factor_headings", "RISK_")
+    figures = set(_periods("top_quantified_risks", "RISK_"))
+    risk_rows: list[list[str]] = []
+    if headings:
+        s6_text = ("Main risks, in the prospectus's own words and order. The numbers are those of its risk chapter, which by rule lists the more material "
+                   "risks first. The bank has not ranked or verified them. The right-hand text is a figure the prospectus gives under the same heading.")
+        doc.add_paragraph(s6_text)
+        shown = []
+        for period in headings:
+            head = _reg_row(f"Risk {int(period[5:])}", f"field.risk_factor_headings.{period}")
+            risk_rows.append(head)
+            amount = ["", "No separate figure quoted", "", ""]
+            if period in figures:
+                amount = _reg_row(f"Figure under risk {int(period[5:])}", f"field.top_quantified_risks.{period}")
+                risk_rows.append(amount)
+                if amount[1] == head[1]:
+                    amount = ["", "Stated in the heading", "", ""]
+            cites = head[3] if amount[3] in {"", head[3]} else f"{head[3]} {amount[3]}"
+            shown.append([str(int(period[5:])), head[1], amount[1], cites])
+        _add_styled_table(doc, ["No.", "Risk, as headed by the issuer", "Figure under that heading", "Source Citation"], shown, [0.4, 2.9, 2.1, 1.4], fixed_grid=True)
+    else:
+        s6_text = "Risks, litigation and rating, quoted from the cited pages."
+        risk_rows = _disclosure_rows("Quantified risk", "top_quantified_risks")
+        _add_styled_table(doc, ["Risk", "Extracted Disclosure", "Tag", "Source Citation"], risk_rows, [1.2, 3.4, 0.8, 1.4], fixed_grid=True)
+    counted = _periods("material_litigations", "SUMMARY_")
+    if counted:
+        rows = [_reg_row("Litigation summary", f"field.material_litigations.{p}") for p in counted]
+        parsed = [parse_row(r[1]) or [r[1], *["See text"] * 6] for r in rows[1:]]  # a reviewer may have typed another wording
+        doc.add_paragraph(f"Outstanding litigation by number of matters, as printed. Nil and N.A. are the issuer's words. Source: {rows[0][3]}")
+        _add_styled_table(doc, ["Party", *LITIGATION_COLUMNS[:-1], f"Amount ({amount_unit(rows[0][1])})"], parsed, [1.9, 0.7, 0.6, 0.9, 1.0, 0.8, 0.9], fixed_grid=True)
+        risk_rows += rows
+    contingent = _periods("contingent_liabilities_nature", "ITEM_")
+    if contingent and "field.contingent_liabilities_nature.HEAD" in registry:
+        head = _reg_row("Contingent liabilities, unit and date", "field.contingent_liabilities_nature.HEAD")
+        rows = [_reg_row("Contingent liability", f"field.contingent_liabilities_nature.{p}") for p in contingent]
+        doc.add_paragraph(f"Contingent liabilities: amounts the company may have to pay and has not provided for. As printed under “{head[1]}”; "
+                          f"the first date is shown. Source: {head[3]}")
+        share = bool(re.search(r"% of net ?worth", head[1], re.I))
+        items = [parse_item(r[1]) for r in rows]
+        shown = [[label, figures[0] if figures else "See text", *([figures[-1] if figures and "%" in figures[-1] else "Not printed"] if share else [])]
+                 for label, figures in items]
+        if any(v.dec_val is not None for v in by_name.get("contingent_liabilities_cr", [])):
+            total = _reg_row("Contingent liabilities, printed total", "field.contingent_liabilities_cr")
+            rows.append(total)
+            shown.append(["Printed total, in crore", total[1], *([""] if share else [])])
+        _add_styled_table(doc, ["Item", f"Amount ({printed_unit(head[1])})", *(["Share of net worth, as printed"] if share else [])], shown,
+                          [4.0, 1.3, 1.5] if share else [5.2, 1.6], fixed_grid=True)
+        risk_rows += [head, *rows]
+    cases = [p for p in sorted({v.period for v in by_name.get("material_litigations", [])}) if p not in counted]
     s6_rows = [
-        *_disclosure_rows("Quantified risk", "top_quantified_risks"),
-        *_disclosure_rows("Material litigation", "material_litigations"),
+        *[_reg_row("Material civil cases against the company" if p == "CIVIL_CASE" else "Material litigation", f"field.material_litigations.{p}")
+          for p in cases],
         _reg_row("Governance statement", "field.governance_notes"),
-        _reg_row("Statutory / Regulatory Flags", "field.statutory_regulatory_flags"),
+        _reg_row("Actions by authorities against the company", "field.statutory_regulatory_flags"),
         _reg_row("Credit Rating Grade", "field.credit_rating_grade"),
         _reg_row("Rating Agency & Outlook", "field.credit_rating_agency_outlook"),
     ]
-    _add_styled_table(doc, ["Risk / Governance Item", "Extracted Disclosure", "Tag", "Source Citation"], s6_rows, [1.7, 2.3, 1.0, 1.8])
-    _record_section(6, SECTION_TITLES[5], "Statutory risks, litigations, and credit rating provenance.", s6_rows)
+    _add_styled_table(doc, ["Risk / Governance Item", "Words of the source", "Tag", "Source Citation"], s6_rows, [1.3, 3.3, 0.8, 1.4], fixed_grid=True)
+    s6_rows = risk_rows + s6_rows
+    if risk := accepted_risk_draft(db, deal.deal_id):
+        ai = risk.origin == "AI"
+        doc.add_paragraph(
+            (f"Key risks. AI-GENERATED NARRATIVE ({risk.model_name})" if ai else "Key risks. TEMPLATE TEXT, no AI used")
+            + f", accepted by {risk.reviewed_by}. Each sentence is tied to the page shown."
+        )
+        for s in json.loads(risk.sentences_json):
+            doc.add_paragraph(f"• {s['sentence']} [{s['file_name']}, PDF p.{s['page']}]")
+    _record_section(6, SECTION_TITLES[5], s6_text, s6_rows)
 
     # -------- Section 7 --------
     doc.add_heading(SECTION_TITLES[6], level=1)
     s7_text = _bind(
-        "Stated Objects of the Offer cover {{field.object_line_items}} totaling {{field.object_amounts_inr}}. "
-        "At the cap price, calculated implied P/E is {{calc.implied_pe_cap}} compared against the first reported peer P/E {{field.peer_pe_ratio}}."
+        "At the cap price, calculated implied P/E is {{calc.implied_pe_cap}}."
     )
     doc.add_paragraph(s7_text)
+    objects = _periods("object_line_items", "OBJECT_")
+    object_rows: list[list[str]] = []
+    if objects:
+        shown = []
+        for period in objects:
+            use = _reg_row(f"Object {int(period[7:])}", f"field.object_line_items.{period}")
+            token = f"field.object_amounts_inr.{period}"
+            amount = _reg_row(f"Amount for object {int(period[7:])}", token) if token in registry else None
+            object_rows += [use, amount] if amount else [use]
+            shown.append([str(int(period[7:])), use[1], amount[1] if amount else "Not decided or not printed", use[3]])
+        _add_styled_table(doc, ["No.", "Object of the offer", "Amount", "Source Citation"], shown, [0.4, 3.4, 1.4, 1.6], fixed_grid=True)
+    else:
+        object_rows = [_reg_row("Objects of the offer", "field.object_line_items")]
+        _add_styled_table(doc, ["Objects", "Words of the source", "Tag", "Source Citation"], object_rows, [1.3, 3.3, 0.8, 1.4], fixed_grid=True)
     s7_rows = [
         _reg_row("Post-Issue Total Shares", "field.post_issue_total_shares"),
         _reg_row("Post-Issue MCap (Floor)", "calc.post_issue_mcap_floor_cr"),
         _reg_row("Post-Issue MCap (Cap)", "calc.post_issue_mcap_cap_cr"),
         _reg_row("Implied P/E (Cap)", "calc.implied_pe_cap"),
-        _reg_row("First reported peer P/E", "field.peer_pe_ratio"),
-        _reg_row("Peer EV / EBITDA", "field.peer_ev_ebitda"),
     ]
+    peers = [p for p in by_name.get("peer_company_names", []) if p.period.startswith("PEER_") and p.is_usable_text]
+    if not peers:
+        s7_rows += [_reg_row("Peer P/E (company not identified)", "field.peer_pe_ratio"),
+                    _reg_row("Peer EV / EBITDA (company not identified)", "field.peer_ev_ebitda")]
     if "calc.pre_offer_eps" in registry:
         s7_rows.append(_reg_row("EPS on pre-offer shares", "calc.pre_offer_eps"))
         for end in ("floor", "cap"):
             if f"calc.pre_offer_pe_{end}" in registry:
                 s7_rows.append(_reg_row(f"Pre-offer P/E at {end}", f"calc.pre_offer_pe_{end}"))
-    for peer in by_name.get("peer_company_names", []):
-        key = f"field.peer_pe_ratio.{peer.period}"
-        if peer.period.startswith("PEER_") and key in registry:
-            s7_rows.append(_reg_row(f"{peer.value_text} P/E", key))
+    nav_token = f"field.nav_per_share.{years[-1]}"
+    if nav_token in registry:
+        s7_rows.append(_reg_row(f"NAV per share ({years[-1]})", nav_token))
+    s7_rows += [_reg_row(f"Price to book at {end}", f"calc.price_to_book_{end}") for end in ("floor", "cap")]
+    s7_rows += [_reg_row(f"Enterprise value at {end}", f"calc.enterprise_value_{end}_cr") for end in ("floor", "cap")]
+    s7_rows += [_reg_row(f"EV / EBITDA at {end}", f"calc.ev_ebitda_{end}") for end in ("floor", "cap")]
     _add_styled_table(doc, ["Valuation / Objects Item", "Value", "Tag", "Lineage Citation"], s7_rows, [1.8, 1.8, 1.0, 2.2])
-    _record_section(7, SECTION_TITLES[6], s7_text, s7_rows)
+    if pb := next((m for m in metrics if m.metric_code.startswith("price_to_book_") and m.exc_status == "OK"), None):
+        basis_text = f"Price to book is the offer price divided by NAV per share for {pb.period}, before offer proceeds. {book_value_per_share(by_name).detail}."
+        doc.add_paragraph(basis_text)
+        s7_text = f"{s7_text} {basis_text}"
+    if any(m.metric_code.startswith("enterprise_value_") and m.exc_status == "OK" for m in metrics):
+        doc.add_paragraph(ev_note(by_name))
+        s7_text = f"{s7_text} {ev_note(by_name)}"
+    if peers:
+        doc.add_paragraph("Peer comparison. Figures are as printed in the cited source; periods and definitions may differ between companies.")
+        peer_rows = []
+        for peer in peers:
+            cells = [_reg_row("", f"field.{name}.{peer.period}") if f"field.{name}.{peer.period}" in registry else None
+                     for name in ("peer_pe_ratio", "peer_ev_ebitda", "peer_ronw_pct")]
+            source = _reg_row("", f"field.peer_company_names.{peer.period}")[3]
+            peer_rows.append([peer.value_text, *(c[1] if c else "Not extracted" for c in cells), source])
+        _add_styled_table(doc, ["Company", "P/E", "EV / EBITDA", "RoNW", "Source"], peer_rows, [1.9, 0.9, 1.1, 0.9, 2.0])
+        s7_rows += peer_rows
+        relative = [_reg_row("Peer median P/E", "calc.peer_median_pe"),
+                    *(_reg_row(f"P/E premium (+) or discount (-) to peer median at {end}", f"calc.pe_premium_{end}_pct") for end in ("floor", "cap"))]
+        _add_styled_table(doc, ["Relative valuation", "Value", "Tag", "Lineage Citation"], relative, [2.4, 1.6, 0.8, 2.0])
+        s7_rows += relative
+        used = peer_summary(by_name)
+        if (premium := metric_by_code.get("pe_premium_cap_pct")) and premium.formula_variant.endswith("BOTH_SIDES"):
+            used += f" Issuer and peer P/Es both use {premium.formula_variant.split('_')[0].lower()} EPS; the issuer's is for {premium.period}."
+        doc.add_paragraph(used)
+        s7_text = f"{s7_text} {used}"
+    else:
+        doc.add_paragraph("Peer comparison is unavailable: no peer company was identified in the extracted evidence.")
+    _record_section(7, SECTION_TITLES[6], s7_text, object_rows + s7_rows)
 
     # -------- Section 8 --------
     doc.add_heading(SECTION_TITLES[7], level=1)
@@ -656,15 +918,20 @@ def export_ic_note_docx_and_pdf(
         f"{unique_ov_fields} unique overridden field(s) across {len(overrides)} historical override event(s) "
         "(original extracted citations preserved)."
     )
+    gap_rows = [[g.labels, g.why, f"{g.source}. {g.action}"] for g in critical_gaps(db, deal)]
+    if gap_rows:
+        doc.add_paragraph("Critical figures still missing, which block approval even when acknowledged:")
+        _add_styled_table(doc, ["Missing Figure", "Why", "Source Needed and Next Step"], gap_rows, [1.7, 2.6, 2.5])
     exc_rows = [
         [code_label(e.category), code_label(e.severity), code_label(e.resolution_status), " ".join((e.trigger_detail or "").split())]
         for e in non_missing_exc[:20]
     ] or [["NONE", "—", "—", "No non-missing exceptions recorded."]]
     _add_styled_table(doc, ["Category", "Severity", "Status", "Detail"], exc_rows, [1.6, 0.9, 1.0, 3.3])
+    corrected_periods = correction_periods(db, deal)
     ov_rows = [
         [
-            o.field_name,
-            f"{o.original_value} -> {o.revised_value} ({o.revised_unit})",
+            correction_label(o.field_name, corrected_periods.get(o.field_id)),
+            f"{o.original_value} -> {o.revised_value} ({o.revised_unit})" + (f", {o.revised_basis.lower()} basis stated by {o.basis_stated_by}" if o.revised_basis else ""),
             f"{o.user_id} ({o.reviewer_role})"
             + (" [LATEST]" if latest_ov_by_fid.get(o.field_id) == o.override_id else " [HISTORICAL]"),
             o.reason,
@@ -672,38 +939,39 @@ def export_ic_note_docx_and_pdf(
         for o in overrides
     ] or [["—", "No manual overrides recorded", "—", "—"]]
     _add_styled_table(doc, ["Overridden Field", "Original -> Revised", "Reviewer", "Mandatory Rationale"], ov_rows, [1.4, 1.8, 1.3, 2.3])
-    _record_section(8, SECTION_TITLES[7], "Deterministic exception & override summary.", exc_rows + ov_rows)
+    _record_section(8, SECTION_TITLES[7], "Deterministic exception & override summary.", gap_rows + exc_rows + ov_rows)
 
     # -------- Section 9 (100% Deterministic, Zero LLM Text) --------
     doc.add_heading(SECTION_TITLES[8], level=1)
     doc.add_paragraph(
-        "Section 9 renders 100% deterministically from Python Policy Engine results with ZERO LLM synthesis. "
-        "Stage A (Pre-IC) checks stay isolated from Stage B (Post-Listing stop-loss)."
+        "Each check compares cited figures with a clause of the bank's policy in Python. No AI takes part. A check that lacks an input is "
+        "held for a reviewer and is never counted as passed. The stop-loss check applies only after listing."
     )
     pol_rows = [
         [
-            t.rule_id,
-            code_label(t.lifecycle_stage),
+            f"{t.rule_id} {code_label(t.lifecycle_stage)}",
             "Pending manual review" if t.is_provisional_rule else t.policy_clause,
             t.threshold,
             t.actual_val or "—",
             t.headroom or "—",
             code_label(t.status_4state),
+            " ".join((t.explanation or "").split()),
         ]
         for t in compliance_tests
     ]
     _add_styled_table(
         doc,
-        ["Rule", "Stage", "Clause Flag", "Threshold", "Actual", "Headroom", "Verdict"],
+        ["Rule", "Clause", "Threshold", "Actual", "Headroom", "Verdict", "Reason"],
         pol_rows,
-        [0.6, 0.7, 1.15, 1.15, 1.25, 0.85, 1.0],
+        [0.65, 1.0, 1.0, 1.0, 0.75, 0.7, 1.7],
+        fixed_grid=True,
     )
     _record_section(9, SECTION_TITLES[8], "Deterministic Policy Compliance Matrix.", pol_rows)
 
     # -------- Section 10 (100% Deterministic, Zero LLM Text) --------
     doc.add_heading(SECTION_TITLES[9], level=1)
     doc.add_paragraph(
-        "Section 10 renders 100% deterministically from internal exposure records and versioned scenarios with ZERO LLM prose. "
+        "Exposure figures come from the bank's own files and bids from the recorded scenarios. No AI takes part. "
         "Final investment authority rests solely with AU Small Finance Bank's Investment Committee."
     )
     def _fmt_shares(raw_str: str | None) -> str:
@@ -742,13 +1010,26 @@ def export_ic_note_docx_and_pdf(
         [0.45, 0.9, 0.95, 0.65, 0.95, 1.0, 1.0, 0.9],
     )
     if exp_snap:
-        doc.add_paragraph(
-            f"Internal Exposure Snapshot As-Of {exp_snap.as_of_date} (Group Tag: {exp_snap.sector_group_tag}): "
-            f"Existing Exposure = INR {exp_snap.existing_exposure_cr or 'N/A'} Cr | "
-            f"Issuer Limit = INR {exp_snap.issuer_limit_cr or 'N/A'} Cr | "
-            f"Annual Limit = INR {exp_snap.annual_limit_cr or 'N/A'} Cr | "
-            f"Overall Limit = INR {exp_snap.overall_limit_cr or 'N/A'} Cr."
-        )
+        clash = exp_snap.dispute_text()
+        chosen = f", chosen by {exp_snap.chosen_by}" if exp_snap.chosen_by else ""
+        doc.add_paragraph(f"Exposure source: {exp_snap.source_name}, as of {exp_snap.as_of_date}{chosen}. Group: {exp_snap.sector_group_tag}.")
+        for doubt in [clash] if clash else dict.fromkeys(exp_snap.unfit.values()):
+            doc.add_paragraph(f"UNRESOLVED. {doubt}")
+        by_rule = {t.rule_id: t for t in compliance_tests}
+        base = concentration_base(exp_snap)
+        current = {
+            "PC-05": f"{_fmt_shares(exp_snap.existing_shares)} shares",
+            "PC-06": f"INR {base} Cr" if base is not None else "Not available",
+        }
+        names = {"PC-05": "Bank holding", "PC-06": "Industry / group", "PC-08": "Single subscription",
+                 "PC-09": "Annual limit", "PC-10": "Outstanding subscriptions"}
+        limit_rows = [
+            [f"{rid} {label}", current.get(rid, "See check"), by_rule[rid].actual_val or "Not available", by_rule[rid].threshold,
+             code_label(by_rule[rid].status_4state), "" if by_rule[rid].status_4state == "PASS" else by_rule[rid].explanation]
+            for rid, label in names.items() if rid in by_rule
+        ]
+        _add_styled_table(doc, ["Limit", "Current", "After this bid", "Allowed", "Result", "Unresolved point for the reviewer"],
+                          limit_rows, [1.05, 0.9, 1.0, 1.2, 0.8, 1.85])
 
     # Mandatory Blank Human IC Decision & Sign-Off Block
     _add_styled_table(
@@ -765,6 +1046,7 @@ def export_ic_note_docx_and_pdf(
     )
     _record_section(10, SECTION_TITLES[9], "Deterministic Exposure, Scenario History, and Blank IC Sign-Off Block.", sc_rows)
 
+    _use_short_names(doc, short_names)
     for sec_row in section_rows_to_save:
         db.add(sec_row)
     db.flush()

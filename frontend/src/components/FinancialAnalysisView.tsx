@@ -1,3 +1,4 @@
+import { FinancialHistoryCard } from "./FinancialHistoryCard";
 import { LineageChain } from "./LineageChain";
 import { StatusPill } from "./StatusPill";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
@@ -19,6 +20,7 @@ interface FinancialAnalysisViewProps {
 function metricState(m: CalculatedMetricView): { code: string; label: string } {
   if (m.exc_status === "OK") return { code: "PASS", label: "Calculated" };
   if (m.exc_status === "SELF_RECONCILE_MISMATCH") return { code: "FAIL", label: "Mismatch" };
+  if (m.exc_status === "DIFFERENT_DENOMINATOR") return { code: "MANUAL_REVIEW", label: "Different definition" };
   return { code: "MANUAL_REVIEW", label: "Guarded (N/A)" };
 }
 
@@ -34,7 +36,7 @@ export function FinancialAnalysisView({ readOnly, dealId, summary, onReloadAll }
   const handleRecompute = async () => {
     setStatus({ kind: "busy", text: "Recalculating…" });
     try {
-      const res = await apiClient.evaluatePhase3(dealId, false);
+      const res = await apiClient.evaluatePhase3(dealId);
       setStatus({ kind: "ok", text: `${res.metrics.length} metrics recalculated in Python Decimal (no AI involved).` });
       await onReloadAll();
     } catch (e) {
@@ -97,6 +99,8 @@ export function FinancialAnalysisView({ readOnly, dealId, summary, onReloadAll }
           <InlineStatus state={status} />
         </div>
       </div>
+
+      {summary?.financial_history && <FinancialHistoryCard history={summary.financial_history} />}
 
       <div className="card">
         <div className="card-header">

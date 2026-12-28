@@ -207,3 +207,36 @@ The outside review's decisions (see `docs/REVIEW_QUESTIONS.md`) were implemented
 - PC-01..PC-10 all `MANUAL_REVIEW`; PC-08..PC-10 still lack internal bank inputs, which stay local and were not supplied.
 - **Open:** original filed Prospectus PDF; BSE final bid details (to confirm the 2.18x subscription); objects table; basis inference; weighted EPS.
 
+## Finale release (28 December 2026)
+
+Tested offline on Linux with LibreOffice. Backend: **1,255 passed**. Frontend: 14 tests, type check and build pass. All tests use invented companies or synthetic files.
+
+**Decisions and evidence**
+
+- A verdict belongs to the current bid, the evidence that has been read and the correct segment. A new document or a corrected input expires an approval (`case_integrity.py`).
+- PC-09 is calculated from an annual limit and its usage that a reviewer records with cited pages, for one bid version.
+- Two exposure files that disagree hold every rule, metric and ticket size that uses them, until a reviewer chooses the governing file and gives a reason. A file that contradicts itself cannot be chosen (`exposure_source.py`).
+- The Policy Checks page offers an empty Excel template for the bank balances (`exposure_template.py`). Balances need a date in the file itself, a sector and the unit that the row asks for. Anything else stays with a reviewer.
+- An offer total that its own parts contradict is held. An addendum replaces the counts it restates. Counts of two different offers are never added up.
+- Conflicting credit ratings, two EBITDA measures and years on different accounting bases are named and not merged.
+
+**Reading filings**
+
+- Cover, definitions, year-end tables, peer tables across pages, objects of the issue, anchor letters and price advertisements are read by layout, not by issuer (`filing_layouts.py`, `ocr_grid.py`).
+- Risks, litigation, contingent liabilities, strengths, the business description and industry figures are quoted from the prospectus with their page.
+- Gaps in the page numbers of a filing raise a warning.
+
+**Committee note and workbook**
+
+- An at-a-glance table and a decision summary open the note. Section 4 shows one column per period with its accounting basis.
+- New ratios: price to book, P/E against peers, EV/EBITDA, growth and anchor concentration. A ratio is shown only when its inputs are on one basis, and the note says why another is missing (`committee_metrics.py`).
+
+**Known limits**
+
+- PC-08, PC-09 and PC-10 need the bank's own balances. The repository holds synthetic ones only.
+- PC-06 checks that a sector is named, not that it is the issuer's sector.
+- An SME case always keeps some checks in manual review.
+- The preparer's name is free text, so separation of duties is disclosed and not enforced.
+- Hindi advertisements and tables that continue on a new page without a caption may need a reviewer.
+- The catalog has 96 fields: 53 critical and 43 non-critical. The coverage percentage counts all of them, so it is not comparable with earlier builds.
+- This page gives no independent accuracy or time figure. [Measuring a first run](../../benchmarks/README.md) describes how to obtain one.

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.database import get_db
 from app.db.models import AuditEvent, Deal, ICNoteSection
-from app.schemas.export import ExportBundleSummary, ExportGenerateRequest, ICNoteSectionsResponse, ICNoteSectionView
+from app.schemas.export import ExportBundleSummary, ExportGenerateRequest, ExportHistoryItem, ICNoteSectionsResponse, ICNoteSectionView
 from app.services.audit_actions import changes_export_content
 from app.services.bundle_exporter import generate_full_export_bundle
 from app.services.scenario_service import get_latest_scenario
@@ -77,6 +77,24 @@ def get_latest_export_bundle(deal_id: str, db: Session = Depends(get_db)) -> Exp
         bundle.stale_since = change.ts
         bundle.stale_reason = change.action_type
     return bundle
+
+
+@router.get("/history", response_model=list[ExportHistoryItem])
+def list_export_history(deal_id: str, db: Session = Depends(get_db)) -> list[ExportHistoryItem]:
+    """Earlier packs, newest first. They are never rewritten; each keeps the status it was issued with."""
+    _get_deal_or_404(deal_id, db)
+    items = []
+    for path in (settings.STORAGE_ROOT / "exports" / deal_id).glob("exp-*/manifest.json"):
+        bundle = ExportBundleSummary(**json.loads(path.read_text(encoding="utf-8")))
+        review = bundle.review_status
+        items.append(ExportHistoryItem(
+            export_run_id=bundle.export_run_id, generated_at=bundle.generated_at,
+            heading=review.heading if review else "Status not recorded",
+            evidence_revision=review.evidence_revision if review else None,
+            scenario_version=review.scenario_version if review else None,
+            note_url=next((a.download_url for a in bundle.artifacts if a.key == "ic_note_pdf"), None),
+        ))
+    return sorted(items, key=lambda i: i.generated_at, reverse=True)[1:]
 
 
 def _json_or(raw: str | None, default):

@@ -122,21 +122,33 @@ class ScenarioView(BaseModel):
     approved_at: UtcDateTime | None = None
     notes: str | None = None
     created_at: UtcDateTime
+    # Set on the current bid when the lot size behind its share count has changed.
+    quantity_issue: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
-class ScenarioApproveRequest(BaseModel):
+class _ReviewerRequest(BaseModel):
+    """Spaces are removed before length checks, so a blank reason or clause is refused."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class ScenarioApproveRequest(_ReviewerRequest):
     reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
     role: Literal["REVIEWER", "AUDITOR", "ANALYST"] = "REVIEWER"
     reason: str = Field(..., min_length=3, max_length=500)
-    acknowledge_provisional_rules: bool = False
 
 
-class FieldOverrideCreate(BaseModel):
+class FieldOverrideCreate(_ReviewerRequest):
     field_id: str = Field(..., min_length=3, max_length=64)
     revised_value: str = Field(..., min_length=1, max_length=500)
     revised_unit: str | None = Field(default=None, max_length=64)
+    # Needed only when a missing annual figure is supplied, so ratios use it for the right year.
+    period: str | None = Field(default=None, pattern=r"^FY\d{2}$")
+    # Needed only when the source does not say. A corrected amount alone never settles the basis.
+    # NOT_STATED withdraws a basis that a reviewer stated earlier.
+    acct_basis: Literal["CONSOLIDATED", "STANDALONE", "NOT_STATED"] | None = None
     selected_src: str | None = Field(default="REVIEWER_MANUAL_OVERRIDE", max_length=128)
     reason: str = Field(..., min_length=3, max_length=1000)
     reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
@@ -154,6 +166,8 @@ class FieldOverrideView(BaseModel):
     original_unit: str | None = None
     revised_value: str
     revised_unit: str | None = None
+    revised_basis: str | None = None
+    basis_stated_by: str | None = None
     normalized_revised_dec: str | None = None
     selected_src: str | None = None
     reason: str
@@ -162,21 +176,55 @@ class FieldOverrideView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ExceptionResolveRequest(BaseModel):
+class ExceptionResolveRequest(_ReviewerRequest):
     resolution_status: Literal["RESOLVED", "ACKNOWLEDGED"] = "ACKNOWLEDGED"
     reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
     role: Literal["REVIEWER", "ANALYST"] = "REVIEWER"
     reason: str = Field(..., min_length=3, max_length=500)
 
 
-class PolicyRuleVerifyRequest(BaseModel):
+class SegmentChangeRequest(_ReviewerRequest):
+    segment: Literal["MAINBOARD", "SME"]
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class ExposureSourceRequest(_ReviewerRequest):
+    """Which of the disagreeing exposure files governs."""
+
+    doc_id: str = Field(..., min_length=3, max_length=64)
+    evidence_revision: str = Field(..., min_length=8, max_length=64)
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class AnnualLimitReviewCreate(_ReviewerRequest):
+    """PC-09 evidence: the approved limit and the amount already used, each with a cited page."""
+
+    scenario_id: str = Field(..., min_length=3, max_length=64)
+    financial_year: str = Field(..., pattern=r"^FY\d{2}$")
+    approved_limit_cr: str = Field(..., min_length=1, max_length=64)
+    utilised_cr: str = Field(..., min_length=1, max_length=64)
+    basis: Literal["ALLOTMENT", "SUBSCRIPTION"]
+    clause_ref: str = Field(..., min_length=2, max_length=80)
+    limit_doc_id: str = Field(..., min_length=3, max_length=64)
+    limit_page: int = Field(..., ge=1)
+    usage_doc_id: str = Field(..., min_length=3, max_length=64)
+    usage_page: int = Field(..., ge=1)
+    # The evidence shown when the form was opened. A form opened before a new upload is refused.
+    evidence_revision: str = Field(..., min_length=8, max_length=64)
+    # Every other active policy or exposure file, with the reason it does not govern this limit.
+    set_aside_doc_ids: list[str] = Field(default_factory=list, max_length=100)
+    source_choice_reason: str | None = Field(default=None, min_length=3, max_length=500)
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+class PolicyRuleVerifyRequest(_ReviewerRequest):
     verified: bool = True
     clause_ref: str = Field(..., min_length=2, max_length=128)
     reviewer_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
     reason: str = Field(..., min_length=3, max_length=500)
 
 
-class ReviewCommentCreate(BaseModel):
+class ReviewCommentCreate(_ReviewerRequest):
     target_type: Literal["FIELD", "EXCEPTION", "SCENARIO", "COMPLIANCE", "DEAL"] = "DEAL"
     target_id: str = Field(..., min_length=1, max_length=64)
     user_id: str = Field(default="reviewer_default", min_length=2, max_length=128)
@@ -202,6 +250,14 @@ class EvaluateRequest(BaseModel):
     actor_id: str = "analyst_default"
 
 
+class EvidenceStateView(BaseModel):
+    """Which files the figures come from."""
+
+    revision: str
+    extracted_at: UtcDateTime | None = None
+    pending_files: list[str] = Field(default_factory=list)
+
+
 class Phase3EvaluationSummary(BaseModel):
     deal_id: str
     active_scenario: ScenarioView | None = None
@@ -213,5 +269,12 @@ class Phase3EvaluationSummary(BaseModel):
     overall_clearance_status: str
     clearance_blockers: list[str] = Field(default_factory=list)
     strict_clause_verification: bool = False
+    # {"case": ..., "document": ...} when the case segment contradicts the cited listing segment.
+    segment_conflict: dict[str, str] | None = None
+    # [{"label": ..., "options": [{"doc_id", "file_name", "value"}]}] while exposure files disagree.
+    exposure_conflict: list[dict[str, Any]] = Field(default_factory=list)
+    # {"columns", "basis", "rows": [{"label", "cells"}], "note"}: the statements by year, each column with its accounting basis.
+    financial_history: dict[str, Any] | None = None
+    evidence: EvidenceStateView
     provisional_policy_notice: str
     llm_calls_made: int = 0

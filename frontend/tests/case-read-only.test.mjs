@@ -115,9 +115,14 @@ test("loaded tabs: every write action is enabled exactly when the case is not re
     const policy = controls(policyHtml);
     assert.equal(policy.disabled("Re-run policy checks"), readOnly, ctx);
     assert.equal(/<input[^>]+type="checkbox"[^>]*disabled=""/.test(policyHtml), readOnly, ctx);
-    // Only PC-03 is offered for clause verification; PC-09 never is, so it stays in manual review.
+    // Only PC-03 is offered for clause verification; PC-09 needs annual evidence for the current bid instead.
     const verifyButtons = (policyHtml.match(/Verify clause/g) ?? []).length;
     assert.equal(verifyButtons, readOnly ? 0 : 1, ctx);
+    assert.equal(policy.has("Annual evidence"), !readOnly, ctx);
+    const mismatch = render(PolicyReviewView, {
+      ...base, readOnly, summary: { ...summary, segment_conflict: { case: "MAINBOARD", document: "SME" } },
+    });
+    assert.equal(controls(mismatch).has("Use SME rules"), !readOnly, ctx);
 
     const scenariosHtml = render(ScenariosView, { ...base, readOnly });
     assert.match(scenariosHtml, /<option value="UNKNOWN" selected=""/);
@@ -125,6 +130,8 @@ test("loaded tabs: every write action is enabled exactly when the case is not re
     assert.equal(scenarios.disabled("Save as new version"), readOnly, ctx);
     assert.equal(/<fieldset[^>]*disabled=""/.test(scenariosHtml), readOnly, ctx);
     assert.equal(scenarios.has("Approve"), !readOnly, ctx);
+    // An approval needs the reviewer's own words, and the interface offers no way around a pending clause.
+    assert.doesNotMatch(scenariosHtml, /Verified calculations, exposure headroom|Test only/);
 
     const exportsUi = controls(render(Phase4Panel, { readOnly, canGenerate: true, dealId: "test", bundle: null, onBundleGenerated: noop }));
     assert.equal(exportsUi.disabled("Generate pack"), readOnly, ctx);
@@ -137,6 +144,97 @@ test("loaded tabs: every write action is enabled exactly when the case is not re
     assert.equal(audit.has("Add note"), !readOnly, ctx);
     assert.equal(audit.disabled("Inspect evidence"), false, ctx); // navigation, never a write
   }
+});
+
+test("recalculating metrics keeps the case's strict-mode setting", async () => {
+  const { FinancialAnalysisView } = await vite.ssrLoadModule("/src/components/FinancialAnalysisView.tsx");
+  let tree;
+  renderToStaticMarkup(createElement(() => {
+    tree = FinancialAnalysisView({ readOnly: false, dealId: "test", summary, onReloadAll: noop });
+    return tree;
+  }));
+  const find = (node) => {
+    if (Array.isArray(node)) return node.map(find).find(Boolean);
+    if (!node?.props) return undefined;
+    return node.type === "button" && JSON.stringify(node.props.children ?? "").includes("Recalculate now")
+      ? node : find(node.props.children);
+  };
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify(summary), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    await find(tree).props.onClick();
+    await new Promise((r) => setTimeout(r, 0));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(sent, [{}]);
+});
+
+test("a changed lot size is flagged, and only the current bid can be approved", async () => {
+  const { ScenariosView } = await vite.ssrLoadModule("/src/components/ScenariosView.tsx");
+  const current = { ...scenario, scenario_id: "s2", scenario_ver: 2, quantity_issue: "Saved bid is 100 shares, now 200 shares." };
+  const html = render(ScenariosView, {
+    readOnly: false, dealId: "test", onReloadAll: noop,
+    summary: { ...summary, active_scenario: current, scenarios: [current, scenario] },
+  });
+  assert.match(html, /role="alert"[^>]*>Saved bid is 100 shares, now 200 shares\./);
+  assert.equal((html.match(/<span>Approve<\/span>/g) ?? []).length, 1);
+});
+
+test("the annual form refuses while a file is unread, and lists every other register to set aside", async () => {
+  const { AnnualLimitForm } = await vite.ssrLoadModule("/src/components/AnnualLimitForm.tsx");
+  const doc = (doc_id, doc_type) => ({ doc_id, doc_type, file_name: `${doc_id}.txt`, is_active: true });
+  const documents = [doc("policy", "INVESTMENT_POLICY"), doc("usage-v1", "EXPOSURE_SUMMARY"), doc("usage-v2", "EXPOSURE_SUMMARY")];
+  const form = (pending_files) => render(AnnualLimitForm, {
+    dealId: "test", documents, blockReason: null, onSaved: noop,
+    summary: { ...summary, evidence: { revision: "abc", extracted_at: null, pending_files } },
+  });
+  assert.match(form(["usage-v2.txt"]), /Extract the new evidence first: usage-v2\.txt/);
+  assert.equal(controls(form(["usage-v2.txt"])).has("Record evidence"), false);
+  assert.equal(controls(form([])).has("Record evidence"), true);
+});
+
+test("disagreeing exposure files are shown side by side, and only a reviewer view can choose", async () => {
+  const { PolicyReviewView } = await vite.ssrLoadModule("/src/components/PolicyReviewView.tsx");
+  const options = [{ doc_id: "d1", file_name: "old.csv", value: "42.00" }, { doc_id: "d2", file_name: "new.csv", value: "49.00" }];
+  const view = (readOnly) => render(PolicyReviewView, {
+    dealId: "test", readOnly, onReloadAll: noop,
+    summary: { ...summary, evidence: { revision: "abc", extracted_at: null, pending_files: [] }, exposure_conflict: [{ label: "Group balance (INR Cr)", options }] },
+  });
+  for (const text of ["old.csv", "new.csv", "42.00", "49.00", "Group balance (INR Cr)"]) assert.ok(view(false).includes(text), text);
+  assert.equal(controls(view(false)).has("Use this file"), true);
+  assert.equal(controls(view(true)).has("Use this file"), false);
+});
+
+test("the changes panel shows both registers and the verdict that moved", async () => {
+  const { ChangesView } = await vite.ssrLoadModule("/src/components/ChangesPanel.tsx");
+  const changes = {
+    since: { at: "2026-12-25T10:00:00+00:00", by: "judge.one", action: "ANNUAL_LIMIT_REVIEWED", reason: "Checked" },
+    documents: [{ doc_id: "d2", file_name: "usage_v2.txt", doc_type: "EXPOSURE_SUMMARY", extracted: true, replaces: null, lines: [{ page: 1, text: "Utilised: INR 199 Cr" }] }],
+    verdicts: [{ rule_id: "PC-09", before: "PASS", after: "MANUAL_REVIEW", why: "Two registers disagree." }],
+    reviewed_source: { file_name: "usage_v1.txt", page: 1, utilised_cr: "150", reviewer: "judge.one", lines: [{ page: 1, text: "Utilised: INR 150 Cr" }], replaced_by_new_review: false },
+    conflicts: [],
+  };
+  const html = render(ChangesView, { changes });
+  for (const text of ["INR 150 Cr", "INR 199 Cr", "PC-09", "Two registers disagree."]) assert.ok(html.includes(text), text);
+  assert.equal(render(ChangesView, { changes: { ...changes, since: null } }), "");
+});
+
+test("a Key risks draft always shows its origin and the excerpt beside each sentence", async () => {
+  const { KeyRisksDraftView } = await vite.ssrLoadModule("/src/components/KeyRisksCard.tsx");
+  const draft = {
+    draft_id: "k1", origin: "AI", model_name: "model-x", status: "PENDING", note: "", reviewed_by: null, review_reason: null,
+    created_at: "2026-12-25T10:00:00+00:00", current: true,
+    sentences: [{ excerpt_id: "r1", sentence: "One buyer matters.", text: "One buyer is 60% of sales.", file_name: "rhp.pdf", page: 31 }],
+  };
+  const html = render(KeyRisksDraftView, { draft });
+  for (const text of ["AI-generated", "model-x", "One buyer matters.", "One buyer is 60% of sales.", "rhp.pdf, PDF p.31"]) assert.ok(html.includes(text), text);
+  assert.match(render(KeyRisksDraftView, { draft: { ...draft, origin: "TEMPLATE" } }), /no AI used/);
+  assert.match(render(KeyRisksDraftView, { draft: { ...draft, current: false } }), /Out of date/);
 });
 
 test("evidence impact follows exact field IDs across years, never labels, quotes or prefixes", async () => {
@@ -220,4 +318,21 @@ test("every image source goes through apiUrl so asset URLs reach the backend, no
       .map(([, expr]) => `${file}: src={${expr.trim()}}`),
   );
   assert.deepEqual(offenders, []);
+});
+
+test("the financial history shows each year's basis, gaps as words and the source page of a figure", async () => {
+  const { FinancialHistoryCard } = await vite.ssrLoadModule("/src/components/FinancialHistoryCard.tsx");
+  const cell = (text) => ({ text, source: text ? "alpha.pdf (p.4)" : "", corrected: false });
+  const history = {
+    columns: ["FY27", "FY28", "3MFY29"], basis: ["Standalone", "Consolidated", "Consolidated"],
+    rows: [{ label: "PAT", cells: [cell("10.00"), cell(""), cell("-2.00")] }], note: "The full years are not on one basis.",
+  };
+  const html = render(FinancialHistoryCard, { history });
+  assert.match(html, /pill-warn">Standalone/);
+  assert.match(html, /title="alpha.pdf \(p.4\)">10.00/);
+  assert.match(html, /Not read/);
+  assert.match(html, /3MFY29<div[^>]*>interim, not annualised/);
+  assert.match(html, /not on one basis/);
+  const same = render(FinancialHistoryCard, { history: { ...history, basis: ["Consolidated", "Consolidated", "Consolidated"] } });
+  assert.doesNotMatch(same, /pill-warn/);
 });

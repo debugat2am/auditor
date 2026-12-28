@@ -64,8 +64,8 @@ def legal_disclosures(page):
     if detail:
         yield "material_litigations", detail[1], detail[0], None, "CIVIL_CASE"
     governance = re.search(
-        r"Corporate Governance (Our Company (?:is|has been) .{1,370}?in respect of corporate governance.{0,150}?\.)",
-        page, re.I,
+        r"(?:Corporate Governance |(?<=\. ))(Our Company (?:is|has been) (?:in compliance|compliant|complying)(?:(?!\. [A-Z]).){1,370}?corporate governance"
+        r"(?:(?!\. [A-Z]).){0,300}?\.)(?= [A-Z]|$)", page, re.I,
     )
     if governance:
         yield "governance_notes", governance[1], governance[0], None, "IPO_OFFER"
@@ -85,7 +85,6 @@ class ProspectusDisclosures:
     risk_number: int = 0
     risk_count: int = 0
     last_page: int = 0
-    last_risk: int = 0
 
     def scan(self, text, index):
         page = " ".join(text.split())
@@ -128,19 +127,8 @@ class ProspectusDisclosures:
                 yield from self._risk(number, snippet)
                 if self.risk_count == 3:
                     return
-        # Some concentration tables continue on the next page. Keep the row with
-        # its own period and unit headings rather than attaching another page's quote.
-        if self.risk_count < 3 and self.risk_number > 1 and self.last_risk != self.risk_number - 1:
-            table = re.search(
-                r"(Particulars\*? Three months ended .{0,160}?Fiscal 20\d\d .{0,330}?percentage of revenue "
-                r"from operations \(%\).{0,270}?Largest customer#?(?: [\d,.]+){4,12})(?= Top \d+ customers)",
-                page, re.I,
-            )
-            if table:
-                yield from self._risk(self.risk_number - 1, table[1])
 
     def _risk(self, number, evidence):
-        self.last_risk = number
         self.risk_count += 1
         yield "top_quantified_risks", evidence, evidence, None, f"RISK_{number:03}"
 

@@ -20,6 +20,7 @@ from app.db.models import (
     DocumentRecord,
     ExceptionRecord,
     ExposureSnapshot,
+    ExtractionRun,
     ExtractedField,
     FieldOverride,
     PolicyRule,
@@ -210,6 +211,9 @@ def _seed_deal_and_fields(
             overall_limit_cr="500.00",
         )
     )
+    # The seeded values stand for a completed extraction of the seeded document.
+    db.add(ExtractionRun(run_id=f"run-{uuid4().hex[:8]}", deal_id=deal.deal_id, model_name="synthetic-seed",
+                         prompt_hash="seed", doc_ids_json=json.dumps([doc.doc_id])))
     db.commit()
     return deal, fields_map
 
@@ -256,7 +260,7 @@ def test_decimal_precision_div0_negative_eps_and_cross_basis_guards(
 
             assert g_map["implied_pe_cap"].exc_status == "UNSUPPORTED_NON_POSITIVE_BASE"
             assert g_map["implied_pe_cap"].unrounded_dec_str is None
-            assert "Non-positive" in (g_map["implied_pe_cap"].rounded_display_str or "")
+            assert "zero or negative" in (g_map["implied_pe_cap"].rounded_display_str or "")
 
             assert g_map["revenue_yoy_growth_fy26_pct"].exc_status == "NON_COMPARABLE_PERIOD"
             assert g_map["revenue_yoy_growth_fy26_pct"].unrounded_dec_str is None

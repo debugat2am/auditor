@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -185,6 +186,15 @@ def _gemini_generate_vision(self: "GeminiAdapter", prompt: str, image_png: bytes
 
 
 GeminiAdapter.generate_vision = _gemini_generate_vision  # type: ignore[attr-defined]
+
+
+def parse_json_reply(text: str) -> Any:
+    """Parse a model's JSON reply, with or without a Markdown code fence. None when it is not JSON."""
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", text or "", re.S | re.I)
+    try:
+        return json.loads(fenced.group(1) if fenced else text)
+    except (TypeError, ValueError):
+        return None
 
 
 def get_llm_adapter(

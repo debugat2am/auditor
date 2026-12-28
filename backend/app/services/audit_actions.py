@@ -20,6 +20,7 @@ EXPORT_NEUTRAL_ACTIONS = frozenset({
     "REVIEW_COMMENT_ADDED",               # comments are not part of the pack
     "LOCAL_ISOLATED_EXTRACTION",          # paired with EXTRACTION_RUN_COMPLETED, which is not neutral
     "EXTRACTION_EXCEPTIONS_RECOUNTED",    # counts after a run or reassessment that is itself recorded
+    "NARRATIVE_DRAFTED",                  # an unreviewed draft is never exported
     "RE_OCR_RUN",                         # proposes a reading; the field changes only by override
     "VISION_FALLBACK_USED",
     "VISION_FALLBACK_REFUSED",

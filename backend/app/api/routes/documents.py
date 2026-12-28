@@ -86,7 +86,7 @@ def list_documents(deal_id: str, db: Session = Depends(get_db)) -> list[Document
 
 
 @router.post("/documents", response_model=DocumentUploadResponse, status_code=status.HTTP_201_CREATED)
-async def upload_document(
+def upload_document(
     deal_id: str,
     file: UploadFile = File(...),
     doc_type: str = Form("AUTO"),
@@ -99,9 +99,12 @@ async def upload_document(
     allow_ocr: bool = Form(True),
     db: Session = Depends(get_db),
 ) -> DocumentUploadResponse:
-    """Validate, classify, store locally, and page-index an uploaded document."""
+    """Validate, classify, store locally, and page-index an uploaded document.
+
+    A plain function: FastAPI runs it in a worker thread, so OCR does not freeze other users.
+    """
     deal = _get_deal_or_404(deal_id, db)
-    content = await file.read()
+    content = file.file.read()
 
     try:
         res = ingest_and_index_document(

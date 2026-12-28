@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import html
 import json
 from collections import Counter
 from datetime import datetime, timezone
@@ -28,7 +29,10 @@ from app.db.models import (
 from app.schemas.export import (
     ExportBundleSummary,
     ExportFileArtifact,
+    ExportReviewStatus,
 )
+from app.services.case_integrity import evidence_revision, last_full_run, unread_documents
+from app.services.gap_reasons import exception_details
 from app.services.docx_note_exporter import export_ic_note_docx_and_pdf
 from app.services.financial_engine import compute_and_store_financial_metrics
 from app.services.policy_engine import compute_clearance_summary, evaluate_policy_compliance
@@ -57,12 +61,26 @@ def _wrap_text(text: str, width: int = 92) -> list[str]:
     return lines
 
 
+def _put(page: Any, y: float, text: str, fontsize: float, color: tuple[float, float, float]) -> None:
+    """Draw one line at baseline y. The built-in font prints ₹, dashes and Indian scripts as dots."""
+    if text.isascii():
+        page.insert_text((40, y), text, fontsize=fontsize, color=color)
+        return
+    rgb = ",".join(str(round(c * 255)) for c in color)
+    page.insert_htmlbox(
+        pymupdf.Rect(40, y - fontsize * 1.15, 570, y + fontsize * 0.6),
+        f'<p style="margin:0;font-family:sans-serif;font-size:{fontsize}px;line-height:1.2;color:rgb({rgb})">{html.escape(text)}</p>',
+        scale_low=0,
+    )
+
+
 def export_exception_report(
     db: Session,
     deal: Deal,
     xlsx_path: Path,
     pdf_path: Path,
     export_run_id: str,
+    review: ExportReviewStatus | None = None,
 ) -> tuple[Path, Path]:
     """Generate monochrome Exception Report in both .xlsx and .pdf formats."""
     exceptions = list(
@@ -74,6 +92,7 @@ def export_exception_report(
         .scalars()
         .all()
     )
+    details = exception_details(db, deal, exceptions)
     cat_counts = Counter(e.category for e in exceptions)
     total_cnt = len(exceptions)
     open_cnt = sum(1 for e in exceptions if e.resolution_status == "OPEN")
@@ -112,6 +131,7 @@ def export_exception_report(
         "UNSUPPORTED_CALCULATION",
         "LOW_CONFIDENCE_OR_TABLE",
         "POLICY_BREACH_OR_AMBIGUITY",
+        "MISSING_PAGES",
     ]
     for idx_c, cat in enumerate(uc2_categories, start=5):
         cat_rows = [e for e in exceptions if e.category == cat]
@@ -142,6 +162,11 @@ def export_exception_report(
         cell.fill = _HDR_FILL
         cell.font = Font(name="Calibri", size=10, bold=True)
 
+    if review:
+        for row, text in enumerate([review.heading, *review.lines()], start=tot_row + 2):
+            ws_sum.cell(row, 1, text).font = Font(name="Calibri", size=10, bold=row == tot_row + 2)
+        ws_sum.cell(3, 1, review.heading).font = Font(name="Calibri", size=11, bold=True)
+
     ws_det.column_dimensions["A"].width = 16
     ws_det.column_dimensions["B"].width = 28
     ws_det.column_dimensions["C"].width = 12
@@ -161,7 +186,7 @@ def export_exception_report(
             e.category,
             e.severity,
             e.resolution_status,
-            e.trigger_detail,
+            details[e.exception_id],
             e.conflict_candidates_json if e.conflict_candidates_json != "[]" else "—",
         ]
         for col_i, val in enumerate(row_vals, start=1):
@@ -177,24 +202,24 @@ def export_exception_report(
     pdf_doc = pymupdf.open()
     page = pdf_doc.new_page(width=595, height=842)
     y = 48
-    page.insert_text((40, y), "AUditor — UC2 Exception Report", fontsize=14, color=(0.06, 0.09, 0.16))
+    _put(page, y, "AUditor — UC2 Exception Report", fontsize=14, color=(0.06, 0.09, 0.16))
     y += 18
-    page.insert_text(
-        (40, y),
+    _put(
+        page, y,
         f"Deal: {deal.issuer_name} ({deal.deal_id}) | Run: {export_run_id} | Synthetic: {deal.is_synthetic_demo}",
         fontsize=9,
         color=(0.28, 0.33, 0.41),
     )
     y += 16
-    page.insert_text(
-        (40, y),
+    _put(
+        page, y,
         f"Summary: {total_cnt} Total | {open_cnt} Open | {resolved_cnt} Resolved/Ack",
         fontsize=9.5,
         color=(0.06, 0.09, 0.16),
     )
     y += 14
-    page.insert_text(
-        (40, y),
+    _put(
+        page, y,
         (
             f"Open by Severity: CRITICAL={open_by_sev.get('CRITICAL', 0)}, HIGH={open_by_sev.get('HIGH', 0)}, "
             f"MEDIUM={open_by_sev.get('MEDIUM', 0)}, LOW={open_by_sev.get('LOW', 0)} | "
@@ -204,6 +229,12 @@ def export_exception_report(
         color=(0.28, 0.33, 0.41),
     )
     y += 12
+    if review:
+        for i, text in enumerate([review.heading, *review.lines()]):
+            for wrapped in _wrap_text(text, width=98):
+                _put(page, y, wrapped, fontsize=11 if i == 0 else 8.5, color=(0.06, 0.09, 0.16))
+                y += 14 if i == 0 else 11
+        y += 2
     page.draw_line((40, y), (555, y), color=(0.79, 0.83, 0.88), width=1)
     y += 16
 
@@ -223,7 +254,7 @@ def export_exception_report(
             elif sc_res:
                 sev_bits.append(f"{sv}:{sc_res} resolved")
         sev_txt = f" ({', '.join(sev_bits)})" if sev_bits else ""
-        page.insert_text((40, y), f"{cat}: {cnt} total | {opn} open | {res} resolved{sev_txt}", fontsize=9, color=(0.06, 0.09, 0.16))
+        _put(page, y, f"{cat}: {cnt} total | {opn} open | {res} resolved{sev_txt}", fontsize=9, color=(0.06, 0.09, 0.16))
         y += 14
     y += 10
 
@@ -231,12 +262,12 @@ def export_exception_report(
         if y > 770:
             page = pdf_doc.new_page(width=595, height=842)
             y = 48
-        line = f"[{e.severity} | {e.resolution_status}] {e.category}: {e.trigger_detail}"
+        line = f"[{e.severity} | {e.resolution_status}] {e.category}: {details[e.exception_id]}"
         for wrapped_line in _wrap_text(line, width=92):
             if y > 780:
                 page = pdf_doc.new_page(width=595, height=842)
                 y = 48
-            page.insert_text((40, y), wrapped_line, fontsize=8.5, color=(0.06, 0.09, 0.16))
+            _put(page, y, wrapped_line, fontsize=8.5, color=(0.06, 0.09, 0.16))
             y += 12
         y += 4
 
@@ -351,6 +382,8 @@ def export_audit_trail_csv_and_json(
                 "original_value": o.original_value,
                 "revised_value": o.revised_value,
                 "revised_unit": o.revised_unit,
+                "revised_basis": o.revised_basis,
+                "basis_stated_by": o.basis_stated_by,
                 "selected_src": o.selected_src,
                 "reason": o.reason,
                 "user_id": o.user_id,
@@ -380,6 +413,23 @@ def export_audit_trail_csv_and_json(
     return csv_path, json_path
 
 
+def review_status_of(
+    db: Session, deal: Deal, scenario: InvestmentScenario | None, blockers: list[str]
+) -> ExportReviewStatus:
+    """An approval counts only while nothing blocks it; everything else is a draft and says why."""
+    approved = not blockers and deal.status == "APPROVED" and scenario is not None and scenario.status == "APPROVED"
+    run = last_full_run(db, deal.deal_id)
+    return ExportReviewStatus(
+        heading=f"APPROVED BY {scenario.approved_by}" if approved
+        else "DRAFT — REVIEW BLOCKED" if blockers else "DRAFT — AWAITING APPROVAL",
+        reasons=blockers,
+        evidence_revision=evidence_revision(db, deal.deal_id),
+        scenario_version=scenario.scenario_ver if scenario else None,
+        extracted_at=run.run_ts if run else None,
+        pending_files=unread_documents(db, deal.deal_id),
+    )
+
+
 def generate_full_export_bundle(
     db: Session,
     deal: Deal,
@@ -397,6 +447,7 @@ def generate_full_export_bundle(
     metrics = compute_and_store_financial_metrics(db, deal, scenario=active_sc)
     tests = evaluate_policy_compliance(db, deal, scenario=active_sc)
     clearance_status, blockers = compute_clearance_summary(db, deal.deal_id, tests)
+    review = review_status_of(db, deal, active_sc, blockers)
 
     ver_clean = deal.active_ver.replace(".", "_")
     xlsx_name = f"IPO_Working_{deal.deal_id}_{ver_clean}.xlsx"
@@ -418,11 +469,13 @@ def generate_full_export_bundle(
         metrics=metrics,
         compliance_tests=tests,
         active_scenario=active_sc,
+        review=review,
     )
 
     # Recompute finalized clearance status & blockers AFTER parity exception updates so
     # IC Note Section 1, IC Note Section 8, Excel Control, Exception Report & Manifest match identically.
     clearance_status, blockers = compute_clearance_summary(db, deal.deal_id, tests)
+    review = review_status_of(db, deal, active_sc, blockers)
 
     # 3. Build Number-Lock 10-section DOCX + Word COM Field/TOC Update + Synchronized PDF
     docx_path, pdf_path, nl_res, sync_res = export_ic_note_docx_and_pdf(
@@ -437,6 +490,7 @@ def generate_full_export_bundle(
         metrics=metrics,
         compliance_tests=tests,
         active_scenario=active_sc,
+        review=review,
     )
 
     # 4. Build Unified Exception Report (XLSX + PDF)
@@ -446,6 +500,7 @@ def generate_full_export_bundle(
         xlsx_path=export_dir / exc_xlsx_name,
         pdf_path=export_dir / exc_pdf_name,
         export_run_id=export_run_id,
+        review=review,
     )
 
     # 5. Record EXPORT_BUNDLE_GENERATED audit event before writing Audit CSV/JSON so export run is included
@@ -509,6 +564,7 @@ def generate_full_export_bundle(
         excel_parity=parity_res,
         docx_pdf_sync=sync_res,
         artifacts=artifacts,
+        review_status=review,
         provisional_notice=(
             "Generated deliverables reflect proposed 10-tab XLSX and 10-section IC Note structures pending Day-1 reconciliation with AU Bank templates & Investment Policy."
         ),

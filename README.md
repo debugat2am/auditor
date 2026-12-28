@@ -2,7 +2,7 @@
 
 **IPO appraisal workbench for the AUreka 2026 UC2 challenge.** AUditor helps a debt capital markets analyst turn offer documents into a cited investment working and a draft Investment Committee note. A reviewer can trace a price back to its source, record a correction, see which limits change, and export the workbook and note together.
 
-[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Synthetic results](#what-has-been-verified) · [Project status](docs/state/PROGRESS.md)
+[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Live exercise: a new register changes the verdict](demo/LIVE_WALKTHROUGH.md) · [Synthetic results](#what-has-been-verified) · [Project status](docs/state/PROGRESS.md)
 
 | Deal workspace | Policy review |
 | --- | --- |
@@ -15,6 +15,20 @@
 3. In a writable local session, enter your reviewer token in the sidebar. Record the ₹220 correction with a reason. The original value, source and reviewer remain available in **Audit Trail**.
 4. Open **Policy Checks**. In the reference run the market-cap check fails and the case shows **BLOCKED_POLICY_FAIL**. Correcting the price does not clear the independent policy failure.
 5. In **Reports & Exports**, generate the bundle. Inspect the working XLSX, draft IC note in DOCX/PDF, exception report and audit files from the same run. A public read-only demo serves its pre-generated files.
+
+Two longer exercises use invented files from [demo](demo/): [two exposure registers that disagree](demo/LIVE_WALKTHROUGH.md), and [an annual limit whose usage changes after sign-off](demo/README.md). Both need a writable local session.
+
+## What it does when the evidence is not clear
+
+| Situation | Behaviour |
+| --- | --- |
+| Two bank registers of the same date disagree | The rules, metrics and ticket size that use them are withheld until a reviewer chooses the governing file and gives a reason |
+| A register has no date, no sector, two values for one item, or a unit that the row does not ask for | The rule stays in manual review and quotes the entry |
+| The offer total does not match its own parts, or leaves out the anchor shares | The total and the issue size that depends on it are held |
+| Years are on different accounting bases | Growth and the profitability check are not calculated across the change |
+| A new document arrives after approval | The approval expires |
+
+Missing is never treated as zero. **Policy Checks** offers an empty Excel template for the bank balances that the limits need.
 
 ## Adjust the workspace
 
@@ -74,7 +88,7 @@ The browser holds the token in memory while the case view is open. API clients s
 | Stage | Implementation | Output |
 | --- | --- | --- |
 | Intake and evidence | FastAPI, SQLite WAL, SHA-256 deduplication, PyMuPDF, pdfplumber and local OCR | Versioned documents, page text, images and citation crops |
-| Extraction and reconciliation | A provisional 89-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
+| Extraction and reconciliation | A provisional 96-field catalog, source precedence rules and conflict detection | Sourced values, missing fields and reviewer decisions |
 | Financials and policy | Python Decimal calculations, ten YAML rules and versioned bid scenarios | Metrics, headroom, blockers and the evidence behind each decision |
 | Export and review | openpyxl, python-docx, LibreOffice or Office COM, and audit records | Workbook recalculation checks, IC note, exceptions and export manifest |
 
@@ -89,7 +103,7 @@ The default LLM provider is `offline`. Optional Gemini Vision requires a server-
 | Export structure | 10 of 10 proposed IC-note headings found in the PDF |
 | Policy outcome | 8 pass, 1 fail and 1 manual review under provisional rules |
 
-The table above records a historical synthetic run. The current pack uses separate mainboard and SME rules. PC-09 stays in manual review until the annual envelope is documented. A facility rating cannot establish issuer eligibility. A blank slide cell stays unknown.
+The table above records a historical synthetic run of an earlier build. The current build passes 1,255 backend and 14 frontend tests, all on invented data. No independent accuracy or time-saving figure is claimed here. The current pack uses separate mainboard and SME rules. PC-09 stays in manual review until the annual envelope is documented. A facility rating cannot establish issuer eligibility. A blank slide cell stays unknown.
 
 Restricted snapshots may provide `previous_audited_net_worth_cr`, `application_cr`, `outstanding_subscriptions_cr` and `subscription_segment` for the appraisal date. Supply `eligible_float_shares`, `industry_allotment_cr`, `group_allotment_cr`, `track_record_years` and `tech_led` only with supporting evidence. Subscription amounts and estimated allotments have separate meanings. A workbook parity check compares the engine with recalculated formulas. It does not establish source completeness or policy clearance.
 
@@ -125,4 +139,4 @@ Before sharing, open the demo, download a seeded export, confirm `public_demo_mo
 - [Backend](backend/) contains the API routes, storage models, extraction and financial services, configuration packs, evaluation scripts and regression tests.
 - [Frontend](frontend/) contains the React/TypeScript dashboard, evidence inspector, policy and scenario views, and export workbench.
 - [Project status](docs/state/PROGRESS.md), [output snapshots](docs/state/OUTPUT_SNAPSHOTS.md) and [handover](PHASE5_1_FINAL_HANDOVER.md) document the synthetic build and its outstanding validation work.
-- The organizer's deployment and submission window is **10–20 December 2026**. Shortlisted teams present virtually on **22 December**. [Timeline](docs/context/timeline.svg)
+- [Demo files](demo/) are synthetic. [Measuring a first run](benchmarks/README.md) describes a blind test on an unseen filing. [Timeline](docs/context/timeline.svg)

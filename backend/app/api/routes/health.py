@@ -12,9 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.api.public_demo import is_public_demo_mode, redact_health_payload
 from app.config import CONFIG_DIR, settings
-from app.db.database import get_db
+from app.db.database import Base, get_db
 from app.db.models import PolicyRule, UserRole
 from app.schemas.case import HealthResponse, PolicyRuleSummary
+from app.services.code_version import RUNNING_REVISION
 from app.services.llm_adapter import probe_llm_adapter
 from app.services.ocr_provider import probe_ocr_providers
 from app.services.office_bridge import probe_office_backend
@@ -54,7 +55,7 @@ def _count_field_catalog(field_catalog: dict[str, Any]) -> int:
 
 @router.get("/health", response_model=HealthResponse)
 def get_health(db: Session = Depends(get_db)) -> HealthResponse:
-    """Verify SQLite WAL database, 16 ORM tables, YAML governance configs, and bridges."""
+    """Verify SQLite WAL database, every ORM table, YAML governance configs, and bridges."""
     db.execute(text("SELECT 1"))
     journal_mode = str(db.execute(text("PRAGMA journal_mode")).scalar() or "").lower()
     fk_enabled = bool(db.execute(text("PRAGMA foreign_keys")).scalar())
@@ -77,13 +78,14 @@ def get_health(db: Session = Depends(get_db)) -> HealthResponse:
     office_probe = probe_office_backend(settings.OFFICE_BACKEND)
     llm_probe = probe_llm_adapter()
 
-    db_ok = journal_mode == "wal" and len(table_names) == 16 and policy_count > 0
+    db_ok = journal_mode == "wal" and set(Base.metadata.tables) <= set(table_names) and policy_count > 0
     overall_status = "ok" if (db_ok and storage_status["writable"]) else "degraded"
 
     payload = dict(
         status=overall_status,
         app_name=settings.APP_NAME,
         version="0.1.0-phase1",
+        code_revision=RUNNING_REVISION,
         python_version=platform.python_version(),
         database={
             "url": settings.DATABASE_URL,

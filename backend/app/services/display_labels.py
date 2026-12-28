@@ -33,6 +33,7 @@ _LABELS: dict[str, str] = {
     "CONFLICTING_SOURCE_VALUES": "Conflicting sources",
     "MISSING_MANDATORY_FIELD": "Missing mandatory field",
     "STALE_SUPERSEDED_DATA": "Stale or superseded data",
+    "MISSING_PAGES": "Possible missing pages",
     "LOW_CONFIDENCE_OR_TABLE": "Low-confidence reading",
     "POLICY_BREACH_OR_AMBIGUITY": "Policy breach or ambiguity",
     "UNSUPPORTED_CALCULATION": "Calculation does not reconcile",

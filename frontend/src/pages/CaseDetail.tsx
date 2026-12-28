@@ -25,6 +25,7 @@ import { FieldRereadActions } from "../components/FieldRereadActions";
 import { PageStepper } from "../components/PageStepper";
 import { FinancialAnalysisView } from "../components/FinancialAnalysisView";
 import { Phase4Panel } from "../components/Phase4Panel";
+import { ChangesPanel } from "../components/ChangesPanel";
 import { PolicyReviewView } from "../components/PolicyReviewView";
 import { ReviewAuditView } from "../components/ReviewAuditView";
 import { JudgingEvidence } from "../components/JudgingEvidence";
@@ -104,6 +105,8 @@ const DOMAIN_LABELS: Record<string, string> = {
   anchor_book: "Domain 8 · Anchor Book",
 };
 
+const citedRows = (c: CoverageSummary) =>
+  c.usable_value_rows ? `${c.cited_value_rows ?? 0} of ${c.usable_value_rows} usable value${c.usable_value_rows === 1 ? "" : "s"}` : "no usable values";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const OVERRIDE_UNITS = ["INR", "INR_CRORE", "INR_MILLION", "INR_LAKH", "SHARES", "PERCENT", "RATIO", "COUNT", "DATE", "TEXT", "ENUM"];
@@ -148,6 +151,8 @@ export function CaseDetailView({
   const [ovUnit, setOvUnit] = useState("");
   const [ovSrc, setOvSrc] = useState("REVIEWER_MANUAL_OVERRIDE");
   const [ovReason, setOvReason] = useState("");
+  const [ovPeriod, setOvPeriod] = useState("");
+  const [ovBasis, setOvBasis] = useState("");
   const [acceptReason, setAcceptReason] = useState("Verified extracted value and quote against cropped source evidence.");
 
   const [domainFilter, setDomainFilter] = useState<string>("ALL");
@@ -349,7 +354,7 @@ export function CaseDetailView({
         null;
       if (firstPopulated) handleSelectField(firstPopulated);
       setActionMsg(
-        `Run ${run.run_id} completed in ${run.duration_ms} ms (${run.docs_scanned} docs, ${run.coverage.populated_catalog_fields}/${run.coverage.applicable_catalog_fields ?? run.coverage.total_catalog_fields} applicable catalog fields, ${run.coverage.cited_pct}% cited, ${run.local_only_isolated_docs.length} local-only docs, ${run.coverage.external_llm_calls_made} external LLM calls).`
+        `Run ${run.run_id} completed in ${run.duration_ms} ms (${run.docs_scanned} docs, ${run.coverage.populated_catalog_fields}/${run.coverage.applicable_catalog_fields ?? run.coverage.total_catalog_fields} applicable catalog fields, ${citedRows(run.coverage)} with page and quote, ${run.local_only_isolated_docs.length} local-only docs, ${run.coverage.external_llm_calls_made} external LLM calls).`
       );
       await loadWorkspaceData();
       onRefreshCase();
@@ -364,7 +369,11 @@ export function CaseDetailView({
     if (inspector.current) inspector.current.scrollTop = 0;
     setSelectedId(f.field_id);
     setOvValue(f.override_value ?? f.raw_value ?? "");
-    setOvUnit(f.override_unit ?? f.raw_unit ?? f.norm_unit ?? "TEXT");
+    // "Million or crore" is a catalogue placeholder, so the reviewer must pick the unit the source prints.
+    const unit = f.override_unit ?? f.raw_unit ?? f.norm_unit ?? "TEXT";
+    setOvUnit(unit === "INR_MILLION_OR_CRORE" ? "" : unit);
+    setOvPeriod("");
+    setOvBasis(f.override_basis ?? "");
     setOvSrc(f.doc_name ? `${f.doc_type}:${f.doc_name} (p.${f.pdf_page_index ?? 1})` : "REVIEWER_MANUAL_OVERRIDE");
     setOvReason("");
     setOvStatus(IDLE);
@@ -402,6 +411,9 @@ export function CaseDetailView({
         field_id: selectedField.field_id,
         revised_value: ovValue.trim(),
         revised_unit: ovUnit.trim() || undefined,
+        period: ovPeriod.trim().toUpperCase() || undefined,
+        // Sent only when the reviewer changes it, so an earlier statement keeps its author.
+        acct_basis: ovBasis === (selectedField.override_basis ?? "") ? undefined : ovBasis || "NOT_STATED",
         selected_src: ovSrc,
         reason: ovReason.trim(),
       });
@@ -618,6 +630,8 @@ export function CaseDetailView({
             </div>
           </div>
 
+          <ChangesPanel dealId={detail.deal_id} refreshKey={phase3Summary} />
+
           <div className="grid-3">
             <div className="card" style={{ marginBottom: 0 }}>
               <div className="card-title">Cut-off &amp; ownership</div>
@@ -637,7 +651,7 @@ export function CaseDetailView({
                 {docs.length} docs · {coverage ? `${coverage.populated_catalog_fields} of ${coverage.applicable_catalog_fields ?? coverage.total_catalog_fields}` : "0"} fields
               </div>
               <div className="stat-detail">
-                With page + quote: <strong className="mono">{coverage?.cited_pct ?? 0}%</strong> · Kept local (never sent to AI):{" "}
+                With page + quote: <strong className="mono">{coverage ? citedRows(coverage) : "none yet"}</strong> · Kept local (never sent to AI):{" "}
                 <span className="mono">{docs.filter((d) => d.local_only_isolated).length}</span>
               </div>
             </div>
@@ -671,7 +685,7 @@ export function CaseDetailView({
                   tab: "extraction" as CaseTab,
                   step: "Step 03 · Extraction & Evidence",
                   state: fields.length === 0 ? "pending" : openCritical.length > 0 ? "blocked" : "done",
-                  statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} fields cited · ${plural(exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length, "conflict")}` : "Run extraction",
+                  statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} fields filled · ${plural(exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length, "conflict")}` : "Run extraction",
                 },
                 {
                   tab: "financials" as CaseTab,
@@ -818,6 +832,7 @@ export function CaseDetailView({
                     value={uploadDate}
                     onChange={(e) => setUploadDate(e.target.value)}
                   />
+                  <div className="reviewer-hint">Bank balances are dated by the file itself, not by this date.</div>
                 </div>
 
                 <div className="form-field">
@@ -1135,7 +1150,7 @@ export function CaseDetailView({
           {coverage && (
             <div className="grid-3">
               <div className="card" style={{ marginBottom: 0 }}>
-                <div className="card-title">Fields populated with citations</div>
+                <div className="card-title">Fields with a usable value</div>
                 <div className="stat-value tabular">
                   {coverage.populated_catalog_fields} of {coverage.applicable_catalog_fields ?? coverage.total_catalog_fields}{" "}
                   <span className="stat-detail">({coverage.populated_pct}%)</span>
@@ -1145,8 +1160,14 @@ export function CaseDetailView({
                     {coverage.not_applicable_fields} of {coverage.total_catalog_fields} fields not applicable to this offer, each with a cited basis
                   </div>
                 )}
+                {(coverage.provisional_only_fields ?? 0) + (coverage.disputed_only_fields ?? 0) + (coverage.partly_held_fields ?? 0) > 0 && (
+                  <div className="stat-detail">
+                    Not counted: {coverage.provisional_only_fields ?? 0} waiting for a reviewer, {coverage.disputed_only_fields ?? 0} disputed. Counted, with
+                    some years held: {coverage.partly_held_fields ?? 0}
+                  </div>
+                )}
                 <div className="stat-detail">
-                  With page and verbatim quote: <strong className="mono">{coverage.cited_pct}%</strong>
+                  With page and verbatim quote: <strong className="mono">{citedRows(coverage)}</strong>
                 </div>
               </div>
 
@@ -1294,7 +1315,7 @@ export function CaseDetailView({
                                     ) : f.raw_value ? (
                                       <span>
                                         <strong>{f.raw_value}</strong>{" "}
-                                        <span className="subtle-id">{unitLabel(f.raw_unit)}</span>
+                                        <span className="subtle-id">{f.raw_value.includes("%") ? "" : unitLabel(f.raw_unit)}</span>
                                       </span>
                                     ) : f.val_status === "DERIVED" ? (
                                       <span className="subtle-id">Derived: see Financial Analysis</span>
@@ -1307,7 +1328,7 @@ export function CaseDetailView({
                                     )}
                                   </td>
                                   <td style={{ fontSize: "0.6875rem" }}>
-                                    <div>{periodLabel(f.period, f.acct_basis)}</div>
+                                    <div>{periodLabel(f.period, f.override_basis ?? f.acct_basis)}</div>
                                     {f.doc_name && (
                                       <div className="subtle-id">
                                         {f.doc_name} · p.{f.pdf_page_index}
@@ -1523,11 +1544,29 @@ export function CaseDetailView({
                         <label className="form-field">
                           <span className="form-label">Unit</span>
                           <select className="select" value={ovUnit} onChange={(e) => setOvUnit(e.target.value)}>
+                            {!ovUnit && <option value="">Choose the unit</option>}
                             {Array.from(new Set([ovUnit, ...OVERRIDE_UNITS].filter(Boolean))).map((u) => (
                               <option key={u} value={u} title={u}>{unitLabel(u) && unitLabel(u) !== u ? unitLabel(u) : humanLabel(u)}</option>
                             ))}
                           </select>
                         </label>
+                        {selectedField.domain === "financials_kpis" && selectedField.val_status.startsWith("MISSING_") && (
+                          <label className="form-field">
+                            <span className="form-label">Financial year</span>
+                            <input className="input mono" placeholder="e.g. FY26" value={ovPeriod}
+                              onChange={(e) => setOvPeriod(e.target.value)} />
+                          </label>
+                        )}
+                        {selectedField.domain === "financials_kpis" && selectedField.acct_basis === "NOT_APPLICABLE" && (
+                          <label className="form-field">
+                            <span className="form-label">Accounting basis (not stated in the source)</span>
+                            <select className="select" value={ovBasis} onChange={(e) => setOvBasis(e.target.value)}>
+                              <option value="">Not known</option>
+                              <option value="CONSOLIDATED">Consolidated</option>
+                              <option value="STANDALONE">Standalone</option>
+                            </select>
+                          </label>
+                        )}
                       </div>
                       <div className="readonly-meta">
                         <span className="form-label">Source recorded</span>
@@ -1576,10 +1615,12 @@ export function CaseDetailView({
 
       {trail.mounted("policy") && (
         <div hidden={activeTab !== "policy"}>
+        <ChangesPanel dealId={detail.deal_id} refreshKey={phase3Summary} />
         <PolicyReviewView
           readOnly={readOnly}
           dealId={detail.deal_id}
           summary={phase3Summary}
+          documents={docs}
           onReloadAll={async () => {
             await loadWorkspaceData();
             onRefreshCase();

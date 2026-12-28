@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Download, FileSpreadsheet, FileText, Play } from "lucide-react";
 import { apiClient, apiUrl } from "../api/client";
 import { StatusPill } from "./StatusPill";
@@ -6,7 +6,8 @@ import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus"
 import { PageStepper } from "./PageStepper";
 import { formatIst } from "../lib/format";
 import { actionLabel, metricLabel } from "../lib/labels";
-import type { ExportBundleSummary } from "../types/auditor";
+import { KeyRisksCard } from "./KeyRisksCard";
+import type { ExportBundleSummary, ExportHistoryItem } from "../types/auditor";
 
 interface Phase4PanelProps {
   readOnly: boolean;
@@ -31,6 +32,11 @@ function shortNumber(v: unknown): string {
 export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBundleGenerated }: Phase4PanelProps) {
   const [status, setStatus] = useState<InlineState>(IDLE);
   const [page, setPage] = useState(1);
+  const [history, setHistory] = useState<ExportHistoryItem[]>([]);
+  const runId = bundle?.export_run_id;
+  useEffect(() => {
+    apiClient.getExportHistory(dealId).then(setHistory, () => setHistory([]));
+  }, [dealId, runId]);
 
   const handleGenerate = async () => {
     setStatus({ kind: "busy", text: "Building workbook, IC Note and reports, then recalculating and cross-checking them…" });
@@ -61,6 +67,14 @@ export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBu
         <div className="banner banner-critical" role="alert">
           <strong>Outdated export.</strong> {actionLabel(bundle.stale_reason ?? "CASE_UPDATED")} on {formatIst(bundle.stale_since)}.
           The checks and downloads below belong to the earlier run. {readOnly ? "Ask the case owner for an updated pack." : "Generate a new pack before review."}
+        </div>
+      )}
+      {bundle?.review_status && (
+        <div className="banner" role="status">
+          <strong>{bundle.review_status.heading}.</strong> Printed on the first page of the note, workbook and exception report.
+          Evidence revision <span className="mono">{bundle.review_status.evidence_revision}</span>
+          {bundle.review_status.scenario_version && `, bid v${bundle.review_status.scenario_version}`}
+          {bundle.review_status.pending_files.length > 0 && `. Not extracted: ${bundle.review_status.pending_files.join(", ")}`}
         </div>
       )}
       <div className="strip" role="note">
@@ -94,6 +108,8 @@ export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBu
         </div>
       </div>
 
+      <KeyRisksCard dealId={dealId} readOnly={readOnly} />
+
       {!bundle && (
         <div className="banner">{canGenerate ? "No pack generated yet for this case." : "Nothing to export yet: upload documents and run cited extraction first."}</div>
       )}
@@ -121,6 +137,7 @@ export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBu
               <StatusPill code={parity.all_parity_passed ? "PASS" : "FAIL"} label={parity.all_parity_passed ? `${parity.parity_checks.length} of ${parity.parity_checks.length} cells match` : "Mismatch"} />
               <div className="stat-detail" style={{ marginTop: 6 }}>
                 Recalculated in {engineLabel(parity.recalc_backend)} and compared with Python · formula errors: {parity.formula_error_cells.length}
+                {parity.formula_cell_count != null && ` · ${parity.formula_cells_not_compared?.length ?? 0} of ${parity.formula_cell_count} formulas scanned but not compared`}
               </div>
             </div>
 
@@ -221,6 +238,20 @@ export function Phase4Panel({ readOnly, canGenerate = true, dealId, bundle, onBu
             </div>
           </div>
         </>
+      )}
+      {history.length > 0 && (
+        <div className="card">
+          <div className="card-header"><h2 className="card-title">Historical packs ({history.length})</h2></div>
+          <ul className="plain-list">
+            {history.map((h) => (
+              <li key={h.export_run_id}>
+                {formatIst(h.generated_at)}: {h.heading}
+                {h.scenario_version ? `, bid v${h.scenario_version}` : ""}{" "}
+                {h.note_url && <a href={apiUrl(h.note_url)}>IC Note PDF</a>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

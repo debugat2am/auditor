@@ -20,24 +20,35 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.models import (
+    AuditEvent,
     ComplianceTest,
     Deal,
     ExceptionRecord,
-    ExposureSnapshot,
     ExtractedField,
     FieldOverride,
     PolicyRule,
 )
+from app.services.case_integrity import (
+    BID_RULES,
+    annual_review_gap,
+    integrity_blockers,
+    latest_annual_review,
+    verdict_holds,
+)
 from app.services.display_labels import field_label, label as code_label
 from app.services.config_loader import get_policy_rules_yaml, stop_loss_factor
+from app.services.exposure_source import UNDATED, governing_exposure, iso_date
 from app.services.financial_engine import (
+    EffectiveValue,
     ONE_CRORE,
     _pick_latest_fy_series,
+    other_series_note,
     exposure_amount, concentration_base, exposure_movement,
     build_effective_field_map,
     format_decimal_display,
     parse_decimal_safe,
 )
+from app.services.rating_text import canonical_rating
 
 # Standard credit rating ordinal rank (lower is stronger)
 _RATING_ORDER = [
@@ -62,16 +73,38 @@ _RATING_ORDER = [
 ]
 _RATING_RANK = {r: idx for idx, r in enumerate(_RATING_ORDER)}
 
+# The policy text we hold sets no SME threshold for these rules, so each one names its own way forward.
+_SME_ESCALATE = ("Escalate to: the bank's investment policy owner, for a written SME position. "
+                 "Until then the note can be completed as a draft, but not approved.")
+SME_REVIEW_GUIDANCE = {
+    "PC-01": "Requires SME review; the mainboard rating floor does not apply. Evidence needed: any current rating "
+             "rationale with grade, outlook and date, or a statement that the issuer is unrated. Reviewer action: "
+             f"assess credit standing and record it as a comment. {_SME_ESCALATE}",
+    "PC-02": "Requires SME review; the mainboard issue-size limit does not apply. Evidence needed: total issue size "
+             "from the offer document or exchange page. Reviewer action: confirm the size and record whether it is "
+             f"acceptable for an SME issue. {_SME_ESCALATE}",
+    "PC-06": "Requires SME review; the mainboard industry and group limit does not apply. Evidence needed: industry "
+             "and group balances in the exposure file at the appraisal date. Reviewer action: record the balances "
+             f"after this bid as a comment. {_SME_ESCALATE}",
+}
+
 
 def _parse_rating_grade(text: str | None) -> tuple[str | None, int | None, bool]:
     """Extract normalized S&P/CRISIL/ICRA long-term grade token, ordinal rank, and watch/neg flag."""
     if not text:
         return None, None, False
+    text = canonical_rating(text)
     up = text.upper()
-    m = re.search(r"(?<![A-Z0-9+-])(AAA|AA[+-]?|BBB[+-]?|BB[+-]?|A[+-]?|B[+-]?|C|D)(?![A-Z0-9+-])", up)
-    if not m:
+    # Grades are printed in capitals. A lone letter followed by a word ("A long-term rating") is an
+    # article, and two different grades in one text need a person to choose.
+    grades = {
+        m.group(1)
+        for m in re.finditer(r"(?<![A-Za-z0-9+-])(AAA|AA[+-]?|BBB[+-]?|BB[+-]?|A[+-]?|B[+-]?|C|D)(?![A-Za-z0-9+-])", text)
+        if len(m.group(1)) > 1 or not re.match(r"\s+(?!Stable|Positive|Negative|Watch|Issuer)[A-Za-z]", text[m.end():], re.I)
+    }
+    if len(grades) != 1:
         return None, None, False
-    grade = m.group(1)
+    grade = grades.pop()
     rank = _RATING_RANK.get(grade)
     watch_or_neg = any(k in up for k in ("WATCH", "NEGATIVE", "NEG", "CWN", "RWN"))
     return grade, rank, watch_or_neg
@@ -86,6 +119,34 @@ def _pick_usable(by_name: dict[str, list[Any]], fname: str):
         if c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}:
             return c
     return cands[0] if cands else None
+
+
+def _still_needed(inputs: dict[str, Any]) -> str:
+    """Names only the inputs that are missing."""
+    missing = [name for name, found in inputs.items() if not found]
+    return f"Not tested. Still needed: {'; '.join(missing)}."
+
+
+def _profit_hold(series: list[EffectiveValue], years: int) -> str:
+    """Which of the required years cannot be compared, and what a reviewer has to settle."""
+    if len(series) < years:
+        return f"PAT was read for {len(series)} of the {years} required years."
+    if int(series[-1].period[2:]) - int(series[0].period[2:]) != years - 1:
+        return f"The years read are not consecutive: {', '.join(v.period for v in series)}."
+    if unsettled := [v.period for v in series if not v.is_usable_numeric]:
+        return f"PAT for {', '.join(unsettled)} is in conflict or waits for a reviewer."
+    groups: dict[str, list[str]] = {}
+    for v in series:
+        groups.setdefault({"CONSOLIDATED": "consolidated", "STANDALONE": "standalone"}.get(v.acct_basis, "basis not stated"), []).append(v.period)
+    if len(groups) == 1:  # one basis, but a year comes from another document's series
+        return "The PAT years are not one comparable series."
+    words = "; ".join(f"{', '.join(periods)} {basis}" for basis, periods in groups.items())
+    sign = " PAT is positive in each year on its own basis." if all(v.dec_val > 0 for v in series) else ""
+    return f"The years are mixed-basis: {words}.{sign} A reviewer decides whether the rule may be applied across that change."
+
+
+def _held_note(count: Any) -> str:
+    return " The post-offer share count was found but is held until a reviewer confirms what it includes." if count and count.is_held else ""
 
 
 def policy_clause_summary(tests: list[ComplianceTest]) -> str:
@@ -122,15 +183,7 @@ def evaluate_policy_compliance(
     yaml_pack = get_policy_rules_yaml()
     yaml_by_id = {r["rule_id"]: r for r in (yaml_pack.get("rules") or [])}
 
-    exp_snap = (
-        db.execute(
-            select(ExposureSnapshot)
-            .where(ExposureSnapshot.deal_id == deal.deal_id)
-            .order_by(ExposureSnapshot.as_of_date.desc())
-        )
-        .scalars()
-        .first()
-    )
+    exp_snap = governing_exposure(db, deal)
 
     inputs = json.loads(exp_snap.policy_inputs_json or "{}") if exp_snap else {}
     sme = deal.segment.upper() == "SME"
@@ -161,6 +214,31 @@ def evaluate_policy_compliance(
             return quant_status, True, f"[Provisional unverified rule — blocks IC clearance] {notes}"
         return quant_status, False, notes
 
+    case_hold, bid_hold = verdict_holds(db, deal, scenario, by_name)
+    annual_review, annual_gap = latest_annual_review(db, deal.deal_id), None
+
+    def tested_bid(basis: str) -> Decimal | None:
+        return amount("application_cr") if basis == "SUBSCRIPTION" else prop_cr
+
+    def subscription_doubt() -> str | None:
+        if exp_snap is not None and (clash := exp_snap.dispute_text("PC-09")):
+            return clash
+        if exp_snap is not None and (unusable := exp_snap.undated or exp_snap.unfit.get("PC-09")):
+            return unusable
+        if exp_snap is None or amount("application_cr") is None:
+            return "The application amount is missing, so subscription limits cannot be tested."
+        if inputs.get("subscription_segment", "").upper() != deal.segment.upper():
+            return "Confirm the segment of the subscription book."
+        stated = iso_date(exp_snap.as_of_date)
+        if stated != iso_date(deal.appraisal_as_of_date):
+            return (f"The balances are as on {stated or 'an unknown date'}; the appraisal date is {deal.appraisal_as_of_date[:10]}. "
+                    "Upload the subscription balances for the appraisal date.")
+        return None
+
+    def above_application(application: Decimal) -> str:
+        return (f"The bid (INR {prop_cr:.2f} Cr) exceeds the application (INR {application:.2f} Cr) in the "
+                "exposure file. Upload the application for this bid, or correct the bid.")
+
     out_rows: list[ComplianceTest] = []
     pending_breach_exceptions: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -180,16 +258,17 @@ def evaluate_policy_compliance(
         auto_blocked = True
         explanation = ""
         breach_exception_detail: str | None = None
+        annual_reviewed = False
 
         # ---------------- PC-01: Credit Rating >= BBB- (Stable) ----------------
         if sme and rid in {"PC-01", "PC-02", "PC-06"}:
             threshold_str = "No corresponding SME threshold established"
             clause_lbl = sme_pack["clause_ref"]
-            explanation = "Requires SME review. Do not apply the mainboard threshold."
+            explanation = SME_REVIEW_GUIDANCE[rid]
         elif rid == "PC-01":
             grade_ev = _pick_usable(by_name, "credit_rating_grade")
             outlook_ev = _pick_usable(by_name, "credit_rating_agency_outlook")
-            combined_txt = " ".join(
+            combined_txt = ", ".join(
                 x for x in [grade_ev.value_text if grade_ev else "", outlook_ev.value_text if outlook_ev else ""] if x
             )
             if grade_ev:
@@ -259,7 +338,7 @@ def evaluate_policy_compliance(
 
             if not has_shares or not (cap_ok and floor_ok) or floor_px.dec_val > cap_px.dec_val:
                 status_4state = "MANUAL_REVIEW"
-                explanation = "Missing, non-positive, or unresolved conflicting share count / issue price."
+                explanation = "Missing, non-positive, or unresolved conflicting share count / issue price." + _held_note(post_sh)
             else:
                 assert post_sh is not None and post_sh.dec_val is not None
                 with localcontext() as ctx:
@@ -309,8 +388,11 @@ def evaluate_policy_compliance(
             dates = [int(v.period[2:]) for v in series]
             if (len(series) < years or dates[-1] - dates[0] != years - 1
                     or not all(v.is_usable_numeric for v in series)
+                    or any(v.other_series for v in series)
                     or len({v.acct_basis for v in series}) != 1):
-                explanation = "Missing, conflicting, nonconsecutive or mixed-basis PAT periods."
+                explanation = _profit_hold(series, years)
+                if note := other_series_note(by_name, "pat", [v.period for v in series]):
+                    explanation += f" {note[0].upper()}{note[1:]}."
             elif any(v.dec_val <= 0 for v in series):
                 if not sme and not inputs.get("tech_led") and all(v.dec_val > 0 for v in series[-yr["tech_led_years"]:]):
                     explanation = "Confirm technology-led eligibility for the two-year exception."
@@ -337,7 +419,16 @@ def evaluate_policy_compliance(
             if post:
                 lineage["post_issue_total_shares"] = post.lineage_dict()
             if not post or not post.is_usable_numeric or post.dec_val <= 0 or eligible is None or eligible > post.dec_val:
-                explanation = "Require eligible float after exclusions and post-issue shares. Offer size is only a proxy."
+                explanation = _still_needed({
+                    "the shares after the issue": post and post.is_usable_numeric and post.dec_val > 0,
+                    "the eligible float, without promoter and locked-in shares": eligible is not None,
+                }) + _held_note(post)
+                if eligible is not None and post and post.is_usable_numeric and eligible > post.dec_val:
+                    explanation = "The eligible float entered is larger than the shares after the issue. Correct one of them." + _held_note(post)
+                offer = _pick_usable(by_name, "total_offer_shares")
+                if eligible is None and offer and offer.is_usable_numeric and post and post.is_usable_numeric and 0 < offer.dec_val <= post.dec_val:
+                    explanation += (f" As a guide only: the whole offer is {offer.dec_val * 100 / post.dec_val:.2f}% of the shares after the issue. "
+                                    "That is not the eligible float, so it decides nothing.")
             else:
                 pct = eligible * 100 / post.dec_val
                 actual_val = f"{pct:.2f}%"
@@ -355,27 +446,33 @@ def evaluate_policy_compliance(
                 lineage["post_issue_total_shares"] = post_sh.lineage_dict()
             lineage["scenario"] = scenario.scenario_id if scenario else None
             lineage["existing_shares"] = exp_snap.existing_shares if exp_snap else None
+            held = exposure_amount(exp_snap.existing_shares) if exp_snap else None
+            if held is not None and held != held.to_integral_value():
+                held = None
 
             if (
                 scenario is None
                 or prop_shares is None
                 or not (post_sh and post_sh.is_usable_numeric and post_sh.dec_val and post_sh.dec_val > 0)
-                or exp_snap is None or not re.fullmatch(r"[0-9]+", (exp_snap.existing_shares or "").replace(",", "").strip())
+                or held is None
             ):
                 status_4state = "MANUAL_REVIEW"
-                explanation = (
-                    "Missing active bid scenario, post_issue_total_shares, or existing_shares count."
-                )
+                explanation = _still_needed({
+                    "the bid": scenario is not None and prop_shares is not None,
+                    "the shares after the issue": post_sh and post_sh.is_usable_numeric and post_sh.dec_val and post_sh.dec_val > 0,
+                    "the bank's present shareholding from an exposure file":
+                        held is not None,
+                }) + _held_note(post_sh)
             else:
-                ex_sh = parse_decimal_safe(exp_snap.existing_shares)
-                assert ex_sh is not None and post_sh.dec_val is not None
+                ex_sh = held
+                assert exp_snap is not None and post_sh.dec_val is not None
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
                     hold_pct = ((ex_sh + prop_shares) / post_sh.dec_val) * Decimal("100")
                 actual_val = f"{format_decimal_display(hold_pct, 'PERCENT')}%"
                 hr_pct = max_pct - hold_pct
                 headroom = f"{format_decimal_display(hr_pct, 'PERCENT')}%"
-                if exp_snap.as_of_date[:10] != deal.appraisal_as_of_date[:10] and mvmt_status != "CONFIRMED_ZERO":
+                if exp_snap.as_of_date == UNDATED or iso_date(exp_snap.as_of_date) != iso_date(deal.appraisal_as_of_date) and mvmt_status != "CONFIRMED_ZERO":
                     explanation = "Confirm current share holdings before evaluating the ownership cap."
                 elif hold_pct >= max_pct:
                     status_4state = "FAIL"
@@ -400,7 +497,11 @@ def evaluate_policy_compliance(
             ex_cr = concentration_base(exp_snap)
             if scenario is None or prop_cr is None or exp_snap is None or ex_cr is None or mvmt_cr is None:
                 status_4state = "MANUAL_REVIEW"
-                explanation = "Require scenario, exposure balances and confirmed post-cutoff movement."
+                explanation = _still_needed({
+                    "the bid": scenario is not None and prop_cr is not None,
+                    "the industry and group balances from an exposure file": ex_cr is not None,
+                    "the movement since the date of that file": scenario is None or mvmt_cr is not None,
+                })
             else:
                 with localcontext() as ctx:
                     ctx.prec = settings.DECIMAL_PRECISION
@@ -466,9 +567,50 @@ def evaluate_policy_compliance(
                 )
 
         # ---------------- PC-08 / PC-09 / PC-10: Issuer, Annual & Overall Exposure Limits ----------------
+        elif (
+            rid == "PC-09"
+            and annual_review is not None
+            and (annual_gap := annual_review_gap(db, deal, scenario, annual_review, tested_bid(annual_review.basis))) is None
+        ):
+            review = annual_review
+            limit, used = Decimal(review.approved_limit_cr), Decimal(review.utilised_cr)
+            bid = tested_bid(review.basis)
+            clause_lbl = f"{review.clause_ref[:80]} [EVIDENCE REVIEWED]"
+            threshold_str = f"<= INR {limit:.2f} Cr in {review.financial_year}"
+            lineage["annual_limit_review"] = {
+                "review_id": review.review_id, "reviewer": review.reviewer_id, "basis": review.basis,
+                "financial_year": review.financial_year, "approved_limit_cr": review.approved_limit_cr,
+                "utilised_cr": review.utilised_cr, "this_bid_cr": str(bid) if bid is not None else None,
+                "limit_source": f"{review.limit_doc_id} p.{review.limit_page}",
+                "usage_source": f"{review.usage_doc_id} p.{review.usage_page}",
+                "evidence_revision": review.evidence_revision,
+                "source_choice_reason": review.source_choice_reason,
+            }
+            # The subscription basis reads the same book as PC-08 and PC-10, so it needs the same checks.
+            doubt = subscription_doubt() if review.basis == "SUBSCRIPTION" else None
+            if used > limit:
+                doubt = None  # already over the limit, whatever this bid adds
+            if bid is None or doubt:
+                explanation = doubt or "The bid amount is missing, so the annual limit cannot be tested."
+            else:
+                total, remaining = used + bid, limit - used - bid
+                actual_val = f"INR {total:.2f} Cr"
+                headroom = f"INR {remaining:.2f} Cr"
+                status_4state = "FAIL" if remaining < 0 else "PASS"
+                auto_blocked = remaining < 0
+                annual_reviewed = True
+                if remaining >= 0 and review.basis == "SUBSCRIPTION" and prop_cr is not None and prop_cr > bid:
+                    lineage["application_vs_bid_cr"] = {"application_cr": str(bid), "bid_allotment_cr": str(prop_cr)}
+                    status_4state, auto_blocked, headroom, annual_reviewed = "MANUAL_REVIEW", True, None, False
+                explanation = (above_application(bid) + " " if status_4state == "MANUAL_REVIEW" else "") + (
+                    f"INR {used} Cr used + {bid} Cr this bid against INR {limit} Cr for {review.financial_year}. "
+                    f"Evidence reviewed by {review.reviewer_id}: {review.reason}"
+                )
         elif rid == "PC-09":
             clause_lbl = "Annual envelope unavailable [MANUAL REVIEW]"
-            explanation = "Annual envelope unavailable. Manual review required even if a snapshot contains a limit."
+            explanation = "Annual envelope unavailable. A reviewer must record the approved limit and the amount used, with page evidence, for this bid version."
+            if annual_review is not None and annual_gap:
+                explanation = annual_gap
         elif rid in {"PC-08", "PC-10"}:
             pct = Decimal(yr["threshold_pct"])
             threshold_str = f"<= {pct}% of previous audited net worth"
@@ -476,20 +618,36 @@ def evaluate_policy_compliance(
             net = amount(yr["basis"])
             application = amount("application_cr")
             outstanding = amount("outstanding_subscriptions_cr") if rid == "PC-10" else Decimal(0)
+            if application is not None and prop_cr is not None:
+                lineage["application_vs_bid_cr"] = {"application_cr": str(application), "bid_allotment_cr": str(prop_cr)}
             if not net or not application or outstanding is None:
-                explanation = "Require audited net worth, subscription amount and applicable outstanding book. Allotment is not subscription."
-            elif inputs.get("subscription_segment", "").upper() != deal.segment.upper():
-                explanation = "Confirm subscription book segment."
-            elif exp_snap.as_of_date[:10] != deal.appraisal_as_of_date[:10]:
-                explanation = "Obtain current subscription balances for the appraisal date."
+                explanation = _still_needed({
+                    "the bank's audited net worth": net, "the subscription amount applied for": application,
+                    "the outstanding subscriptions": outstanding is not None,
+                }) + " The amount applied for is tested, not the expected allotment."
+            elif doubt := subscription_doubt():
+                explanation = doubt
             else:
                 used = application + outstanding
                 remaining = net * pct / 100 - used
                 actual_val = f"INR {used:.2f} Cr"
                 headroom = f"INR {remaining:.2f} Cr"
-                status_4state, auto_blocked, explanation = _finalize_status(
-                    "FAIL" if remaining < 0 else "PASS", rule, "Subscription against prior audited net worth."
-                )
+                if remaining >= 0 and prop_cr is not None and prop_cr > application:
+                    # Shares are allotted out of an application, so the bid cannot be larger than it.
+                    headroom = None
+                    explanation = above_application(application)
+                else:
+                    status_4state, auto_blocked, explanation = _finalize_status(
+                        "FAIL" if remaining < 0 else "PASS", rule, "Subscription against prior audited net worth."
+                    )
+
+        # Disputed figures were removed above, so a rule that needs one is already in manual review.
+        if exp_snap and status_4state == "MANUAL_REVIEW" and rid != "PC-09" and (clash := exp_snap.doubt_text(rid)):
+            explanation = clash
+        hold = case_hold or (bid_hold if rid in BID_RULES else None)
+        if hold and status_4state in {"PASS", "CONDITIONAL"}:
+            status_4state, auto_blocked = "MANUAL_REVIEW", True
+            explanation = f"[Held: {hold}] {explanation}"
 
         if breach_exception_detail:
             pending_breach_exceptions.append((rid, breach_exception_detail, dict(lineage)))
@@ -502,7 +660,7 @@ def evaluate_policy_compliance(
                 scenario_id=scenario.scenario_id if scenario else None,
                 lifecycle_stage=stage,
                 policy_clause=clause_lbl,
-                is_provisional_rule=not rule.verified or rid == "PC-09" or (sme and rid in {"PC-01", "PC-02", "PC-06"}),
+                is_provisional_rule=(not rule.verified or rid == "PC-09") and not annual_reviewed or (sme and rid in {"PC-01", "PC-02", "PC-06"}),
                 threshold=threshold_str,
                 actual_val=actual_val,
                 headroom=headroom,
@@ -513,6 +671,24 @@ def evaluate_policy_compliance(
             )
         )
 
+    previous = {t.rule_id: t.status_4state for t in db.execute(
+        select(ComplianceTest).where(ComplianceTest.deal_id == deal.deal_id)).scalars()}
+    changed = {t.rule_id: t.status_4state for t in out_rows if previous.get(t.rule_id, t.status_4state) != t.status_4state}
+    if changed:
+        db.add(
+            AuditEvent(
+                event_id=f"evt-{uuid4().hex[:12]}",
+                deal_id=deal.deal_id,
+                actor_id="system_policy_engine",
+                role="SYSTEM",
+                action_type="VERDICTS_CHANGED",
+                source_ref=scenario.scenario_id if scenario else None,
+                before_json=json.dumps({r: previous[r] for r in changed}),
+                after_json=json.dumps(changed),
+                reason=", ".join(f"{r} {previous[r]} → {s}" for r, s in changed.items()),
+                version_tag=deal.active_ver,
+            )
+        )
     db.execute(delete(ComplianceTest).where(ComplianceTest.deal_id == deal.deal_id))
     for row in out_rows:
         db.add(row)
@@ -587,6 +763,9 @@ def compute_clearance_summary(
         # Fail closed: a case with no evaluated policy checks (e.g. no documents yet) is never "ready".
         return "NOT_EVALUATED", ["Policy checks have not been evaluated for this case yet."]
 
+    integrity = integrity_blockers(db, deal_id, compliance_tests)
+    blockers.extend(integrity)
+
     open_crit = (
         db.execute(
             select(ExceptionRecord).where(
@@ -645,7 +824,7 @@ def compute_clearance_summary(
 
     if fails:
         return "BLOCKED_POLICY_FAIL", blockers
-    if open_crit or missing or manual_pre:
+    if integrity or open_crit or missing or manual_pre:
         return "BLOCKED_EXCEPTIONS_OR_MANUAL_REVIEW", blockers
     if unverified:
         return "BLOCKED_PROVISIONAL_CLAUSES", blockers

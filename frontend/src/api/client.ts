@@ -13,6 +13,10 @@ import type {
   PolicyRuleSummary,
   Phase3EvaluationSummary,
   ScenarioCreate,
+  AnnualLimitReviewCreate,
+  CaseChanges,
+  ExportHistoryItem,
+  KeyRisksDraft,
   FieldOverrideCreate,
   ReviewCommentView,
   ExportBundleSummary,
@@ -295,7 +299,7 @@ export const apiClient = {
   approveScenario: (
     dealId: string,
     scenarioId: string,
-    payload: { reason: string; acknowledge_provisional_rules: boolean }
+    payload: { reason: string }
   ) =>
     reviewRequest<Phase3EvaluationSummary>(
       `/api/cases/${encodeURIComponent(dealId)}/scenarios/${encodeURIComponent(scenarioId)}/approve`,
@@ -307,6 +311,18 @@ export const apiClient = {
 
   submitFieldOverride: (dealId: string, payload: FieldOverrideCreate) =>
     reviewRequest<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/overrides`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  recordAnnualLimit: (dealId: string, payload: AnnualLimitReviewCreate) =>
+    reviewRequest<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/annual-limit-review`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  changeSegment: (dealId: string, payload: { segment: "MAINBOARD" | "SME"; reason: string }) =>
+    reviewRequest<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/segment`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -348,6 +364,28 @@ export const apiClient = {
 
   getLatestExportBundle: (dealId: string) =>
     requestJson<ExportBundleSummary | null>(`/api/cases/${encodeURIComponent(dealId)}/exports/latest`),
+
+  getExportHistory: (dealId: string) =>
+    requestJson<ExportHistoryItem[]>(`/api/cases/${encodeURIComponent(dealId)}/exports/history`),
+
+  chooseExposureSource: (dealId: string, payload: { doc_id: string; evidence_revision: string; reason: string }) =>
+    reviewRequest<Phase3EvaluationSummary>(`/api/cases/${encodeURIComponent(dealId)}/exposure-source`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getChanges: (dealId: string) => requestJson<CaseChanges>(`/api/cases/${encodeURIComponent(dealId)}/changes`),
+
+  getKeyRisks: (dealId: string) => requestJson<KeyRisksDraft | null>(`/api/cases/${encodeURIComponent(dealId)}/key-risks`),
+
+  draftKeyRisks: (dealId: string) =>
+    requestJson<KeyRisksDraft>(`/api/cases/${encodeURIComponent(dealId)}/key-risks`, { method: "POST" }),
+
+  decideKeyRisks: (dealId: string, draftId: string, payload: { accept: boolean; reason: string }) =>
+    reviewRequest<KeyRisksDraft>(`/api/cases/${encodeURIComponent(dealId)}/key-risks/${encodeURIComponent(draftId)}/decision`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   generateExports: (dealId: string, actorId = "analyst_default") =>
     requestJson<ExportBundleSummary>(`/api/cases/${encodeURIComponent(dealId)}/exports/generate`, {

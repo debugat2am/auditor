@@ -31,8 +31,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
   const [author, setAuthor] = useState(defaultAuthor);
   const [notes, setNotes] = useState("");
 
-  const [approveReason, setApproveReason] = useState("Verified calculations, exposure headroom and exceptions.");
-  const [ackProvisional, setAckProvisional] = useState(false);
+  const [approveReason, setApproveReason] = useState("");
   const [createStatus, setCreateStatus] = useState<InlineState>(IDLE);
   const [approveStatus, setApproveStatus] = useState<{ id: string; state: InlineState } | null>(null);
   const reviewer = useReviewer();
@@ -81,11 +80,14 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
       setApproveStatus({ id: scenarioId, state: { kind: "error", text: reviewBlock } });
       return;
     }
+    if (approveReason.trim().length < 3) {
+      setApproveStatus({ id: scenarioId, state: { kind: "error", text: "Enter what you checked before approving." } });
+      return;
+    }
     setApproveStatus({ id: scenarioId, state: { kind: "busy", text: "Re-checking every gate before approval…" } });
     try {
       await apiClient.approveScenario(dealId, scenarioId, {
-        reason: approveReason,
-        acknowledge_provisional_rules: ackProvisional,
+        reason: approveReason.trim(),
       });
       setApproveStatus({ id: scenarioId, state: { kind: "ok", text: "Scenario approved and recorded in the audit trail." } });
       await onReloadAll();
@@ -120,7 +122,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
                     value={inputMode}
                     onChange={(e) => setInputMode(e.target.value as "SHARES" | "LOTS" | "ALLOTMENT_CR")}
                   >
-                    <option value="ALLOTMENT_CR">Amount (INR Cr)</option>
+                    <option value="ALLOTMENT_CR">Maximum amount (INR Cr)</option>
                     <option value="SHARES">Number of shares</option>
                     <option value="LOTS">Number of lots</option>
                   </select>
@@ -128,7 +130,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="sc-qty">
-                    {inputMode === "ALLOTMENT_CR" ? "Amount (INR Cr) *" : inputMode === "SHARES" ? "Shares *" : "Lots *"}
+                    {inputMode === "ALLOTMENT_CR" ? "Maximum amount (INR Cr) *" : inputMode === "SHARES" ? "Shares *" : "Lots *"}
                   </label>
                   <input id="sc-qty" className="input mono" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} required />
                 </div>
@@ -202,6 +204,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
           <h2 className="card-title">Scenario versions ({scenarios.length})</h2>
           {activeScenario && <span className="stat-detail">Current: v{activeScenario.scenario_ver} · gate: {humanLabel(summary?.overall_clearance_status)}</span>}
         </div>
+        {activeScenario?.quantity_issue && <div className="banner" role="alert">{activeScenario.quantity_issue}</div>}
         {scenarios.length === 0 ? (
           <div className="banner" style={{ marginBottom: 0 }}>
             No scenario yet. Create one above to compute the allotment, bank holding, exposure headroom and stop-loss trigger.
@@ -227,12 +230,16 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
                 <tbody>
                   {scenarios.map((s) => {
                     const stopLoss = s.stop_loss_trigger_inr ? `₹${Number(s.stop_loss_trigger_inr).toFixed(2)}` : "—";
-                    const canApprove = s.status === "ACTIVE" || s.status === "AWAITING_ASSESSMENT";
+                    const isCurrent = s.scenario_id === activeScenario?.scenario_id;
+                    const canApprove = isCurrent && (s.status === "ACTIVE" || s.status === "AWAITING_ASSESSMENT");
                     return (
                       <tr key={s.scenario_id}>
                         <td className="mono"><strong>v{s.scenario_ver}</strong></td>
                         <td style={{ fontSize: "0.75rem" }}>{humanLabel(s.input_mode)}: <span className="mono">{s.lots_or_shares}</span></td>
-                        <td className="num mono">{formatCount(s.proposed_shares_calc)}</td>
+                        <td className="num mono">
+                          {formatCount(s.proposed_shares_calc)}
+                          {s.quantity_issue && <div className="subtle-id">Out of date</div>}
+                        </td>
                         <td className="num mono">{s.assumed_price_inr ? `₹${s.assumed_price_inr}` : "—"}</td>
                         <td className="num mono"><strong>{s.proposed_allotment_cr ? `₹${Number(s.proposed_allotment_cr).toFixed(2)} Cr` : "—"}</strong></td>
                         <td className="num mono">{stopLoss}</td>
@@ -279,10 +286,9 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
                   value={approveReason}
                   onChange={(e) => setApproveReason(e.target.value)}
                 />
-                <label className="checkbox-row" style={{ marginTop: 8, fontSize: "0.75rem" }}>
-                  <input type="checkbox" checked={ackProvisional} onChange={(e) => setAckProvisional(e.target.checked)} />
-                  <span>Test only: allow approval while policy clauses are still pending verification</span>
-                </label>
+                <div className="stat-detail" style={{ marginTop: 8 }}>
+                  The reviewer is signed in. The preparer's name is typed in, so this record does not prove that two people were involved.
+                </div>
                 {reviewBlock && <div className="reviewer-hint">{reviewBlock}</div>}
               </div>
             )}

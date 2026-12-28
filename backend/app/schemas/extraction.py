@@ -49,6 +49,7 @@ class ExtractedFieldView(BaseModel):
     val_status: str
     override_value: str | None = None
     override_unit: str | None = None
+    override_basis: str | None = None
     override_by: str | None = None
     override_reason: str | None = None
     # Same-value readings from other pages or bases (document, page, quote, basis); evidence only.
@@ -77,8 +78,14 @@ class CoverageSummary(BaseModel):
     not_applicable_fields: int = 0
     applicable_catalog_fields: int | None = None
     populated_pct: float  # of applicable fields
-    cited_populated_fields: int
-    cited_pct: float
+    provisional_only_fields: int = 0  # every value waits for a reviewer
+    disputed_only_fields: int = 0  # every value is disputed, or waits beside a disputed one
+    partly_held_fields: int = 0  # counted as populated, but the value of some year is held
+    value_rows: int = 0  # one row for each field, year and basis
+    usable_value_rows: int = 0
+    cited_value_rows: int = 0  # usable rows with a document, a page and a quote
+    cited_populated_fields: int  # fields whose usable rows are all cited
+    cited_pct: float | None  # cited_value_rows of usable_value_rows; None when no row is usable
     missing_critical_count: int
     missing_non_critical_count: int
     conflicting_fields_count: int

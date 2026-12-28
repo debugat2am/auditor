@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -13,7 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import AuditEvent, Deal, DocumentPage, DocumentRecord
+from app.db.models import AuditEvent, ComplianceTest, Deal, DocumentPage, DocumentRecord
+from app.services.case_integrity import is_evidence
 from app.services.document_classifier import (
     ALLOWED_EXTENSIONS,
     MAX_UPLOAD_BYTES,
@@ -21,7 +23,10 @@ from app.services.document_classifier import (
     compute_sha256,
     sanitize_filename,
 )
+from app.services.page_gaps import page_gap_warning
 from app.services.pdf_parser import CorruptedDocumentError, DocumentParser
+from app.services.policy_engine import evaluate_policy_compliance
+from app.services.scenario_service import expire_approval, get_latest_scenario
 
 
 class DuplicateDocumentError(ValueError):
@@ -110,14 +115,21 @@ def ingest_and_index_document(
             )
 
     doc_parser = parser or DocumentParser()
+    read_started = time.perf_counter()
     parsed_pages = doc_parser.parse_bytes(safe_name, content, allow_ocr=allow_ocr)
-    sample_text = "\n".join(p.combined_text[:1500] for p in parsed_pages[:2])
+    read_seconds = round(time.perf_counter() - read_started, 1)
+    sample_text = "\n".join(p.combined_text[:4500] for p in parsed_pages[:2])
     cls_res = classify_document(
         file_name=safe_name,
         requested_doc_type=doc_type,
         requested_confidentiality=confidentiality,
         sample_text=sample_text,
     )
+
+    if superseded_target is not None and is_evidence(superseded_target.doc_type) and not is_evidence(cls_res.doc_type):
+        raise CorruptedDocumentError(
+            f"A sample template cannot replace evidence. '{superseded_target.file_name}' stays active."
+        )
 
     doc_id = f"doc-{uuid4().hex[:10]}"
     uploads_dir = settings.STORAGE_ROOT / "uploads" / deal.deal_id
@@ -163,6 +175,17 @@ def ingest_and_index_document(
         )
     if not allow_ocr and any(len(p.digital_text) < 40 for p in parsed_pages):
         warnings.append("Some pages had low digital text while OCR was disabled.")
+    if repaired := sum(p.digits_missing and p.ocr_used for p in parsed_pages):
+        warnings.append(f"{repaired} page(s) had text without its digits; the printed numbers were read by OCR.")
+
+    if unread := [str(p.pdf_page_index) for p in parsed_pages if p.digits_missing and not p.ocr_used]:
+        warnings.append(
+            f"The digits are missing from the text of page(s) {', '.join(unread)} and OCR did not run. "
+            "Numbers on these pages were not read; check them by hand."
+        )
+
+    if gap := page_gap_warning(safe_name, [(p.pdf_page_index, p.printed_page_label) for p in parsed_pages], cls_res.doc_type):
+        warnings.append(gap)
 
     for parsed in parsed_pages:
         if parsed.ocr_used:
@@ -225,12 +248,20 @@ def ingest_and_index_document(
                     "sha256": sha256_hex,
                     "pages": len(page_records),
                     "ocr_pages": ocr_pages,
+                    "ocr_pages_missing_digits": sum(p.digits_missing and p.ocr_used for p in parsed_pages),
+                    "read_seconds": read_seconds,
                 }
             ),
             reason=f"Ingested ({cls_res.classification_basis})",
             version_tag=deal.active_ver,
         )
     )
+    if is_evidence(doc_record.doc_type):
+        db.flush()
+        # New evidence reopens the decision now, even if the extraction that follows fails.
+        expire_approval(db, deal, f"New evidence uploaded: {safe_name}. Extract and review it before approving again.")
+        if db.execute(select(ComplianceTest.test_id).where(ComplianceTest.deal_id == deal.deal_id).limit(1)).first():
+            evaluate_policy_compliance(db, deal, scenario=get_latest_scenario(db, deal.deal_id))
     db.commit()
     db.refresh(doc_record)
 
