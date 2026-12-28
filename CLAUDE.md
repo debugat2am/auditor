@@ -2,11 +2,15 @@
 
 This file provides repository guidance for coding agents working in **AUditor** (*Reviewed-Case Workbench for Mainboard & SME IPOs*, evolved from TraceNote).
 
+## Presentation and live demo
+
+For slides, PPT, rehearsal or jury questions, read [the presenter guide](demo/PRESENTER_GUIDE.md) first. Use its linked walkthrough, two synthetic CSVs and implementation references. Prepare the requested material without changing app code or accessing private records. Check the current revision and [release limits](docs/state/PROGRESS.md#finale-release-28-december-2026). Treat earlier scorecards as historical. Omit unmeasured accuracy and productivity claims.
+
 ## Project maintenance
 
 At the end of every major feature, bug fix, or daily test run, update the relevant files in `docs/state/` so they always mirror the real codebase and latest test outputs.
 
-> **CRITICAL REAL-DATA BOUNDARY:** All working pipelines, tests, and benchmarks in this repository run on **clearly labeled synthetic fixtures** (`Synthetic Aero Optics Ltd (DEMO)` and `synthetic_rhp_fixture.py`). `benchmarks/tonbo_golden_benchmark_INCOMPLETE.json` intentionally contains **`0 / 70`** populated ground-truth fields (`BLOCKED`). **Nine of the `10` policy rules** (`PC-01`..`PC-08`, `PC-10`) have `clause_verified_by_human: true` with section and page citations in `policy_rules.yaml` (verified in `e8a4f9e`, 14 Dec 2026); **`PC-09`** (annual exposure limit) stays `false` and in `MANUAL_REVIEW` until an annual envelope is documented.
+> **Evidence boundary.** Use the synthetic fixtures for public examples. The incomplete ground-truth template cannot establish accuracy. PC-09 requires a documented annual envelope and usage with reviewer evidence for the bid version. Never upload restricted documents or answer keys to a model.
 
 ---
 
@@ -28,7 +32,7 @@ At the end of every major feature, bug fix, or daily test run, update the releva
 
 ## 2. Core Architecture & Stack
 
-**"AI Reads, Python Calculates, LibreOffice / Excel COM Verifies, Humans Decide."**
+**Local extraction rules and OCR read documents. Python calculates. Office recalculation checks the workbook. A reviewer assesses the evidence.** Optional model capabilities must be identified separately.
 
 - **Backend (`backend/`):** Python `3.12` (`pyproject.toml` pins `>=3.12,<3.13` for Linux `rapidocr-onnxruntime` wheels), FastAPI, SQLAlchemy 2.x, SQLite WAL (`auditor.db` default under `STORAGE_ROOT` / `$RAILWAY_VOLUME_MOUNT_PATH/storage`; auto-preserves an existing `tracenote.db` when `auditor.db` is absent).
 - **Frontend (`frontend/`):** React 18, TypeScript, Vite 6 across 9 views (`Dashboard`, `New IPO Case` + `Deal Workspace`, `Documents`, `Extraction & Evidence`, `Financial Analysis`, `Policy Checks`, `Scenarios`, `Reports & Exports`, `Audit Trail`).
@@ -37,8 +41,8 @@ At the end of every major feature, bug fix, or daily test run, update the releva
   - OCR order: `RapidOCR` (primary) -> `Tesseract` (local fallback / Re-OCR alternate) -> `PaddleOCR` (optional).
   - Office recalc & DOCX->PDF: `OFFICE_BACKEND=auto` uses native Microsoft Excel/Word COM (`pywin32`, `com` backend with `CalculateFullRebuild` + Word TOC/bookmark sync) on Windows with Office installed, or headless LibreOffice (`OFFICE_BACKEND=libreoffice`) on Linux/containers (XLSX recalc + DOCX->PDF without Word COM sync).
 - **Public Demo Hardening (`PUBLIC_DEMO_MODE=true`):** Implemented in [backend/app/api/public_demo.py](backend/app/api/public_demo.py) & [backend/scripts/seed_public_demo.py](backend/scripts/seed_public_demo.py). Blocks all non-safe `/api/*` writes (`403 PUBLIC_DEMO_READ_ONLY`), confines reads to synthetic-only cases (`404` otherwise), redacts `/api/health`, and disables `/docs`, `/redoc`, and `/openapi.json`. Keep `PUBLIC_DEMO_MODE=false` (default) for local dev and tests.
-- **Deployment:** Dual Railway Docker services with `PUBLIC_DEMO_MODE=true`: [backend/Dockerfile](backend/Dockerfile) on a single replica (SQLite WAL) with a volume mounted at `/var/data` (database `/var/data/storage/auditor.db`) and healthcheck `/api/health`; [frontend/Dockerfile](frontend/Dockerfile) Nginx static runtime with healthcheck `/`. Both services auto-deploy from `main` only after CI passes (Railway "Wait for CI"). Render + Vercel remains a documented alternative (see [README.md](README.md)).
-- **CI & branch protection:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the full backend `pytest` suite (Python 3.12, LibreOffice, offline LLM) and the frontend `node --test` suite plus `npm run build` (Node 22) on every pull request and push to `main`. `main` is protected: both checks must pass, for admins too, and force-pushes and deletion are blocked.
+- **Deployment.** See [README](README.md#public-read-only-deployment) for service settings. Verify the active deployment branch, CI dependencies and protection settings with the operator before making claims about the live service.
+- **CI.** [The workflow](.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. A feature branch push by itself does not run these checks.
 
 ---
 
@@ -53,7 +57,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
-# Full backend test suite (21 test files; 201 passed locally on 20 Dec 2026)
+# Full backend test suite
 .\.venv\Scripts\python.exe -m pytest -v
 
 # Reproducible Phase 5 L1-L6 synthetic evaluation CLI (writes backend/storage/cache/phase5_synthetic_scorecard.json)

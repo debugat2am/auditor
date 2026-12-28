@@ -2,13 +2,17 @@
 
 **IPO appraisal workbench for the AUreka 2026 UC2 challenge.** AUditor helps a debt capital markets analyst turn offer documents into a cited investment working and a draft Investment Committee note. A reviewer can trace a price back to its source, record a correction, see which limits change, and export the workbook and note together.
 
-[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Live exercise: a new register changes the verdict](demo/LIVE_WALKTHROUGH.md) · [Synthetic results](#what-has-been-verified) · [Project status](docs/state/PROGRESS.md)
+**Preparing slides or a live demo?** Open the [presenter guide](demo/PRESENTER_GUIDE.md) for a slide outline, live handoff, jury questions and prompts for your IDE assistant. The two-register exercise needs a writable local instance.
+
+[Run locally](#run-locally) · [Walk through the demo](#walk-through-the-demo) · [Live exercise: a new register changes the verdict](demo/LIVE_WALKTHROUGH.md) · [Verification](#what-has-been-verified) · [Project status](docs/state/PROGRESS.md)
 
 | Deal workspace | Policy review |
 | --- | --- |
 | ![Synthetic deal workspace showing the appraisal workflow](docs/screenshots/after-02-deal-workspace.png) | ![Policy review showing rule outcomes for the synthetic case](docs/screenshots/after-04-policy.png) |
 
 ## Walk through the demo
+
+For the main presentation follow the [two-register walkthrough](demo/LIVE_WALKTHROUGH.md). The short price-citation exercise below uses a separate fresh case.
 
 1. Select **Open Synthetic Demo** on the dashboard. The first run builds the document packet, indexes pages, extracts fields and creates a ₹5 crore bid scenario.
 2. Open **Extraction & Evidence** and inspect **price_band_cap**. The synthetic exchange notice says ₹225 and the advertisement says ₹220. Follow the citations to see why the sources disagree.
@@ -24,11 +28,11 @@ Two longer exercises use invented files from [demo](demo/): [two exposure regist
 | --- | --- |
 | Two bank registers of the same date disagree | The rules, metrics and ticket size that use them are withheld until a reviewer chooses the governing file and gives a reason |
 | A register has no date, no sector, two values for one item, or a unit that the row does not ask for | The rule stays in manual review and quotes the entry |
-| The offer total does not match its own parts, or leaves out the anchor shares | The total and the issue size that depends on it are held |
+| The reader detects an offer total that contradicts its parts or excludes anchor shares | The total and the issue size that depends on it are held |
 | Years are on different accounting bases | Growth and the profitability check are not calculated across the change |
 | A new document arrives after approval | The approval expires |
 
-Missing is never treated as zero. **Policy Checks** offers an empty Excel template for the bank balances that the limits need.
+Leave an unknown balance blank. Only record zero when there is evidence for it. **Policy Checks** offers an empty Excel template for the bank balances that the limits need.
 
 ## Adjust the workspace
 
@@ -92,22 +96,17 @@ The browser holds the token in memory while the case view is open. API clients s
 | Financials and policy | Python Decimal calculations, ten YAML rules and versioned bid scenarios | Metrics, headroom, blockers and the evidence behind each decision |
 | Export and review | openpyxl, python-docx, LibreOffice or Office COM, and audit records | Workbook recalculation checks, IC note, exceptions and export manifest |
 
-The default LLM provider is `offline`. Optional Gemini Vision requires a server-side key and a stored partial-page crop of a public price-band advertisement. Re-OCR runs locally. The architecture and module map cover source routing, financial formulas, policy stages and export verification. [Architecture](docs/state/ARCHITECTURE_ACTUAL.md) · [Proposal alignment](docs/PROPOSAL_ALIGNMENT_STATUS.md)
+The default LLM provider is `offline`. The optional Key risks draft links each sentence to an excerpt and requires reviewer acceptance for export. Optional Gemini Vision requires a server-side key and a stored partial-page crop of a public price-band advertisement. Re-OCR runs locally. The architecture and module map cover source routing, financial formulas, policy stages and export verification. [Architecture](docs/state/ARCHITECTURE_ACTUAL.md) · [Proposal alignment](docs/PROPOSAL_ALIGNMENT_STATUS.md)
 
 ## What has been verified
 
-| Recorded synthetic scorecard | Result |
-| --- | --- |
-| Extraction coverage | 43 of 72 catalog fields populated, including 41 of 53 critical fields |
-| Numerical parity | 16 of 16 checked workbook cells matched the Python calculations |
-| Export structure | 10 of 10 proposed IC-note headings found in the PDF |
-| Policy outcome | 8 pass, 1 fail and 1 manual review under provisional rules |
+The [release record](docs/state/PROGRESS.md#finale-release-28-december-2026) reports 1,255 backend tests and 14 frontend tests passing. They exercise software behaviour using synthetic data. This repository provides no independent accuracy or time-saving figure.
 
-The table above records a historical synthetic run of an earlier build. The current build passes 1,255 backend and 14 frontend tests, all on invented data. No independent accuracy or time-saving figure is claimed here. The current pack uses separate mainboard and SME rules. PC-09 stays in manual review until the annual envelope is documented. A facility rating cannot establish issuer eligibility. A blank slide cell stays unknown.
+Reproduce one decision with the [two-register walkthrough](demo/LIVE_WALKTHROUGH.md). Check that PC-06 moves through PASS, MANUAL_REVIEW and FAIL, then compare the selected balance with the generated workbook and draft note. Other rules can still block the case. PC-09 needs evidence of the annual envelope and its usage. Some SME checks require manual review.
 
 Restricted snapshots may provide `previous_audited_net_worth_cr`, `application_cr`, `outstanding_subscriptions_cr` and `subscription_segment` for the appraisal date. Supply `eligible_float_shares`, `industry_allotment_cr`, `group_allotment_cr`, `track_record_years` and `tech_led` only with supporting evidence. Subscription amounts and estimated allotments have separate meanings. A workbook parity check compares the engine with recalculated formulas. It does not establish source completeness or policy clearance.
 
-Linux LibreOffice checks workbook recalculation and PDF conversion. Word bookmark and TOC synchronization require Windows Office COM. [Evaluation scorecard](docs/state/EVAL_SCORECARD.md) · [Source checklist](SOURCE_DATA_REQUEST_CHECKLIST.md) · [Incomplete benchmark](benchmarks/tonbo_golden_benchmark_INCOMPLETE.json)
+Linux uses LibreOffice for workbook recalculation and PDF conversion. The note exporter can populate contents entries from the rendered PDF. Native Word field updates use Office COM on Windows. [Historical synthetic scorecard](docs/state/EVAL_SCORECARD.md) · [Source checklist](SOURCE_DATA_REQUEST_CHECKLIST.md)
 
 To reproduce the checks from a native setup:
 
@@ -118,6 +117,7 @@ To reproduce the checks from a native setup:
 .venv/bin/python scripts/measure_rhp_extraction.py --json
 
 # From frontend/
+npm test
 npm run build
 ```
 

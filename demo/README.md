@@ -1,5 +1,7 @@
 # Finale demo: a register changes after sign-off
 
+**Presenting?** Start with the [presenter guide](PRESENTER_GUIDE.md). It uses the PC-06 exercise. This page also describes a separate annual-limit exercise.
+
 Everything here is synthetic. None of it is AU Bank or issuer data.
 
 For two exposure registers that disagree, use the [live walkthrough](LIVE_WALKTHROUGH.md) and its [slide guide](SLIDE_GUIDE.md). The scene below is separate. Start each one in a fresh demo case.

@@ -1,5 +1,7 @@
 # AUditor project status
 
+For presentations, use the [finale release entry](#finale-release-28-december-2026) and [presenter guide](../../demo/PRESENTER_GUIDE.md). Entries below are dated snapshots.
+
 **14 Dec 2026 · tested revision `2b2a28f`** · [Evaluation](EVAL_SCORECARD.md) · [Policy configuration](../../backend/app/configs/policy_rules.yaml)
 
 The backend passed **126/126 tests** with `pytest -q` on Linux with LibreOffice. The offline run covered nine documents and 604 pages. Python and Excel agreed on **31/31 checks**. The local review matched **59/59 eligible mandatory fields**. Raw mandatory coverage was **59/72**. The [scorecard](EVAL_SCORECARD.md) explains the exclusions.

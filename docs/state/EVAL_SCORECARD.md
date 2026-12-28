@@ -1,5 +1,7 @@
 # UC2 evaluation scorecard
 
+**Historical synthetic run.** “Current” in this table refers to the dated run below. For the release, see [finale checks and limitations](PROGRESS.md#finale-release-28-december-2026). These results do not measure accuracy on an unseen filing.
+
 **14 Dec 2026 · `2b2a28f`** · [Current results and policy rules](PROGRESS.md)
 
 | Measure | Previous run | Current run |
