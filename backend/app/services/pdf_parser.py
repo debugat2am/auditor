@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import openpyxl
-import pdfplumber
 import pymupdf
 from pptx import Presentation
 from PIL import Image, ImageDraw
@@ -20,6 +19,7 @@ from PIL import Image, ImageDraw
 from app.config import settings
 from app.services.ocr_grid import digits_missing, grid_block, issue_list_line, rebuild_rows
 from app.services.ocr_provider import OCRProvider, get_ocr_provider
+from app.services.table_reader import tables_by_page
 
 
 # One piece of an Excel number format: quoted text, an escaped character, a currency, a condition or colour, padding, or a plain character.
@@ -182,22 +182,8 @@ class DocumentParser:
             fitz_doc.close()
             raise CorruptedDocumentError("PDF contains 0 pages.")
 
-        plumber_tables_by_page: dict[int, list[list[list[str]]]] = {}
         try:
-            with pdfplumber.open(io.BytesIO(content)) as pdf_plumb:
-                for idx, p_page in enumerate(pdf_plumb.pages, start=1):
-                    raw_tables = p_page.extract_tables() or []
-                    cleaned_tables: list[list[list[str]]] = []
-                    for tbl in raw_tables:
-                        cleaned_rows = [
-                            [("" if cell is None else str(cell).replace("\n", " ").strip()) for cell in row]
-                            for row in tbl
-                            if any(cell is not None and str(cell).strip() for cell in row)
-                        ]
-                        if cleaned_rows:
-                            cleaned_tables.append(cleaned_rows)
-                    plumber_tables_by_page[idx] = cleaned_tables
-                    p_page.close()  # Release per-page layout caches on long prospectuses.
+            plumber_tables_by_page = tables_by_page(content, fitz_doc.page_count)
         except Exception as exc:
             fitz_doc.close()
             raise CorruptedDocumentError(f"pdfplumber validation failed: {exc}") from exc

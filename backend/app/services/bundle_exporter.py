@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import html
 import json
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -437,6 +438,7 @@ def generate_full_export_bundle(
     actor_id: str = "analyst_default",
 ) -> ExportBundleSummary:
     """Build synchronized XLSX, DOCX, PDF, Exception Report, and Audit Trail under one Run ID."""
+    report_started = time.perf_counter()
     export_run_id = f"exp-{uuid4().hex[:10]}"
     export_dir = settings.STORAGE_ROOT / "exports" / deal.deal_id / export_run_id
     preview_dir = export_dir
@@ -513,6 +515,7 @@ def generate_full_export_bundle(
             action_type="EXPORT_BUNDLE_GENERATED",
             source_ref=export_run_id,
             after_json=json.dumps({
+                "report_ms": round((time.perf_counter() - report_started) * 1000),
                 "number_lock_passed": nl_res.number_lock_passed,
                 "excel_parity_passed": parity_res.all_parity_passed,
                 "docx_pdf_sync_passed": sync_res.sync_passed,

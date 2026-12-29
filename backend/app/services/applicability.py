@@ -11,6 +11,9 @@ Rules (none depends on a particular issuer):
   * Anchor-book fields, when the document states there is no anchor portion, or when the largest anchor
     portion the document allows (its stated share of the QIB portion, valued as printed) is smaller than the
     minimum anchor bid it defines, so no anchor investor could be allotted.
+  * Peer fields, when the document states that no listed company does a similar business. A statement limited to
+    size, scale or the exact same mix is not enough.
+  * The use of proceeds (schedule, general corporate purposes), when the cover says there is no fresh issue.
   * The equity-issue credit rating, when the document says no rating is required for the issue. The
     issuer's own long-term or bank-loan rating (credit_rating_grade, used by PC-01) is a different fact and
     is never marked not applicable by this rule.
@@ -31,6 +34,9 @@ ANCHOR_FIELDS = (
     "anchor_per_investor_shares", "anchor_category_split", "anchor_terms_summary", "anchor_scheme_count",
 )
 ISSUE_RATING_FIELDS = ("issue_credit_rating",)
+PEER_FIELDS = ("peer_company_names", "peer_pe_ratio", "peer_ronw_pct", "peer_ev_ebitda", "peer_market_cap",
+               "peer_snapshot_timestamp", "peer_pe_basis")
+PROCEEDS_FIELDS = ("deployment_schedule", "general_corporate_purpose_pct")
 
 _RUPEE = r"(?:₹|Rs\.?|INR)\s*"
 _NUM = r"\d[\d,]*(?:\.\d+)?"
@@ -71,6 +77,7 @@ class ApplicabilityScanner:
         self.anchor_min: tuple[Decimal, Citation] | None = None    # minimum anchor bid, lakh
         self.no_anchor: Citation | None = None
         self.no_issue_rating: Citation | None = None
+        self.no_peers: Citation | None = None
 
     def scan(self, doc, page, text: str) -> None:
         if doc.doc_type not in OFFER_DOC_TYPES or not text:
@@ -106,6 +113,17 @@ class ApplicabilityScanner:
         if self.no_issue_rating is None and (m := re.search(
                 r"there is no requirement to obtain (?:a |any )?credit rating for the (?:Issue|Offer)", t, re.I)):
             self.no_issue_rating = cite(m, "no requirement to obtain")
+        if self.no_issue_rating is None and (m := re.search(
+                r"offer for sale of Equity Shares, (?:a )?(credit rating is not required) for the (?:Issue|Offer)\b", t, re.I)):
+            self.no_issue_rating = cite(m, m[1])
+        if self.no_peers is None and (m := re.search(
+                r"(there are no listed (?:companies|peers|entities))(?P<where>(?: (?:in|and|or|globally|India|and/or|or/and|anywhere|the|world|outside)){0,8}),? "
+                r"(?:that|which) (?:are )?engaged? in (?:a |the |any )?(?:similar business|business(?:es)? (?:that is |which is )?similar) (?:to|as) "
+                r"(?:that of )?(?:our Company|us|ours)"
+                # The sentence has to end here or draw its conclusion. "... and have a comparable scale" is a narrower statement.
+                r"(?=\.(?! (?:However|But|Except|Although|Nevertheless|That said)\b)|(?:,|;)?(?: and)?,? (?:accordingly|therefore|hence|consequently)\b"
+                r"(?![^.]*\b(?:size|scale|however|except|although|other than|but)\b)[^.]*\.)", t, re.I)):
+            self.no_peers = cite(m, m[1])
 
     def decide(self, resolved: dict[str, object]) -> dict[str, NotApplicableBasis]:
         """`resolved` maps field name -> selected CandidateObservation of every resolved field."""
@@ -141,6 +159,22 @@ class ApplicabilityScanner:
             if basis:
                 for f in ANCHOR_FIELDS:
                     out[f] = basis
+
+        if self.no_peers and not any(f in resolved for f in PEER_FIELDS):
+            for f in PEER_FIELDS:
+                out[f] = NotApplicableBasis(
+                    "Offer document states that no listed company does a similar business, so it gives no peer comparison.", self.no_peers)
+
+        flag = resolved.get("pure_ofs_na_flag")
+        if (flag is not None and getattr(flag, "doc_type", None) in OFFER_DOC_TYPES
+                and re.fullmatch(r"\s*(?:not applicable|nil|na)\s*", str(getattr(flag, "raw_value", "")), re.I)):
+            c = Citation(flag.doc_id, flag.doc_name, flag.page_id, flag.pdf_page_index, flag.printed_page_label,
+                         flag.verbatim_quote, flag.raw_value)
+            for f in PROCEEDS_FIELDS:
+                if f not in resolved:
+                    out[f] = NotApplicableBasis(
+                        "Offer document gives the offer as an offer for sale only. The company receives no money, "
+                        "so there is no use of proceeds to plan.", c)
 
         if self.no_issue_rating and not any(f in resolved for f in ISSUE_RATING_FIELDS):
             for f in ISSUE_RATING_FIELDS:

@@ -161,7 +161,7 @@ def build_number_lock_registry(
                 disp = "[CONFLICT — REQUIRES OVERRIDE]"
                 badge = "CONFLICT"
                 cit = f"[Unresolved conflict involving {doc.file_name if doc else 'multiple docs'}]"
-            elif ev.is_held and (ev.dec_val is not None or ev.field_name.startswith("credit_rating")):
+            elif ev.is_held and (ev.indicative or ev.dec_val is not None or ev.field_name.startswith("credit_rating")):
                 disp = "[UNCONFIRMED — REQUIRES REVIEW]"
                 badge = "NEEDS_REVIEW"
                 cit = f"[Printed {ev.value_text}: {doc.file_name if doc else 'Local Source'}, PDF p.{orig.pdf_page_index if orig else 'N/A'}; not used until a reviewer confirms it]"

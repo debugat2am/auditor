@@ -182,6 +182,7 @@ class Cell:
 class Line:
     y: float
     cells: list[Cell]
+    joined: bool = False  # put together from two half rows
 
     @property
     def text(self) -> str:
@@ -239,6 +240,36 @@ def lines_from_pdf_page(pdf_page: Any, gap_pt: float = 6.0, y_tol: float = 2.5) 
             else:
                 cells.append(Cell(x0, x1, txt))
         out.append(Line(y=y, cells=cells))
+    return _join_half_rows(out)
+
+
+# What may stand beside a label at another height: its last word, "(%)" and footnote marks. Any other words name a second row.
+_LABEL_END = re.compile(r"(?:ratio|margin|worth|days|times)?\s*(?:\((?:%|x|\d{1,2}|[a-z])\)\s*)*[*#^]*", re.I)
+
+
+def _one_label(a: list[Cell], b: list[Cell]) -> bool:
+    words = [[c for c in cells if not is_num_cell(c.text) or re.fullmatch(r"\(\d{1,2}\)", c.text.strip()) and c is cells[0]] for cells in (a, b)]
+    if not words[0] or not words[1]:
+        return True
+    first, second = sorted(words, key=lambda cells: cells[0].x0)
+    gap, end = second[0].x0 - first[0].x1, second[0].text.strip()
+    return len(first) == len(second) == 1 and gap >= 0 and bool(_LABEL_END.fullmatch(end)) and (gap <= 12 or not re.search(r"[A-Za-z]{2}", end))
+
+
+def _join_half_rows(lines: list[Line], max_gap: float = 3.5) -> list[Line]:
+    """One printed row whose label and figures sit a few points apart in height is one row.
+
+    Two lines of text can never be this close, so they are joined only when both hold something, at least one figure is
+    among them, and no part of one stands over a part of the other.
+    """
+    out: list[Line] = []
+    for ln in lines:
+        above = out[-1] if out else None
+        if (above and 0 < ln.y - above.y <= max_gap and any(is_num_cell(c.text) for c in [*above.cells, *ln.cells])
+                and all(a.x1 <= b.x0 or b.x1 <= a.x0 for a in above.cells for b in ln.cells) and _one_label(above.cells, ln.cells)):
+            out[-1] = Line(y=above.y, cells=sorted([*above.cells, *ln.cells], key=lambda c: c.x0), joined=True)
+        else:
+            out.append(ln)
     return out
 
 
@@ -311,7 +342,7 @@ FIN_LABEL_MAP: list[tuple[str, str, re.Pattern[str], re.Pattern[str] | None]] = 
     ("roce_pct", "percent", re.compile(r"^(?:roce|return\s+on\s+capital\s+employed)\b", re.I), None),
     ("debt_to_equity", "ratio", re.compile(r"^(?:total\s+)?debt[\s/-]*(?:to[\s/-]*)?equity", re.I), None),
     ("nav_per_share", "inr", re.compile(r"^(?:net\s+asset\s+value|nav)\b", re.I), None),
-    ("working_capital_days", "days", re.compile(r"^(?:net\s+)?working\s+capital\s+days", re.I), None),
+    ("working_capital_days", "days", re.compile(r"^(?:net\s+)?working\s+capital\s+(?:days|cycle\s*\(?(?:in\s+)?days)", re.I), None),
     ("asset_turnover", "ratio", re.compile(r"^asset\s+turnover", re.I), None),
 ]
 
@@ -349,6 +380,7 @@ class ParsedCellValue:
     primary: bool = False   # read from the restated statement itself
     scope_note: str = ""    # caption that leaves the owner of the figures uncertain
     basis_note: str = ""    # the source note under the table, when only that states the basis
+    joined: bool = False    # the row was put together from two half rows
 
 
 @dataclass
@@ -717,6 +749,21 @@ def _source_note(lines: list[Line], end: float) -> tuple[str, str] | None:
     return ("CONSOLIDATED" if m[1].lower() == "consolidated" else "STANDALONE", note) if len(named) == 1 else None
 
 
+def _without_footnote_marks(rows: list[tuple[int, str, list[Cell]]]) -> list[tuple[int, str, list[Cell]]]:
+    """"ROCE (%) (10)  7.02%  21.02%": the mark after the label is not a figure.
+
+    It is dropped only when it makes its row one cell longer than every row without such a cell, and stands left of all
+    their columns. A loss of ten printed "(10)" is in a column, so it stays.
+    """
+    marked = [bool(re.fullmatch(r"\(\d{1,2}\)", nums[0].text.strip())) for _i, _l, nums in rows]
+    plain = [nums for (_i, _l, nums), m in zip(rows, marked) if not m]
+    if not any(marked) or len(plain) < 2:
+        return rows
+    width, left = max(len(n) for n in plain), min(n[0].x0 for n in plain)
+    return [(i, label, nums[1:]) if m and len(nums) == width + 1 and nums[0].x1 < left else (i, label, nums)
+            for (i, label, nums), m in zip(rows, marked)]
+
+
 def _undated_heading(line: Line, left: float) -> bool:
     """Column headings without a period: another table starts, and the dates above do not reach into it."""
     cells = [c for c in line.cells if c.xc >= left]
@@ -761,6 +808,7 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
         if not rows or scope == OTHER:
             continue
         scope_note = caption if scope == UNCERTAIN else ""
+        rows = _without_footnote_marks(rows)
         # 2) column anchors from the widest numeric row
         anchor_row = max(rows, key=lambda r: len(r[2]))[2]
         # header cells -> anchors. Left-aligned years over right-aligned figures can sit nearer to the previous column,
@@ -870,15 +918,15 @@ def parse_financial_tables(lines: list[Line], page_text: str = "", default_unit:
                         continue  # never guess scale: caller will raise the unit as missing
                     code, mult = unit
                     norm = (dec * mult).quantize(Decimal("0.0001"))
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), code, str(norm), "INR_CRORE", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), code, str(norm), "INR_CRORE", quote, label, title, lines[idx].y, primary, scope_note, basis_note, lines[idx].joined))
                 elif kind == "shares":
                     if dec > 0 and dec == dec.to_integral_value():
-                        out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "SHARES", str(dec), "SHARES", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
+                        out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "SHARES", str(dec), "SHARES", quote, label, title, lines[idx].y, primary, scope_note, basis_note, lines[idx].joined))
                 elif kind == "inr":
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "INR", str(dec), "INR", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), "INR", str(dec), "INR", quote, label, title, lines[idx].y, primary, scope_note, basis_note, lines[idx].joined))
                 elif kind == "percent":
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip().rstrip("%"), "PERCENT", str(dec), "PERCENT", quote, label, title, lines[idx].y, primary, scope_note, basis_note))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip().rstrip("%"), "PERCENT", str(dec), "PERCENT", quote, label, title, lines[idx].y, primary, scope_note, basis_note, lines[idx].joined))
                 else:
                     unit_name = "DAYS" if kind == "days" else "RATIO"
-                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), unit_name, str(dec), unit_name, quote, label, title, lines[idx].y, primary, scope_note, basis_note))
+                    out.append(ParsedCellValue(fname, kind, period, basis, n.text.strip(), unit_name, str(dec), unit_name, quote, label, title, lines[idx].y, primary, scope_note, basis_note, lines[idx].joined))
     return out

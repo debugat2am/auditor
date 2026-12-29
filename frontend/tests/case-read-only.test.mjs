@@ -336,3 +336,51 @@ test("the financial history shows each year's basis, gaps as words and the sourc
   const same = render(FinancialHistoryCard, { history: { ...history, basis: ["Consolidated", "Consolidated", "Consolidated"] } });
   assert.doesNotMatch(same, /pill-warn/);
 });
+
+test("timings distinguish elapsed machine work, estimates and slower reviews", async () => {
+  const { EffortCard } = await vite.ssrLoadModule("/src/components/JudgingEvidence.tsx");
+  const draw = (time_saved, automated = {}) => render(EffortCard, {
+    dealId: "case", readOnly: true, onUpdated() {},
+    ledger: { reviewer: { actions: 3, automated_events_excluded: 8 }, automated: {
+      measured_runs: 1, extraction_runs: 1, total_seconds: "17.4", ...automated,
+    }, time_saved },
+  });
+  const slower = draw({ available: true, pct_saved: "-50.0", evidence_grade: "TIMED" });
+  assert.match(slower, /50% more time/);
+  assert.doesNotMatch(slower, /less time|undefined/);
+  assert.match(draw({ available: true, pct_saved: "0.0", evidence_grade: "TIMED" }), /No change/);
+  const noPair = draw({ available: false, reason: "Tasks differ." }, {
+    reading: { documents: 2, measured: 2, seconds: 91, pages: 400, ocr_pages: 3 },
+    reports: { exports: 2, measured: 1, seconds: 3.45 },
+  });
+  for (const label of ["Tasks differ.", "400 pages (3 OCR)", "1/2 exports timed", "91.0 s", "No time-saved claim"]) {
+    assert.ok(noPair.includes(label), label);
+  }
+});
+
+test("the bid form does not turn an unconfirmed, disputed or malformed cap into a proposed price", async () => {
+  const { confirmedCap } = await vite.ssrLoadModule("/src/components/ScenariosView.tsx");
+  const cap = { field_name: "price_band_cap", raw_value: "INR 1,120", norm_dec: "1120", val_status: "EXTRACTED" };
+  assert.equal(confirmedCap([cap]), "1120");
+  for (const val_status of ["NEEDS_REVIEW", "CONFLICTING", "MISSING_CRITICAL", "OVERRIDDEN"]) {
+    assert.equal(confirmedCap([{ ...cap, val_status }]), "");
+  }
+  assert.equal(confirmedCap([{ ...cap, val_status: "OVERRIDDEN", override_value: "1100" }]), "1100");
+  assert.equal(confirmedCap([{ ...cap, norm_dec: "-10" }]), "");
+  assert.equal(confirmedCap([cap, cap]), "");
+});
+
+test("review queue puts critical problems first and excludes inapplicable fields", async () => {
+  const { ReviewQueue } = await vite.ssrLoadModule("/src/components/JudgingEvidence.tsx");
+  const { InspectField } = await vite.ssrLoadModule("/src/components/EvidenceLink.tsx");
+  const gaps = [
+    { field: "peer_pe_ratio", state: "NOT_APPLICABLE", severity: "HIGH" },
+    { field: "ordinary_item", state: "MISSING", severity: "LOW" },
+    { field: "lot_size_shares", state: "PROVISIONAL", severity: "CRITICAL" },
+  ];
+  const fields = [{ field_name: "lot_size_shares", val_status: "NEEDS_REVIEW", field_id: "review-me" }];
+  const html = renderToStaticMarkup(createElement(InspectField.Provider, {value: () => {}}, createElement(ReviewQueue, {fields, gaps})));
+  assert.doesNotMatch(html, /peer_pe_ratio/);
+  assert.ok(html.indexOf("lot_size_shares") < html.indexOf("ordinary_item"));
+  assert.equal(html.match(/Inspect evidence/g)?.length, 1);
+});

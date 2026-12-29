@@ -7,7 +7,18 @@ import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckCircle2, GitBranch } from "lucide-react";
 import { apiClient } from "../api/client";
-import type { Phase3EvaluationSummary } from "../types/auditor";
+import type { ExtractedFieldView, Phase3EvaluationSummary } from "../types/auditor";
+
+/** A provisional or disputed price is not a bid assumption. Keep the analyst in control. */
+export function confirmedCap(fields: ExtractedFieldView[]): string {
+  const caps = fields.filter(f => f.field_name === "price_band_cap");
+  if (caps.length !== 1) return "";
+  const cap = caps[0];
+  const value = cap.val_status === "OVERRIDDEN" ? cap.override_value
+    : cap.val_status === "EXTRACTED" ? cap.norm_dec : null;
+  const amount = value?.trim() ?? "";
+  return /^\d+(?:\.\d+)?$/.test(amount) && Number.isFinite(Number(amount)) && Number(amount) > 0 ? amount : "";
+}
 
 interface ScenariosViewProps {
   readOnly: boolean;
@@ -39,7 +50,7 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
 
   // Prefill the bid price with the cap once it is known, unless the analyst already typed one.
   useEffect(() => {
-    if (!priceTouched.current && defaultPrice) setAssumedPrice(defaultPrice);
+    if (!priceTouched.current) setAssumedPrice(defaultPrice);
   }, [defaultPrice]);
 
   const scenarios = summary?.scenarios ?? [];
@@ -145,7 +156,8 @@ export function ScenariosView({ readOnly, dealId, summary, defaultAuthor = "anal
                     onChange={(e) => { priceTouched.current = true; setAssumedPrice(e.target.value); }}
                     required
                   />
-                  {defaultPrice && <span className="subtle-id">Price-band cap: INR {defaultPrice}</span>}
+                  {defaultPrice ? <span className="subtle-id">Price-band cap: INR {defaultPrice}</span>
+                    : <span className="stat-detail">No confirmed cap. Enter a scenario assumption or verify the price in Extraction.</span>}
                 </div>
 
                 <div className="form-field">

@@ -5,7 +5,8 @@ import { formatIst } from "../lib/format";
 import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import { StatusPill } from "./StatusPill";
-import type { EffortLedger, ExtractionCoverage, TraceabilityAudit, Walkthrough, WalkthroughStep } from "../types/auditor";
+import { EvidenceLink } from "./EvidenceLink";
+import type { ExtractedFieldView, EffortLedger, ExtractionCoverage, TraceabilityAudit, Walkthrough, WalkthroughStep } from "../types/auditor";
 
 const STAGES: Array<{ title: string; kinds: WalkthroughStep["kind"][]; tone: string; hint?: string }> = [
   { title: "Sources disagree", kinds: ["CONFLICT_DETECTED"], tone: "alert", hint: "no conflicting sources were found" },
@@ -61,8 +62,50 @@ const STATE_LABEL: Record<string, string> = {
   NOT_APPLICABLE: "Not applicable",
 };
 
+export function ReviewQueue({ gaps, fields }: { gaps: ExtractionCoverage["gaps"]; fields: ExtractedFieldView[] }) {
+  const pending = gaps.filter(g => g.state !== "NOT_APPLICABLE")
+    .sort((a, b) => Number(b.severity === "CRITICAL") - Number(a.severity === "CRITICAL"));
+  const excluded = gaps.length - pending.length;
+  const actions: Record<string, string> = {
+    MISSING: "Supply a source",
+    UNCITED: "Check the citation",
+    CONFLICT: "Compare the sources",
+    PROVISIONAL: "Verify against a primary source",
+  };
+  return (
+    <>
+      {excluded > 0 && <p className="stat-detail">{excluded} inapplicable fields excluded from this queue.</p>}
+      {pending.length > 0 && <div className="table-wrap" style={{ marginTop: 10 }}>
+        <table>
+          <thead>
+            <tr><th>Field</th><th>Priority</th><th>State</th><th>Next step</th></tr>
+          </thead>
+          <tbody>
+            {pending.map(g => {
+              const target = fields.find(f => f.field_name === g.field && (
+                g.state === "CONFLICT" ? f.val_status === "CONFLICTING" :
+                g.state === "PROVISIONAL" ? f.val_status === "NEEDS_REVIEW" :
+                g.state === "MISSING" ? f.val_status.startsWith("MISSING_") :
+                !!f.raw_value && (!f.pdf_page_index || !f.verbatim_quote)
+              ));
+              return (
+                <tr key={g.field}>
+                  <td title={g.field}>{fieldLabel(g.field)}<div className="stat-detail">{humanLabel(g.domain)}</div></td>
+                  <td><StatusPill code={g.severity} /></td>
+                  <td>{STATE_LABEL[g.state] ?? g.state}</td>
+                  <td>{actions[g.state]} <EvidenceLink id={target?.field_id} /></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>}
+    </>
+  );
+}
+
 /** Evidence for the judging criteria, computed from recorded data only. */
-export function JudgingEvidence({ dealId, readOnly, refreshKey }: { dealId: string; readOnly: boolean; refreshKey: unknown }) {
+export function JudgingEvidence({ fields, dealId, readOnly, refreshKey }: { fields: ExtractedFieldView[]; dealId: string; readOnly: boolean; refreshKey: unknown }) {
   const [walk, setWalk] = useState<Walkthrough | null>(null);
   const [cov, setCov] = useState<ExtractionCoverage | null>(null);
   const [ledger, setLedger] = useState<EffortLedger | null>(null);
@@ -138,27 +181,9 @@ export function JudgingEvidence({ dealId, readOnly, refreshKey }: { dealId: stri
         </div>
         <div className="stat-detail">{cov.accuracy.reason}</div>
         <button type="button" className="btn" style={{ marginTop: 10 }} onClick={() => setShowGaps((v) => !v)} aria-expanded={showGaps}>
-          {showGaps ? "Hide" : "Show"} all {cov.gaps.length} gaps
+          {showGaps ? "Hide" : "Show"} review queue ({cov.gaps.length - cov.counts.NOT_APPLICABLE})
         </button>
-        {showGaps && (
-          <div className="table-wrap" style={{ marginTop: 10 }}>
-            <table>
-              <thead>
-                <tr><th>Field</th><th>Domain</th><th>Severity</th><th>State</th></tr>
-              </thead>
-              <tbody>
-                {cov.gaps.map((g) => (
-                  <tr key={g.field}>
-                    <td title={g.field}>{fieldLabel(g.field)}</td>
-                    <td>{humanLabel(g.domain)}</td>
-                    <td><StatusPill code={g.severity} /></td>
-                    <td>{STATE_LABEL[g.state] ?? g.state}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {showGaps && <ReviewQueue gaps={cov.gaps} fields={fields} />}
       </div>
 
       <div className="card">
@@ -206,7 +231,12 @@ function timingText(t: EffortLedger["manual_baseline"]): string {
   return `${t.method === "STOPWATCH_TIMED" ? "Stopwatch-timed" : "Self-reported estimate"} by ${t.measured_by}: ${t.scope}`;
 }
 
-function EffortCard({
+function runtime(seconds: number | string | null | undefined): string {
+  if (seconds == null) return "—";
+  return Number(seconds) < 0.1 ? "<0.1 s" : `${Number(seconds).toFixed(1)} s`;
+}
+
+export function EffortCard({
   dealId,
   readOnly,
   ledger,
@@ -226,6 +256,9 @@ function EffortCard({
   const [notes, setNotes] = useState("");
   const [status, setStatus] = useState<InlineState>(IDLE);
   const ts = ledger.time_saved;
+  const { reading, reports, measured_runs, extraction_runs, total_seconds } = ledger.automated;
+  const delta = ts.available ? Number(ts.pct_saved) : 0;
+  const difference = delta === 0 ? "No change" : `${Math.abs(delta)}% ${delta > 0 ? "less" : "more"} time`;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -245,7 +278,7 @@ function EffortCard({
       <div className="card-header">
         <h2 className="card-title">Time and effort ledger</h2>
         {ts.available ? (
-          <StatusPill code={ts.evidence_grade === "TIMED" ? "PASS" : "PENDING"} label={`${ts.pct_saved}% less time · ${ts.evidence_grade === "TIMED" ? "timed" : "estimate"}`} />
+          <StatusPill code={ts.evidence_grade === "TIMED" && delta > 0 ? "PASS" : "PENDING"} label={`${difference} · ${ts.evidence_grade === "TIMED" ? "timed" : "estimate"}`} />
         ) : (
           <StatusPill code="PENDING" label="No time-saved claim" />
         )}
@@ -260,14 +293,29 @@ function EffortCard({
           <div className="stat-detail">With AUditor · {timingText(ledger.tool_timing)}</div>
         </div>
         <div>
-          <div className="stat-value tabular">{ledger.automated.total_seconds ?? "—"} s</div>
-          <div className="stat-detail">
-            Measured extraction runtime ({ledger.automated.measured_runs} run). {ledger.reviewer.actions} reviewer action(s) recorded;{" "}
-            {ledger.reviewer.automated_events_excluded} automated event(s) excluded.
-          </div>
+          <div className="stat-value tabular">{ledger.reviewer.actions}</div>
+          <div className="stat-detail">Recorded reviewer actions · {ledger.reviewer.automated_events_excluded} automated events excluded</div>
         </div>
       </div>
-      <div className="stat-detail" style={{ marginBottom: 12 }}>{ts.available ? ts.basis : ts.reason}</div>
+      <div className="stat-detail" style={{ marginBottom: 16 }}>{ts.available ? ts.basis : ts.reason}</div>
+      <h3 className="card-title">Machine time across this case</h3>
+      <div className="grid-3" style={{ margin: "10px 0" }}>
+        <div>
+          <div className="stat-value tabular">{runtime(reading?.seconds)}</div>
+          <div className="stat-detail">Document reading{reading && ` · ${reading.measured}/${reading.documents} files timed · ${reading.pages} pages (${reading.ocr_pages} OCR)`}</div>
+        </div>
+        <div>
+          <div className="stat-value tabular">{runtime(total_seconds)}</div>
+          <div className="stat-detail">Extraction · {measured_runs}/{extraction_runs} runs timed</div>
+        </div>
+        <div>
+          <div className="stat-value tabular">{runtime(reports?.seconds)}</div>
+          <div className="stat-detail">Workbook, note and exceptions{reports && ` · ${reports.measured}/${reports.exports} exports timed`}</div>
+        </div>
+      </div>
+      <div className="stat-detail" style={{ marginBottom: 16 }}>
+        Includes repeats. Excludes upload transfer, final audit files and human review. A dash means no recorded time.
+      </div>
 
       <form onSubmit={submit} className="form-grid" aria-label="Record a timing">
         <div className="form-field">

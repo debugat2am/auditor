@@ -29,7 +29,7 @@ import { ChangesPanel } from "../components/ChangesPanel";
 import { PolicyReviewView } from "../components/PolicyReviewView";
 import { ReviewAuditView } from "../components/ReviewAuditView";
 import { JudgingEvidence } from "../components/JudgingEvidence";
-import { ScenariosView } from "../components/ScenariosView";
+import { confirmedCap, ScenariosView } from "../components/ScenariosView";
 import type {
   AuditEventSummary,
   CaseDetail,
@@ -153,7 +153,7 @@ export function CaseDetailView({
   const [ovReason, setOvReason] = useState("");
   const [ovPeriod, setOvPeriod] = useState("");
   const [ovBasis, setOvBasis] = useState("");
-  const [acceptReason, setAcceptReason] = useState("Verified extracted value and quote against cropped source evidence.");
+  const [acceptReason, setAcceptReason] = useState("");
 
   const [domainFilter, setDomainFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -374,9 +374,10 @@ export function CaseDetailView({
     setOvUnit(unit === "INR_MILLION_OR_CRORE" ? "" : unit);
     setOvPeriod("");
     setOvBasis(f.override_basis ?? "");
-    setOvSrc(f.doc_name ? `${f.doc_type}:${f.doc_name} (p.${f.pdf_page_index ?? 1})` : "REVIEWER_MANUAL_OVERRIDE");
+    setOvSrc(f.val_status === "NEEDS_REVIEW" ? "" : f.doc_name ? `${f.doc_type}:${f.doc_name} (p.${f.pdf_page_index ?? 1})` : "REVIEWER_MANUAL_OVERRIDE");
     setOvReason("");
     setOvStatus(IDLE);
+    setAcceptReason("");
     setAcceptStatus(IDLE);
   };
 
@@ -405,6 +406,10 @@ export function CaseDetailView({
       setOvStatus({ kind: "error", text: reviewBlock });
       return;
     }
+    if (selectedField.val_status === "NEEDS_REVIEW" && ovSrc.trim().length < 3) {
+      setOvStatus({ kind: "error", text: "Record the source you checked, including its page or reference." });
+      return;
+    }
     setOvStatus({ kind: "busy", text: "Saving override and recalculating metrics and policy checks…" });
     try {
       await apiClient.submitFieldOverride(detail.deal_id, {
@@ -414,7 +419,7 @@ export function CaseDetailView({
         period: ovPeriod.trim().toUpperCase() || undefined,
         // Sent only when the reviewer changes it, so an earlier statement keeps its author.
         acct_basis: ovBasis === (selectedField.override_basis ?? "") ? undefined : ovBasis || "NOT_STATED",
-        selected_src: ovSrc,
+        selected_src: ovSrc.trim(),
         reason: ovReason.trim(),
       });
       setOvStatus({ kind: "ok", text: `Override saved for ${fieldLabel(selectedField.field_name)}. Original value and citation kept; metrics and policy checks recalculated.` });
@@ -440,7 +445,7 @@ export function CaseDetailView({
     try {
       await apiClient.resolveException(detail.deal_id, openExc.exception_id, {
         resolution_status: "RESOLVED",
-        reason: acceptReason.trim() || "Verified source quote and PNG crop evidence.",
+        reason: acceptReason.trim(),
       });
       setAcceptStatus({ kind: "ok", text: "Evidence verified and the exception is resolved." });
       await loadWorkspaceData();
@@ -511,13 +516,14 @@ export function CaseDetailView({
   const openCritical = exceptions.filter((e) => e.resolution_status === "OPEN" && e.severity === "CRITICAL");
   // A case with no documents has nothing to evaluate: never show a policy verdict for it.
   const gateCode = docs.length === 0 ? "PENDING_INTAKE" : (phase3Summary?.overall_clearance_status ?? detail.policy_gate_status);
-  const criticalIds = [...new Set(openCritical.filter(e => e.linked_entity_type === "FIELD")
-    .map(e => e.linked_entity_id).filter(id => fields.some(f => f.field_id === id)))];
+  const needsConfirmation = fields.filter(f => f.is_mandatory && f.missing_severity === "CRITICAL" && f.val_status === "NEEDS_REVIEW");
+  const criticalIds = [...new Set([
+    ...openCritical.filter(e => e.linked_entity_type === "FIELD")
+      .map(e => e.linked_entity_id).filter(id => fields.some(f => f.field_id === id)),
+    ...needsConfirmation.map(f => f.field_id),
+  ])];
   const position = selectedField ? criticalIds.indexOf(selectedField.field_id) : -1;
-  const priceBandCap = (() => {
-    const f = fields.find((x) => x.field_name === "price_band_cap" && (x.override_value ?? x.raw_value));
-    return f ? (f.override_value ?? f.raw_value ?? "").replace(/[^0-9.]/g, "") : "";
-  })();
+  const priceBandCap = confirmedCap(fields);
   const tests = phase3Summary?.compliance_tests ?? [];
   const policyState: "done" | "blocked" | "review" | "pending" =
     tests.length === 0
@@ -527,7 +533,7 @@ export function CaseDetailView({
         : tests.some((t) => t.status_4state === "MANUAL_REVIEW" || t.status_4state === "CONDITIONAL")
           ? "review"
           : "done";
-  const heroBlocked = openCritical.length > 0 || policyState === "blocked";
+  const heroBlocked = openCritical.length > 0 || needsConfirmation.length > 0 || policyState === "blocked";
   const nextAction: { text: string; cta: string; tab: CaseTab } =
     docs.length === 0
       ? { text: "Upload the public filing documents to start extraction.", cta: "Upload documents", tab: "vault" }
@@ -535,6 +541,8 @@ export function CaseDetailView({
         ? { text: "Run extraction to populate the field catalog with cited evidence.", cta: "Run extraction", tab: "extraction" }
         : openCritical.length > 0
           ? { text: `Review ${openCritical.length} open critical item(s). Missing facts need supporting evidence.`, cta: "Review critical items", tab: criticalIds.length ? "extraction" : "audit" }
+          : needsConfirmation.length > 0
+            ? { text: "Verify provisional critical inputs against a primary source.", cta: "Inspect provisional inputs", tab: "extraction" }
           : policyState === "blocked"
             ? { text: "A policy check failed. Review the failing rule and its headroom.", cta: "Open policy checks", tab: "policy" }
             : policyState === "review"
@@ -684,7 +692,7 @@ export function CaseDetailView({
                 {
                   tab: "extraction" as CaseTab,
                   step: "Step 03 · Extraction & Evidence",
-                  state: fields.length === 0 ? "pending" : openCritical.length > 0 ? "blocked" : "done",
+                  state: fields.length === 0 ? "pending" : criticalIds.length > 0 || openCritical.length > 0 ? "blocked" : "done",
                   statusText: fields.length > 0 ? `${coverage?.populated_catalog_fields ?? 0} fields filled · ${plural(exceptions.filter((e) => e.category === "CONFLICTING_SOURCE_VALUES" && e.resolution_status === "OPEN").length, "conflict")}` : "Run extraction",
                 },
                 {
@@ -1466,7 +1474,7 @@ export function CaseDetailView({
                     />
                   )}
 
-                  {selectedOpenException && selectedField.val_status !== "CONFLICTING" && (
+                  {selectedOpenException && !["CONFLICTING", "NEEDS_REVIEW"].includes(selectedField.val_status) && (
                     <div className="subpanel">
                       <div className="form-label" style={{ marginBottom: 6 }}>
                         Confirm this evidence ({humanLabel(selectedOpenException.category)})
@@ -1483,7 +1491,7 @@ export function CaseDetailView({
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={readOnly || acceptStatus.kind === "busy"}
+                        disabled={readOnly || acceptReason.trim().length < 3 || acceptStatus.kind === "busy"}
                         title={reviewBlock ?? undefined}
                         onClick={() => void handleAcceptInspectedEvidence()}
                       >
@@ -1499,6 +1507,8 @@ export function CaseDetailView({
                       <div className="form-label" style={{ marginBottom: 6 }}>
                         {selectedField.val_status === "CONFLICTING"
                           ? "Choose the correct source value"
+                          : selectedField.val_status === "NEEDS_REVIEW"
+                            ? "Verify the provisional value against a primary source"
                           : selectedField.raw_value
                             ? "Correct this value (override)"
                             : "Enter the value from a source document"}
@@ -1506,7 +1516,7 @@ export function CaseDetailView({
                       {exceptions
                         .filter(
                           (ex) =>
-                            ex.linked_entity_id === selectedField.field_id &&
+                            selectedField.val_status === "CONFLICTING" && ex.linked_entity_id === selectedField.field_id &&
                             ex.conflict_candidates.length > 0
                         )
                         .map((ex) => (
@@ -1520,9 +1530,7 @@ export function CaseDetailView({
                                   setOvValue(String(cand.raw_value ?? ""));
                                   setOvUnit(String(cand.raw_unit ?? selectedField.raw_unit ?? ""));
                                   setOvSrc(`${String(cand.doc_type)}:${String(cand.doc_name)} (p.${String(cand.pdf_page_index)})`);
-                                  setOvReason(
-                                    `Selected ${humanLabel(String(cand.doc_type))} value (${String(cand.raw_value)}) after checking the cropped evidence.`
-                                  );
+                                  setOvReason("");
                                 }}
                               >
                                 Use {humanLabel(String(cand.doc_type))}: {String(cand.raw_value)}
@@ -1568,10 +1576,20 @@ export function CaseDetailView({
                           </label>
                         )}
                       </div>
-                      <div className="readonly-meta">
-                        <span className="form-label">Source recorded</span>
-                        <span className="mono">{ovSrc === "REVIEWER_MANUAL_OVERRIDE" ? "Reviewer entry (no document)" : ovSrc}</span>
-                      </div>
+                      {selectedField.val_status === "NEEDS_REVIEW" ? (
+                        <label className="form-field" style={{ marginTop: 8 }}>
+                          <span className="form-label">Source checked and page or reference *</span>
+                          <input className="input" required minLength={3} maxLength={128}
+                            placeholder="e.g. revised price band notice, PDF page 2"
+                            value={ovSrc} onChange={(e) => setOvSrc(e.target.value)} />
+                          <span className="stat-detail">The audit trail keeps your reference and the original suggestion. Leave this open if you cannot verify it.</span>
+                        </label>
+                      ) : (
+                        <div className="readonly-meta">
+                          <span className="form-label">Source recorded</span>
+                          <span className="mono">{ovSrc === "REVIEWER_MANUAL_OVERRIDE" ? "Reviewer entry (no document)" : ovSrc}</span>
+                        </div>
+                      )}
                       <label className="form-field" style={{ marginTop: 8 }}>
                         <span className="form-label">Rationale *</span>
                         <input
@@ -1659,7 +1677,7 @@ export function CaseDetailView({
 
       {trail.mounted("audit") && (
         <div hidden={activeTab !== "audit"}>
-        <JudgingEvidence dealId={detail.deal_id} readOnly={readOnly} refreshKey={auditEvents.length} />
+        <JudgingEvidence fields={fields} dealId={detail.deal_id} readOnly={readOnly} refreshKey={auditEvents.length} />
         <ReviewAuditView
           readOnly={readOnly}
           dealId={detail.deal_id}

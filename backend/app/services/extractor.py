@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.services.contingent import contingent_liabilities
+from app.services.deployment import deployment
 from app.services.exposure_source import NO_SECTOR, REPEATED, SCOPED_INPUTS, UNDATED, iso_date
 from app.services.exposure_template import exposure_records
 from app.services.issuer_profile import issuer_profile
@@ -759,7 +760,7 @@ def _extract_from_financial_statements(
                 bbox_json=json.dumps(bbox_dict) if bbox_dict else None,
                 # The issuer's own "Net worth" line outranks "Total equity", which includes minority interest.
                 authority=int(not re.match(r"(?:restated\s+)?net\s+worth", pv.label.strip(), re.I)) if pv.field_name == "net_worth"
-                else 2 if re.match(r"adjusted\b", pv.label.strip(), re.I) else 3 if pv.scope_note else int(not pv.primary),
+                else 2 if pv.joined or re.match(r"adjusted\b", pv.label.strip(), re.I) else 3 if pv.scope_note else int(not pv.primary),
                 basis_noted=bool(pv.basis_note),
             )
         )
@@ -1577,6 +1578,8 @@ def run_deal_extraction(
                         "object_line_items", "object_amounts_inr", "statutory_auditor", "subsidiaries",
                         "listing_exchange", "listing_date", "allotment_date", "sector_industry",
                         "contingent_liabilities_cr", "contingent_liabilities_nature",
+                        # The capitalisation statement has its own chapter; its ratio is checked against the amounts above it.
+                        "debt_to_equity",
                         # Explicit corporate governance and legal summary headings can
                         # sit outside the inferred risk chapter in a long prospectus.
                         "governance_notes", "material_litigations",
@@ -1612,7 +1615,8 @@ def run_deal_extraction(
                                       ("Industry chapter", business_claims.industry(pdf_handle, texts)),
                                       ("Risk factors", risk_factors(pdf_handle, texts)),
                                       ("Outstanding litigation", litigation(texts)),
-                                      ("Summary of contingent liabilities", contingent_liabilities(texts))):
+                                      ("Summary of contingent liabilities", contingent_liabilities(texts)),
+                                      ("Objects of the offer", deployment(texts))):
                     if title in {"Risk factors", "Outstanding litigation", "Summary of contingent liabilities"}:
                         # These read the whole chapter, so they replace what the page-by-page patterns took from this document.
                         better = {name for _n, name, _w, _k in claims.items}
@@ -1737,7 +1741,7 @@ def run_deal_extraction(
                     if sel.review_reason
                     else f"{sel.field_name} = {sel.raw_value}: provisional. Only source is an indicative public snapshot "
                     f"({sel.doc_name}, PDF p.{sel.pdf_page_index}); confirm against the exchange's final bid details "
-                    "or a filed document."
+                    "or a filed document. No calculation uses it until a reviewer enters it."
                     if sel.doc_type in INDICATIVE_DOC_TYPES
                     else f"{sel.field_name} = {sel.raw_value}: a suggestion from a note beside the peer table on PDF p.{sel.pdf_page_index} "
                     "that does not say whose P/E it describes. It is not used in any calculation until a reviewer confirms it."

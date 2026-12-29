@@ -57,3 +57,11 @@ The bid buys 227,272 whole shares at ₹220, or ₹4.999984 Cr. The exposure cal
 | Is it ready for autonomous approvals? | The committee decides. Some SME rules require review, and the typed preparer name cannot enforce separation of duties. See [release limits](../docs/state/PROGRESS.md#finale-release-28-december-2026). |
 
 For an evaluation slide, give the build, task, eligible denominator and source of each result. Keep first-run results separate from later human rulings and development reruns. For timing, compare the same deliverable including verification and corrections. Label a one-off comparison as a pilot. Synthetic coverage, test counts and workbook agreement cannot establish extraction accuracy or time saved.
+
+## If the jury asks how the analyst works faster
+
+Open **Audit Trail** after you generate the pack. Under **Time and effort ledger**, show the files and pages read, extraction runs and report exports timed. These are cumulative stage measurements. Repeating extraction adds time. A dash means the stage has no recorded duration. These numbers exclude upload transfer and analyst review, so they cannot establish a percentage of human time saved.
+
+Then choose **Show review queue**. The highest-priority fields appear first. Select **Inspect evidence** beside a provisional value or conflict to jump to the source. Return with the browser Back button. A source reference entered by a reviewer is their attestation. The software does not authenticate the underlying document for them.
+
+The synthetic case includes a price conflict. Under **Scenarios** the price can therefore start blank. Type **220** as the scenario assumption in the walkthrough. That entry does not resolve the disputed source price.
