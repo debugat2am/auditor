@@ -27,6 +27,8 @@ from app.services.ocr_provider import RapidOCRProvider, probe_ocr_providers
 from app.services.office_bridge import probe_office_backend
 
 EXPECTED_TABLES = {
+    "annual_limit_reviews",
+    "narrative_drafts",
     "deals",
     "documents",
     "document_pages",
@@ -66,7 +68,7 @@ def _make_test_session_factory(db_path: Path):
     return eng, session_factory
 
 
-def test_sqlite_wal_and_16_tables_seeded(tmp_path: Path) -> None:
+def test_sqlite_wal_and_all_tables_seeded(tmp_path: Path) -> None:
     db_path = tmp_path / "phase1_test.db"
     eng, session_factory = _make_test_session_factory(db_path)
     try:
@@ -163,7 +165,7 @@ def test_fastapi_health_config_and_cases_roundtrip(tmp_path: Path, monkeypatch: 
             assert health_resp.status_code == 200
             h = health_resp.json()
             assert h["status"] == "ok"
-            assert h["database"]["table_count"] == 16
+            assert h["database"]["table_count"] == 18
             assert h["database"]["journal_mode"] == "wal"
             assert h["configs"]["field_catalog_count"] >= 60
             assert h["configs"]["field_catalog_reconciled"] is True

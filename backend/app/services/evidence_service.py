@@ -347,7 +347,7 @@ def traceability_audit(db: Session, deal: Deal) -> dict[str, Any]:
     """
     from app.config import settings
     from app.db.models import CalculatedMetric, DocumentPage
-    from app.services.citation_validator import verify_quote_and_value_on_page
+    from app.services.citation_validator import printed_parts, verify_quote_and_value_on_page
     from app.services.financial_engine import build_effective_field_map
 
     by_key, _ = build_effective_field_map(db, deal.deal_id)
@@ -408,7 +408,8 @@ def traceability_audit(db: Session, deal: Deal) -> dict[str, Any]:
             if text is None:
                 row.update(kind="EXTRACTED", status="FAIL", reason="Stored page text is missing on disk.")
             else:
-                chk = verify_quote_and_value_on_page(text, f.raw_value, f.verbatim_quote)
+                checks = [verify_quote_and_value_on_page(text, part, f.verbatim_quote) for part in printed_parts(f.field_name, f.raw_value)]
+                chk = next((c for c in checks if not c.passed), checks[0])
                 row.update(kind="EXTRACTED", status="PASS" if chk.passed else "FAIL", reason=chk.reason)
         status_by_field[ev.field_id] = row["status"]
         rows.append(row)

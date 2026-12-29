@@ -5,7 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import re
+import unicodedata
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +18,46 @@ from pptx import Presentation
 from PIL import Image, ImageDraw
 
 from app.config import settings
+from app.services.ocr_grid import digits_missing, grid_block, issue_list_line, rebuild_rows
 from app.services.ocr_provider import OCRProvider, get_ocr_provider
+
+
+# One piece of an Excel number format: quoted text, an escaped character, a currency, a condition or colour, padding, or a plain character.
+_FORMAT_PIECE = re.compile(r'"([^"]*)"|\\(.)|\[\$([^\]-]*)[^\]]*\]|(\[[<>=][^\]]*\])|\[[^\]]*\]|[_*].|(.)', re.S)
+
+
+def _cell_text(value: Any, number_format: str | None) -> str:
+    """A cell as the sheet shows its unit: 0.6 formatted as a percentage is "60%", and 5 shown as "5 lakh" is not a plain 5.
+
+    The unit is kept whatever it is, because only the row says whether it fits. Digit grouping leaves the number as it is.
+    """
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)) or not number_format:
+        return text
+    sections, conditional = [["", ""]], False
+    for quoted, escaped, currency, condition, plain in _FORMAT_PIECE.findall(number_format):
+        conditional = conditional or bool(condition)
+        if plain == ";":
+            sections.append(["", ""])
+        elif plain:
+            sections[-1][1] += plain
+        else:
+            sections[-1][0] += quoted + escaped + currency
+    # Sections are for positive, negative and zero values. With conditions of their own, any of them may apply.
+    at = 1 if value < 0 and len(sections) > 1 else 2 if value == 0 and len(sections) > 2 else 0
+    used = sections[:3] if conditional else [sections[at]]
+    words, codes = " ".join(w for w, _ in used), " ".join(c for _, c in used)
+    if "%" in codes:
+        return f"{(Decimal(str(value)) * 100).normalize():f}%"
+    unquoted = re.findall(r"[^\W\d_]+|\S", re.sub(r"General|E[+-]", " ", codes))
+    words = " ".join([words, *(w for w in unquoted if w.isalpha() or unicodedata.category(w[0]) == "Sc")])
+    if any(ch.isalpha() or ch == "%" or unicodedata.category(ch) == "Sc" for ch in words):
+        text += f" {' '.join(words.split())}"
+    if scaled := re.search(r"[0#?](,+)(?![0#?,])", codes):
+        text += f" (shown divided by {1000 ** len(scaled[1]):,})"
+    return text
 
 
 class CorruptedDocumentError(ValueError):
@@ -37,6 +78,8 @@ class ParsedPage:
     ocr_conf: float | None
     tables: list[list[list[str]]] = field(default_factory=list)
     ocr_lines: list[dict[str, Any]] = field(default_factory=list)
+    # The page has a text layer, but its digits are missing from it. The printed numbers are only in the picture.
+    digits_missing: bool = False
     png_bytes: bytes = b""
     page_width: float = 0.0
     page_height: float = 0.0
@@ -165,12 +208,14 @@ class DocumentParser:
                 page_num = idx + 1
                 page = fitz_doc.load_page(idx)
                 digital_text = (page.get_text("text") or "").strip()
+                lost_digits = len(digital_text) >= self.min_digital_chars and digits_missing(digital_text)
                 tables = plumber_tables_by_page.get(page_num, [])
 
                 # Some scanned adverts carry a corrupt font layer made of control bytes.
                 digital_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", digital_text).strip()
                 is_scanned = len(digital_text) < self.min_digital_chars
-                render_dpi = self.ocr_dpi if is_scanned else self.digital_dpi
+                read_image = is_scanned or lost_digits
+                render_dpi = self.ocr_dpi if read_image and (is_scanned or allow_ocr) else self.digital_dpi
                 # Bound pixel memory for full broadsheet newspaper pages.
                 scale = min(render_dpi / 72.0, 4200 / max(page.rect.width, page.rect.height))
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
@@ -181,7 +226,7 @@ class DocumentParser:
                 ocr_text = ""
                 ocr_lines: list[dict[str, Any]] = []
 
-                if is_scanned and allow_ocr and self.ocr_provider.is_available():
+                if read_image and allow_ocr and self.ocr_provider.is_available():
                     ocr_res = self.ocr_provider.extract_text(png_bytes)
                     ocr_used = True
                     ocr_conf = ocr_res.confidence
@@ -193,6 +238,16 @@ class DocumentParser:
                     combined_text = f"{digital_text}\n{ocr_text}".strip() if digital_text else ocr_text
 
                 printed_label = detect_printed_page_label(combined_text)
+
+                if ocr_used:
+                    # Both readings stay in the text; rows rebuilt from the picture are added, clearly marked.
+                    grids = rebuild_rows(ocr_lines)
+                    if block := grid_block(grids, issue_list_line(ocr_lines)):
+                        combined_text = f"{combined_text}\n{block}".strip()
+                    if lost_digits:
+                        tables = []  # a grid whose numbers are gone would only yield blanks
+                else:
+                    grids = []
 
                 # Append flattened table lines so verbatim quotes also match stitched table cells cleanly
                 if tables:
@@ -215,8 +270,9 @@ class DocumentParser:
                         char_count=len(combined_text),
                         ocr_used=ocr_used,
                         ocr_conf=ocr_conf,
-                        tables=tables,
+                        tables=[*tables, *grids],
                         ocr_lines=ocr_lines,
+                        digits_missing=lost_digits,
                         png_bytes=png_bytes,
                         page_width=float(page.rect.width),
                         page_height=float(page.rect.height),
@@ -249,6 +305,8 @@ class DocumentParser:
             ocr_conf = ocr_res.confidence
             ocr_text = ocr_res.text
             ocr_lines = ocr_res.lines
+        grids = rebuild_rows(ocr_lines)
+        block = grid_block(grids, issue_list_line(ocr_lines))
 
         return [
             ParsedPage(
@@ -256,11 +314,11 @@ class DocumentParser:
                 printed_page_label=detect_printed_page_label(ocr_text) or "IMG-1",
                 digital_text="",
                 ocr_text=ocr_text,
-                combined_text=ocr_text,
+                combined_text=f"{ocr_text}\n{block}" if block else ocr_text,
                 char_count=len(ocr_text),
                 ocr_used=ocr_used,
                 ocr_conf=ocr_conf,
-                tables=[],
+                tables=grids,
                 ocr_lines=ocr_lines,
                 png_bytes=png_bytes,
                 page_width=float(width),
@@ -350,8 +408,8 @@ class DocumentParser:
                 ws = wb[sheet_name]
                 rows: list[list[str]] = []
                 lines: list[str] = [f"[Sheet: {sheet_name}]"]
-                for row in ws.iter_rows(values_only=True):
-                    str_row = ["" if v is None else str(v).strip() for v in row]
+                for row in ws.iter_rows():
+                    str_row = [_cell_text(cell.value, cell.number_format) for cell in row]
                     if any(str_row):
                         rows.append(str_row)
                         lines.append(" | ".join(c for c in str_row if c))

@@ -35,16 +35,16 @@ dictionary:
     operating_cash_flow: [operating_cash_flow]
     return_on_equity: [roe_ronw_pct, metric.reconciled_ronw_pct]
     diluted_eps: [diluted_eps]
-    growth: [pending.cagr]
+    growth: [metric.revenue_cagr_pct, metric.ebitda_cagr_pct, metric.pat_cagr_pct]
     contingencies: [contingent_liabilities_cr, contingent_liabilities_nature]
   valuation:
     market_cap: [metric.post_issue_mcap_floor_cr, metric.post_issue_mcap_cap_cr]
-    enterprise_value: [pending.enterprise_value_cr]
+    enterprise_value: [metric.enterprise_value_floor_cr, metric.enterprise_value_cap_cr]
     price_earnings: [metric.implied_pe_floor, metric.implied_pe_cap]
-    enterprise_multiple: [pending.ev_ebitda]
-    price_book: [pending.price_book]
-    peer_median: [pending.peer_median]
-    relative_valuation: [pending.premium_discount_pct]
+    enterprise_multiple: [metric.ev_ebitda_floor, metric.ev_ebitda_cap]
+    price_book: [metric.price_to_book_floor, metric.price_to_book_cap]
+    peer_median: [metric.peer_median_pe]
+    relative_valuation: [metric.pe_premium_floor_pct, metric.pe_premium_cap_pct]
     demand: [qib_subscription_times, nii_subscription_times, rii_subscription_times, total_subscription_times, subscription_timestamp]
     indicative_market: [indicative_gmp_snapshot]
   anchors:
@@ -55,7 +55,7 @@ dictionary:
     value: [anchor_amount_inr, pending.investor_value]
     proportion: [pending.investor_pct]
     domestic: [pending.domestic_institution_pct]
-    concentration: [pending.top_five_pct, pending.top_ten_pct]
+    concentration: [metric.anchor_top_five_pct, metric.anchor_top_ten_pct]
     schemes: [anchor_scheme_count]
   compliance:
     eligibility: [pending.instrument_eligibility]
@@ -83,11 +83,16 @@ domains:
       - { name: "issuer_legal_name", severity: "CRITICAL", unit: "TEXT" }
       - { name: "cin_number", severity: "CRITICAL", unit: "TEXT" }
       - { name: "sector_industry", severity: "CRITICAL", unit: "TEXT" }
+      - { name: "business_description", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
       - { name: "promoters_list", severity: "CRITICAL", unit: "TEXT" }
       - { name: "product_lines", severity: "CRITICAL", unit: "TEXT" }
       - { name: "registered_office", severity: "CRITICAL", unit: "TEXT" }
       - { name: "subsidiaries", severity: "NON-CRITICAL", unit: "TEXT" }
       - { name: "statutory_auditor", severity: "NON-CRITICAL", unit: "TEXT" }
+      # The issuer's own claims, quoted with their page. They feed no ratio and no policy check.
+      - { name: "issuer_strengths", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
+      - { name: "industry_statements", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
+      - { name: "industry_report_source", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
 
   offer_structure:
     target_chapter: "Cover / Terms of the Issue; Price-Band Ads & NSE"
@@ -148,6 +153,7 @@ domains:
     fields:
       - { name: "peer_company_names", severity: "CRITICAL", unit: "TEXT" }
       - { name: "peer_pe_ratio", severity: "CRITICAL", unit: "RATIO" }
+      - { name: "peer_pe_basis", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }  # basic or diluted EPS behind the printed peer P/E
       - { name: "peer_ev_ebitda", severity: "CRITICAL", unit: "RATIO" }
       - { name: "peer_ronw_pct", severity: "CRITICAL", unit: "PERCENT" }
       - { name: "post_issue_total_shares", severity: "CRITICAL", unit: "SHARES" }
@@ -169,6 +175,8 @@ domains:
   risks_governance:
     target_chapter: "Risk Factors / Litigations; Rating Rationale"
     fields:
+      # The issuer's own risk headings in printed order, quoted with their page.
+      - { name: "risk_factor_headings", severity: "NON-CRITICAL", unit: "TEXT", mandatory: false }
       - { name: "top_quantified_risks", severity: "CRITICAL", unit: "TEXT" }
       - { name: "material_litigations", severity: "CRITICAL", unit: "TEXT" }
       - { name: "statutory_regulatory_flags", severity: "CRITICAL", unit: "TEXT" }

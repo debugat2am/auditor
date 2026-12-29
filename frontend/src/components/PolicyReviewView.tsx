@@ -2,20 +2,26 @@ import { StatusPill } from "./StatusPill";
 import { LineageTable } from "./LineageTable";
 import { IDLE, InlineStatus, errorText, type InlineState } from "./InlineStatus";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
-import { ChevronDown, ChevronRight, RefreshCw, ShieldCheck } from "lucide-react";
-import { apiClient } from "../api/client";
+import { ChevronDown, ChevronRight, Download, RefreshCw, ShieldCheck } from "lucide-react";
+import { apiClient, apiUrl } from "../api/client";
 import { humanLabel } from "../lib/labels";
 import { reviewerBlockReason, useReviewer } from "../lib/useReviewer";
-import type { Phase3EvaluationSummary } from "../types/auditor";
+import type { DocumentSummary, Phase3EvaluationSummary } from "../types/auditor";
+import { AnnualLimitForm } from "./AnnualLimitForm";
+import { ExposureSourceFix } from "./ExposureSourceFix";
+import { SegmentFix } from "./SegmentFix";
 
 interface PolicyReviewViewProps {
   readOnly: boolean;
   dealId: string;
   summary: Phase3EvaluationSummary | null;
+  documents?: DocumentSummary[];
   onReloadAll: () => Promise<void>;
 }
 
-export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: PolicyReviewViewProps) {
+const BALANCE_RULES = new Set(["PC-04", "PC-05", "PC-06", "PC-08", "PC-10"]);
+
+export function PolicyReviewView({ readOnly, dealId, summary, documents = [], onReloadAll }: PolicyReviewViewProps) {
   // Strict mode is stored on the case, so exports and approvals evaluate the same way as this view.
   const [strictVerify, setStrictVerify] = useState(summary?.strict_clause_verification ?? false);
   useEffect(() => setStrictVerify(summary?.strict_clause_verification ?? false), [summary?.strict_clause_verification]);
@@ -25,12 +31,15 @@ export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: Pol
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
   const [runStatus, setRunStatus] = useState<InlineState>(IDLE);
   const [verifyStatus, setVerifyStatus] = useState<InlineState>(IDLE);
+  const [annualOpen, setAnnualOpen] = useState(false);
   const reviewer = useReviewer();
   const reviewBlock = reviewerBlockReason(reviewer, readOnly);
 
   const tests = summary?.compliance_tests ?? [];
   const preIcTests = tests.filter((t) => t.lifecycle_stage === "PRE_IC");
   const postListingTests = tests.filter((t) => t.lifecycle_stage !== "PRE_IC");
+  // These rules compare the bid with the bank's own balances, which no public filing holds.
+  const needBalances = tests.filter((t) => BALANCE_RULES.has(t.rule_id) && t.status_4state === "MANUAL_REVIEW").map((t) => t.rule_id);
   const clearance = summary?.overall_clearance_status ?? "NOT_EVALUATED";
   const blockers = summary?.clearance_blockers ?? [];
   const provisionalCount = tests.filter((t) => t.is_provisional_rule).length;
@@ -156,6 +165,35 @@ export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: Pol
         </div>
       )}
 
+      {needBalances.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Bank figures needed for {needBalances.join(", ")}</h2>
+            <a className="btn btn-sm" href={apiUrl("/api/exposure-template")} download>
+              <Download size={13} />
+              <span>Exposure template (Excel)</span>
+            </a>
+          </div>
+          <p className="stat-detail" style={{ margin: 0 }}>
+            These limits compare the bid with the bank's own balances. Fill in the rows you know, upload the file under Documents as an
+            exposure summary and run the extraction. An empty row keeps its rule in manual review. The file is never sent to an AI service.
+          </p>
+        </div>
+      )}
+
+      {summary?.segment_conflict && !readOnly && (
+        <SegmentFix dealId={dealId} conflict={summary.segment_conflict} blockReason={reviewBlock} onSaved={onReloadAll} />
+      )}
+
+      {summary?.exposure_conflict?.length && summary.evidence && !readOnly ? (
+        <ExposureSourceFix key={summary.evidence.revision} dealId={dealId} conflict={summary.exposure_conflict}
+          revision={summary.evidence.revision} blockReason={reviewBlock} onSaved={onReloadAll} />
+      ) : null}
+
+      {annualOpen && summary && !readOnly && (
+        <AnnualLimitForm dealId={dealId} summary={summary} documents={documents} blockReason={reviewBlock} onSaved={onReloadAll} />
+      )}
+
       {verifyRuleId && (
         <div className="card card-focus">
           <div className="card-header">
@@ -254,6 +292,13 @@ export function PolicyReviewView({ readOnly, dealId, summary, onReloadAll }: Pol
                               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                               <span>Inputs</span>
                             </button>
+                            {t.rule_id === "PC-09" && !readOnly && (
+                              <button type="button" className="btn btn-sm" aria-expanded={annualOpen}
+                                title={reviewBlock ?? "Record the approved limit and the amount used, with pages"}
+                                onClick={() => setAnnualOpen(!annualOpen)}>
+                                Annual evidence
+                              </button>
+                            )}
                             {t.is_provisional_rule && t.rule_id !== "PC-09" && !t.policy_clause.startsWith("vii,") && !readOnly && (
                               <button
                                 type="button"

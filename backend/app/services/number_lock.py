@@ -25,12 +25,12 @@ from app.db.models import (
     ComplianceTest,
     Deal,
     DocumentRecord,
-    ExposureSnapshot,
     ExtractedField,
     FieldOverride,
     InvestmentScenario,
 )
-from app.services.financial_engine import build_effective_field_map, format_decimal_display
+from app.services.exposure_source import governing_exposure
+from app.services.financial_engine import _pick_latest_fy_series, build_effective_field_map, format_decimal_display
 
 
 class NumberLockViolationError(ValueError):
@@ -125,9 +125,12 @@ def build_number_lock_registry(
 
     for fname, ev_list in by_name.items():
         # Primary pick prefers overridden -> extracted -> first
+        # For a full year, the figure the calculations use comes first, so that the note never shows another basis than they do.
+        used = {e.field_id for e in _pick_latest_fy_series(by_name, fname)}
         ordered = sorted(
             ev_list,
             key=lambda e: (
+                0 if e.field_id in used or not used else 1,
                 0 if e.is_overridden else (1 if e.val_status == "EXTRACTED" else 2),
                 {"CONSOLIDATED": 0, "STANDALONE": 1}.get(e.acct_basis, 2),
                 -int(e.period[2:]) if re.fullmatch(r"FY\d+", e.period) else 0,
@@ -158,6 +161,10 @@ def build_number_lock_registry(
                 disp = "[CONFLICT — REQUIRES OVERRIDE]"
                 badge = "CONFLICT"
                 cit = f"[Unresolved conflict involving {doc.file_name if doc else 'multiple docs'}]"
+            elif ev.is_held and (ev.dec_val is not None or ev.field_name.startswith("credit_rating")):
+                disp = "[UNCONFIRMED — REQUIRES REVIEW]"
+                badge = "NEEDS_REVIEW"
+                cit = f"[Printed {ev.value_text}: {doc.file_name if doc else 'Local Source'}, PDF p.{orig.pdf_page_index if orig else 'N/A'}; not used until a reviewer confirms it]"
             else:
                 if ev.dec_val is not None and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO"}:
                     disp = with_unit(format_decimal_display(ev.dec_val, ev.unit), ev.unit)
@@ -235,15 +242,7 @@ def build_number_lock_registry(
             citation=f"[{t.rule_id}: {t.policy_clause}]",
         )
 
-    exp_snap = (
-        db.execute(
-            select(ExposureSnapshot)
-            .where(ExposureSnapshot.deal_id == deal.deal_id)
-            .order_by(ExposureSnapshot.as_of_date.desc())
-        )
-        .scalars()
-        .first()
-    )
+    exp_snap = governing_exposure(db, deal)
     registry["exposure.as_of_date"] = NumberLockEntry(
         token="exposure.as_of_date",
         display_text=exp_snap.as_of_date if exp_snap else "[DATA UNAVAILABLE]",

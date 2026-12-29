@@ -24,6 +24,9 @@ class ExcelParityCheckResult(BaseModel):
     formula_error_cells: list[dict[str, str]] = Field(default_factory=list)
     parity_checks: list[dict[str, Any]] = Field(default_factory=list)
     all_parity_passed: bool
+    # Coverage of the check itself: every formula is scanned for errors, not all have a Python twin.
+    formula_cell_count: int | None = None
+    formula_cells_not_compared: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -55,6 +58,34 @@ class ExportGenerateRequest(BaseModel):
     allow_draft_with_blockers: bool = True
 
 
+class ExportReviewStatus(BaseModel):
+    """Printed on the first page of every deliverable, so a downloaded file explains itself."""
+
+    heading: str
+    reasons: list[str] = Field(default_factory=list)
+    evidence_revision: str
+    scenario_version: int | None = None
+    extracted_at: UtcDateTime | None = None
+    pending_files: list[str] = Field(default_factory=list)
+
+    def lines(self) -> list[str]:
+        read = self.extracted_at.strftime("%Y-%m-%d %H:%M UTC") if self.extracted_at else "never"
+        out = [f"Evidence revision {self.evidence_revision} · extracted {read} · bid "
+               + (f"v{self.scenario_version}" if self.scenario_version else "not created")]
+        if self.pending_files:
+            out.append(f"Figures are historical. Not yet extracted: {', '.join(self.pending_files)}.")
+        return out + self.reasons
+
+
+class ExportHistoryItem(BaseModel):
+    export_run_id: str
+    generated_at: UtcDateTime
+    heading: str
+    evidence_revision: str | None = None
+    scenario_version: int | None = None
+    note_url: str | None = None
+
+
 class ExportBundleSummary(BaseModel):
     export_run_id: str
     deal_id: str
@@ -66,6 +97,7 @@ class ExportBundleSummary(BaseModel):
     excel_parity: ExcelParityCheckResult
     docx_pdf_sync: DocxPdfSyncResult
     artifacts: list[ExportFileArtifact] = Field(default_factory=list)
+    review_status: ExportReviewStatus | None = None
     provisional_notice: str
     stale_since: UtcDateTime | None = None
     stale_reason: str | None = None

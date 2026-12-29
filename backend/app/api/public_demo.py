@@ -139,6 +139,7 @@ def redact_health_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         **payload,
         "python_version": REDACTED,
+        "code_revision": REDACTED,
         "database": database,
         "storage": storage,
         "capabilities": capabilities,

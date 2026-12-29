@@ -4,6 +4,8 @@
 
 The disclosure parser tracks numbered entries within each filing. Excel and Word retain separate entries and page citations. The offline mandatory scorer requires a review for every mandatory field and reports unsupported predictions separately.
 
+Since 26 Dec 2026, `filing_layouts.py` holds the standard offer-document readers and `ocr_grid.py` finds pages with lost digits and rebuilds table rows from OCR boxes.
+
 ## Historical snapshot
 
 13 Dec 2026 · `0de8d6d` (adds `PUBLIC_DEMO_MODE` on top of tested base `eca53eb`) · [Run and branch](PROGRESS.md)
@@ -92,7 +94,7 @@ audit_events(event_id*, deal_id→deals.deal_id, actor_id, role, action_type, ts
 calculated_metrics(calc_id*, deal_id→deals.deal_id, scenario_id→scenarios.scenario_id, metric_code, formula, formula_variant, input_lineage_json, unrounded_dec_str, rounded_display_str, unit, period, stub_flag, parity_ok, excel_cell, exc_status)
 comments(comment_id*, deal_id→deals.deal_id, user_id, target_type, target_id, comment_text, created_at)
 compliance_tests(test_id*, deal_id→deals.deal_id, rule_id→policy_rules.rule_id, scenario_id→scenarios.scenario_id, lifecycle_stage, policy_clause, threshold, actual_val, headroom, status_4state, auto_blocked_flag, is_provisional_rule, explanation, inputs_lineage_json, reviewer_note)
-deals(deal_id*, issuer_name, segment, offer_type, appraisal_as_of_date, active_ver, status, is_synthetic_demo, prepared_by, approved_by, created_at, updated_at)
+deals(deal_id*, issuer_name, segment, offer_type, appraisal_as_of_date, active_ver, status, is_synthetic_demo, prepared_by, approved_by, created_at, updated_at, policy_strict_mode, exposure_source_json)
 document_pages(page_id*, doc_id→documents.doc_id, pdf_page_index, printed_page_label, char_count, ocr_used, ocr_conf, tables_json, text_uri, png_uri)
 documents(doc_id*, deal_id→deals.deal_id, file_name, doc_type, source_tier, version_dt, source_owner, confidentiality, sha256, supersedes_doc_id→documents.doc_id, is_active, is_synthetic_doc, page_count, file_path, retrieval_ts, ingest_ts)
 exceptions(exception_id*, deal_id→deals.deal_id, category, severity, linked_entity_type, linked_entity_id, conflict_candidates_json, trigger_detail, resolution_status)

@@ -33,6 +33,11 @@ def _norm_numeric_tokens(val: str) -> list[str]:
     return tokens
 
 
+def printed_parts(field_name: str, raw_value: str | None) -> list[str]:
+    """The agency and the outlook ("CARE; Stable") stand on both sides of the grade, so each is looked for by itself."""
+    return raw_value.split("; ") if raw_value and field_name == "credit_rating_agency_outlook" else [raw_value or ""]
+
+
 def verify_quote_and_value_on_page(
     page_text: str,
     raw_value: str | None,

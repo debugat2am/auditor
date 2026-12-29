@@ -24,6 +24,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     app_name: str
     version: str
+    code_revision: str = "unknown"
     python_version: str
     database: dict[str, Any]
     configs: dict[str, Any]

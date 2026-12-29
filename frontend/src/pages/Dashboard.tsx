@@ -264,7 +264,7 @@ export function Dashboard({
         <details className="card system-panel">
           <summary className="card-title" style={{ cursor: "pointer" }}>System</summary>
           <div style={{ marginTop: 10, lineHeight: 1.7 }}>
-            DB: <span className="mono">{health.database.table_count}/16 tables · {health.database.journal_mode.toUpperCase()} · FK {health.database.foreign_keys_enabled ? "on" : "off"}</span>
+            DB: <span className="mono">{health.database.table_count} tables · {health.database.journal_mode.toUpperCase()} · FK {health.database.foreign_keys_enabled ? "on" : "off"}</span>
             {" · "}Seeded rules <span className="mono">{health.database.seeded_policy_rules}</span> · roles <span className="mono">{health.database.seeded_roles}</span>
             <br />
             Config: <span className="mono">{health.configs.field_catalog_count} fields · {health.configs.sot_matrix_routes} SOT routes · {health.configs.allocation_profiles.join(", ")}</span>

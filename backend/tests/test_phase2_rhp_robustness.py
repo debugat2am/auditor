@@ -53,6 +53,10 @@ def test_basis_detection_prefers_title() -> None:
     assert detect_basis("Restated Consolidated Statement of Profit and Loss") == "CONSOLIDATED"
     assert detect_basis("Restated Standalone Statement of Assets and Liabilities") == "STANDALONE"
     assert detect_basis("Particulars") == "NOT_APPLICABLE"
+    # A shop, a product or a price that stands alone says nothing about the accounts.
+    assert detect_basis("We operate five standalone cafés and outlets") == "NOT_APPLICABLE"
+    assert detect_basis("Stand-alone selling prices, from the restated consolidated financial statements") == "CONSOLIDATED"
+    assert detect_basis("prepared on a standalone basis") == detect_basis("Standalone Particulars") == "STANDALONE"
 
 
 def test_section_index_from_outline_and_from_headings(tmp_path: Path) -> None:

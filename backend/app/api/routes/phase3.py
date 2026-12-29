@@ -8,7 +8,7 @@ from typing import Any
 
 from decimal import Decimal
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,9 +27,11 @@ from app.db.models import (
 )
 from app.schemas.common import utc_iso
 from app.schemas.phase3 import (
+    AnnualLimitReviewCreate,
     CalculatedMetricView,
     ComplianceTestView,
     EvaluateRequest,
+    EvidenceStateView,
     ExceptionResolveRequest,
     FieldOverrideCreate,
     FieldOverrideView,
@@ -40,11 +42,20 @@ from app.schemas.phase3 import (
     ScenarioApproveRequest,
     ScenarioCreate,
     ScenarioView,
+    ExposureSourceRequest,
+    SegmentChangeRequest,
 )
-from app.services.financial_engine import compute_and_store_financial_metrics
+from app.services.exposure_source import LABELS, governing_exposure
+from app.services.exposure_template import FILE_NAME, template_bytes
+from app.services.case_integrity import bid_quantity_issue, evidence_revision, last_full_run, segment_conflict, unread_documents
+from app.services.financial_engine import build_effective_field_map, compute_and_store_financial_metrics, fiscal_window
+from app.services.financial_table import history_view
 from app.services.override_service import (
     add_review_comment,
     apply_field_override,
+    change_case_segment,
+    choose_exposure_source,
+    record_annual_limit_review,
     resolve_exception_record,
     verify_policy_rule_clause,
 )
@@ -63,6 +74,7 @@ from app.services.scenario_service import (
     approve_scenario,
     create_or_fork_scenario,
     get_latest_scenario,
+    require_current_scenario,
 )
 
 router = APIRouter(tags=["phase3-calculations-policy-review"])
@@ -185,19 +197,35 @@ def _build_summary(db: Session, deal_id: str) -> Phase3EvaluationSummary:
     )
 
     clearance, blockers = compute_clearance_summary(db, deal_id, tests)
+    deal = _get_deal_or_404(deal_id, db)
+    _, by_name = build_effective_field_map(db, deal_id)
+    exposure = governing_exposure(db, deal)
+    scenario_views = [ScenarioView.model_validate(s) for s in scenarios]
+    current_view = next((v for v in scenario_views if active_sc and v.scenario_id == active_sc.scenario_id), None)
+    if current_view is not None:
+        current_view.quantity_issue = bid_quantity_issue(active_sc, by_name)
+    years = fiscal_window(by_name)
     return Phase3EvaluationSummary(
+        financial_history=None if years[-1].startswith("FY_MISSING") else history_view(by_name, years),
         deal_id=deal_id,
-        active_scenario=ScenarioView.model_validate(active_sc) if active_sc else None,
-        scenarios=[ScenarioView.model_validate(s) for s in scenarios],
+        active_scenario=current_view,
+        scenarios=scenario_views,
         metrics=[_metric_to_view(m) for m in metrics],
         compliance_tests=[_compliance_to_view(t, rule_names) for t in tests],
         overrides=[FieldOverrideView.model_validate(o) for o in overrides],
         comments=[ReviewCommentView.model_validate(c) for c in comments],
         overall_clearance_status=clearance,
         clearance_blockers=blockers,
-        strict_clause_verification=bool(getattr(db.get(Deal, deal_id), "policy_strict_mode", False)),
+        strict_clause_verification=bool(deal.policy_strict_mode),
+        segment_conflict=segment_conflict(deal, by_name),
+        exposure_conflict=[{"label": LABELS[key], "options": options} for key, options in exposure.disputed.items()] if exposure else [],
+        evidence=EvidenceStateView(
+            revision=evidence_revision(db, deal_id),
+            extracted_at=run.run_ts if (run := last_full_run(db, deal_id)) else None,
+            pending_files=unread_documents(db, deal_id),
+        ),
         provisional_policy_notice=(
-            "Segment-specific checks require supporting evidence. PC-09 remains in manual review pending an approved annual envelope. All calculations run deterministically in Python Decimal (0 LLM calls)."
+            "Segment-specific checks require supporting evidence. PC-09 stays in manual review until a reviewer records the annual limit and usage, with page evidence, for the current bid. All calculations run deterministically in Python Decimal (0 LLM calls)."
         ),
         llm_calls_made=0,
     )
@@ -210,6 +238,13 @@ def get_phase3_summary(deal_id: str, db: Session = Depends(get_db)) -> Phase3Eva
     return _build_summary(db, deal_id)
 
 
+@router.get("/api/exposure-template")
+def exposure_template() -> Response:
+    """An empty sheet for the bank balances that the exposure limits need."""
+    return Response(template_bytes(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{FILE_NAME}"'})
+
+
 @router.post("/api/cases/{deal_id}/evaluate", response_model=Phase3EvaluationSummary)
 def evaluate_phase3(
     deal_id: str,
@@ -219,7 +254,10 @@ def evaluate_phase3(
     """Execute deterministic Python Decimal calculations and 4-state policy checks (0 LLM calls)."""
     deal = _get_deal_or_404(deal_id, db)
     req = payload or EvaluateRequest()
-    scenario = get_latest_scenario(db, deal_id, scenario_id=req.scenario_id)
+    # Checked before anything is written: an older bid must not replace the current verdicts.
+    scenario = (
+        require_current_scenario(db, deal_id, req.scenario_id) if req.scenario_id else get_latest_scenario(db, deal_id)
+    )
 
     def verdicts() -> dict[str, str]:
         db.flush()  # sessions run with autoflush off; read the rows just written, not the deleted set
@@ -317,6 +355,46 @@ def submit_field_override(
     apply_field_override(db, deal, payload.model_copy(update={"reviewer_id": reviewer, "reviewer_role": "REVIEWER"}))
     if sync_offer_type_from_fields(db, deal, actor_id=reviewer):
         db.commit()
+    return _build_summary(db, deal_id)
+
+
+@router.post("/api/cases/{deal_id}/segment", response_model=Phase3EvaluationSummary)
+def change_segment(
+    deal_id: str,
+    payload: SegmentChangeRequest,
+    reviewer: str = Depends(require_reviewer),
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Correct the case segment, which selects the Mainboard or SME rule pack."""
+    change_case_segment(db, _get_deal_or_404(deal_id, db), payload, reviewer)
+    return _build_summary(db, deal_id)
+
+
+@router.post("/api/cases/{deal_id}/exposure-source", response_model=Phase3EvaluationSummary)
+def set_exposure_source(
+    deal_id: str,
+    payload: ExposureSourceRequest,
+    reviewer: str = Depends(require_reviewer),
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Settle which exposure file governs when two for the same date disagree."""
+    choose_exposure_source(db, _get_deal_or_404(deal_id, db), payload, reviewer)
+    return _build_summary(db, deal_id)
+
+
+@router.post(
+    "/api/cases/{deal_id}/annual-limit-review",
+    response_model=Phase3EvaluationSummary,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_annual_limit_review(
+    deal_id: str,
+    payload: AnnualLimitReviewCreate,
+    reviewer: str = Depends(require_reviewer),
+    db: Session = Depends(get_db),
+) -> Phase3EvaluationSummary:
+    """Record cited annual-limit evidence for the current bid (PC-09)."""
+    record_annual_limit_review(db, _get_deal_or_404(deal_id, db), payload, reviewer)
     return _build_summary(db, deal_id)
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
@@ -406,5 +407,38 @@ def test_restricted_policy_scan_and_exposure_slides(tmp_path, monkeypatch):
             page = client.get(f"{url}/{doc['doc_id']}").json()["pages"][0]
             assert page["tables_count"] == 1 and "Synthetic utilization" in page["text_preview"]
             assert client.post(url, files={"file": ("invalid.pptx", b"invalid")}).status_code == 400
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("opening, expect_calls", [("CONFIDENTIAL - INTERNAL TREASURY MEMO.", False), ("Example Bank Ltd. - CONFIDENTIAL", False), ("Example Bank Ltd.\nPrivate & Confidential", False), ("Market Watch. Issue Information.", True)])
+def test_auto_classified_internal_memo_makes_no_external_call(tmp_path, monkeypatch, opening, expect_calls) -> None:
+    app, engine, _ = _make_isolated_client(tmp_path, monkeypatch)
+    calls: list[str] = []
+
+    class _Spy(BaseLLMAdapter):
+        provider_name = "spy_mock"
+
+        def status(self):
+            return {"provider": self.provider_name, "mode": "test_spy"}
+
+        def generate(self, request: LLMRequest) -> LLMResponse:
+            calls.append(request.confidentiality)  # counted before any second gate, so the first gate is what is tested
+            return LLMResponse(provider=self.provider_name, model="spy", mode="test_spy", text="[]")
+
+    monkeypatch.setattr("app.services.extractor.get_llm_adapter", lambda: _Spy())
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((50, 80), [*opening.split("\n"), "Portfolio positions by counterparty.", "Appendix: Cumulative bid details."])
+    try:
+        with TestClient(app) as client:
+            case = client.post("/api/cases", json={
+                "issuer_name": "Memo fixture", "appraisal_as_of_date": "2026-10-15",
+                "segment": "MAINBOARD", "offer_type": "MIXED", "prepared_by": "analyst",
+            }).json()
+            url = f"/api/cases/{case['deal_id']}"
+            doc = client.post(f"{url}/documents", files={"file": ("memo.pdf", pdf.tobytes(), "application/pdf")}).json()["document"]
+            assert (doc["confidentiality"] == "PUBLIC_FILING") is expect_calls
+            assert client.post(f"{url}/extract", json={"use_llm_if_configured": True}).status_code < 300
+            assert bool(calls) is expect_calls
     finally:
         engine.dispose()

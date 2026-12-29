@@ -778,6 +778,7 @@ body:has(dialog[open]) { overflow: hidden; }
 /* Reviewer sign-in */
 .reviewer-box { margin-top: 14px; }
 .reviewer-label { display: flex; gap: 6px; align-items: center; font-weight: 700; font-size: 0.75rem; margin-bottom: 6px; color: var(--text-primary); }
+.sidebar .reviewer-label, .sidebar .reviewer-hint { color: #fff; }
 .reviewer-box .input { width: 100%; font-size: 0.75rem; }
 .input.masked { -webkit-text-security: disc; text-security: disc; letter-spacing: 0.08em; }
 .reviewer-hint { font-size: 0.6875rem; color: var(--text-muted); margin-top: 6px; line-height: 1.4; }

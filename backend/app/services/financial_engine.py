@@ -21,13 +21,13 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.services.conflict_detector import OTHER_SERIES, SUGGESTION
 from app.services.config_loader import get_field_catalog, get_policy_rules_yaml, stop_loss_factor
 from app.db.models import (
     CalculatedMetric,
     Deal,
     DocumentRecord,
     ExceptionRecord,
-    ExposureSnapshot,
     ExtractedField,
     FieldOverride,
     InvestmentScenario,
@@ -50,11 +50,25 @@ class EffectiveValue:
     source_desc: str
     is_overridden: bool = False
     method: str = ""
+    quote: str = ""
+    cited: bool = False             # document, page and quote are all recorded
+    parsed_from_text: bool = False  # no normalised number was stored, so the first number in the text is used
+
+    @property
+    def is_held(self) -> bool:
+        """A suggestion for the reviewer. No calculation uses it until a reviewer enters it."""
+        return self.method == SUGGESTION and not self.is_overridden
+
+    @property
+    def other_series(self) -> bool:
+        """Only a second document gives this year on this basis, and it shows no comparable series. Editing the amount changes nothing."""
+        return self.method.endswith(OTHER_SERIES)
 
     @property
     def is_usable_numeric(self) -> bool:
         return (
             self.dec_val is not None
+            and not self.is_held
             and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
         )
 
@@ -62,6 +76,7 @@ class EffectiveValue:
     def is_usable_text(self) -> bool:
         return (
             bool(self.value_text)
+            and not self.is_held
             and self.val_status not in {"CONFLICTING", "MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
         )
 
@@ -104,9 +119,12 @@ def parse_decimal_safe(raw: str | None) -> Decimal | None:
 
 
 def exposure_amount(raw):
-    """Accept an explicit nonnegative balance only. Percentage text is a different unit."""
+    """Accept an explicit nonnegative balance only. Percentage text is a different unit.
+
+    Commas have to group the digits as in 1,234,567 or 12,34,567; "4,9" may be a decimal comma, so it is not read.
+    """
     text = str(raw).strip() if raw is not None else ""
-    if not re.fullmatch(r"\d+(?:,\d+)*(?:\.\d+)?", text):
+    if not re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?", text):
         return None
     return Decimal(text.replace(",", ""))
 
@@ -162,6 +180,12 @@ def format_decimal_display(dec: Decimal, unit: str) -> str:
     return str(dec)
 
 
+def canonical_period(period: str) -> str:
+    """One key per full year, so that FY2026 and FY26 meet in every check, the workbook and the note."""
+    m = re.fullmatch(r"FY20(\d{2})", (period or "").strip().upper())
+    return f"FY{m[1]}" if m else period
+
+
 def build_effective_field_map(
     db: Session,
     deal_id: str,
@@ -213,12 +237,16 @@ def build_effective_field_map(
                 value_text=ov.revised_value,
                 dec_val=norm_dec,
                 unit=norm_u,
-                period=f.period,
-                acct_basis=f.acct_basis,
+                period=canonical_period(f.period),
+                acct_basis=ov.revised_basis or f.acct_basis,
                 val_status="OVERRIDDEN",
-                source_desc=f"Override by {ov.user_id} ({ov.selected_src or src})",
+                source_desc=f"Override by {ov.user_id} ({ov.selected_src or src})"
+                + (f", {ov.revised_basis.lower()} basis stated by {ov.basis_stated_by}" if ov.revised_basis else ""),
                 is_overridden=True,
                 method=f.extraction_method or "",
+                quote=f.verbatim_quote or "",
+                cited=bool(f.doc_id and f.pdf_page_index and f.verbatim_quote),
+                parsed_from_text=ov is None and f.norm_dec is None,
             )
         else:
             dec_v = parse_decimal_safe(f.norm_dec) if f.norm_dec is not None else parse_decimal_safe(f.raw_value)
@@ -228,14 +256,17 @@ def build_effective_field_map(
                 value_text=f.raw_value,
                 dec_val=dec_v,
                 unit=f.norm_unit or f.raw_unit or "TEXT",
-                period=f.period,
+                period=canonical_period(f.period),
                 acct_basis=f.acct_basis,
                 val_status=f.val_status,
                 source_desc=src,
                 is_overridden=False,
                 method=f.extraction_method or "",
+                quote=f.verbatim_quote or "",
+                cited=bool(f.doc_id and f.pdf_page_index and f.verbatim_quote),
+                parsed_from_text=ov is None and f.norm_dec is None,
             )
-        by_key[(f.field_name, f.period)] = ev
+        by_key[(f.field_name, ev.period)] = ev
         by_name.setdefault(f.field_name, []).append(ev)
 
     return by_key, by_name
@@ -270,6 +301,18 @@ def _pick_single(
     return candidates[0]
 
 
+def _basis_rank(v: EffectiveValue) -> int:
+    """Consolidated first, then standalone, then a figure from another series, then one without a stated basis."""
+    return 2 if v.other_series else {"CONSOLIDATED": 0, "STANDALONE": 1}.get(v.acct_basis, 3)
+
+
+def other_series_note(by_name: dict[str, list[EffectiveValue]], field_name: str, years: list[str]) -> str:
+    """Which year has a figure that only another document gives on that basis, with its source. Empty when there is none."""
+    found = [v for v in by_name.get(field_name, []) if v.other_series and v.period in years]
+    return "; ".join(f"the {v.acct_basis.lower()} figure for {v.period} comes only from {v.source_desc}, which does not show a series "
+                     "comparable with the prospectus, reviewer to confirm" for v in found)
+
+
 def _pick_latest_fy_series(
     by_name: dict[str, list[EffectiveValue]],
     field_name: str,
@@ -292,8 +335,21 @@ def _pick_latest_fy_series(
     best: dict[int, EffectiveValue] = {}
     for yr, c in fy_items:
         cur = best.get(yr)
-        if cur is None or rank.get(c.acct_basis, 2) < rank.get(cur.acct_basis, 2):
+        if cur is None or _basis_rank(c) < _basis_rank(cur):
             best[yr] = c
+    # The same amount under both labels is one figure tagged twice, not a consolidated figure of its own: a summary titled
+    # "consolidated" repeats a year that was drawn up standalone. Taking the consolidated label would hide the change of basis.
+    # It is taken only when the two bases also agree in every other year that has both, as they do for a group whose
+    # subsidiaries are empty. An amount that a reviewer typed says nothing about its basis.
+    both: dict[int, bool] = {}
+    for yr in best:
+        two = {b: [c for y, c in fy_items if y == yr and c.acct_basis == b] for b in rank}
+        if all(two.values()):
+            both[yr] = any(c.is_overridden for group in two.values() for c in group) or not {
+                c.dec_val for c in two["CONSOLIDATED"]}.isdisjoint(c.dec_val for c in two["STANDALONE"])
+    for yr, same in both.items():
+        if same and not (len(both) > 1 and all(both.values())):
+            best[yr] = next(c for y, c in fy_items if y == yr and c.acct_basis == "STANDALONE")
     return [best[y] for y in sorted(best)]
 
 
@@ -314,6 +370,10 @@ def _pick_stub_periods(by_name: dict[str, list[EffectiveValue]], field_name: str
         if re.match(r"^(?:9M|6M|3M|Q[1-4])FY\d{2,4}$", c.period.upper())
         and c.val_status not in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"}
     ]
+
+
+_PLAIN_NAMES = {"eps_basic_or_diluted": "earnings per share", "ebitda": "EBITDA", "pat": "profit after tax", "net_worth": "net worth",
+                "revenue_from_operations": "revenue", "nav_per_share": "net asset value per share"}
 
 
 def _guard_binary(
@@ -353,7 +413,7 @@ def _guard_binary(
                 "excel_cell": excel_cell,
                 "exc_status": "MISSING_INPUT",
             }
-        if item.val_status == "CONFLICTING":
+        if item.val_status == "CONFLICTING" or item.is_held:
             return {
                 "metric_code": metric_code,
                 "scenario_id": scenario_id,
@@ -361,7 +421,8 @@ def _guard_binary(
                 "formula_variant": formula_variant,
                 "input_lineage": lineage,
                 "unrounded_dec_str": None,
-                "rounded_display_str": f"N/A — Conflicting {item.field_name} (requires override)",
+                "rounded_display_str": f"N/A — {_PLAIN_NAMES.get(item.field_name, item.field_name.replace('_', ' '))}: "
+                                       f"{'a reviewer has to confirm the printed figure' if item.is_held else 'sources disagree, reviewer decision needed'}",
                 "unit": unit,
                 "period": period,
                 "stub_flag": stub_flag,
@@ -395,7 +456,7 @@ def _guard_binary(
             "formula_variant": formula_variant,
             "input_lineage": lineage,
             "unrounded_dec_str": None,
-            "rounded_display_str": f"N/A — Non-positive denominator ({b.field_name}={b.dec_val})",
+            "rounded_display_str": f"N/A — {_PLAIN_NAMES.get(b.field_name, b.field_name.replace('_', ' '))} is zero or negative ({b.dec_val}), so the ratio has no meaning",
             "unit": unit,
             "period": period,
             "stub_flag": stub_flag,
@@ -436,7 +497,6 @@ def _print_tolerance_ok(printed_text: str | None, printed: Decimal, computed: De
 
 def _by_period(by_name: dict[str, list[EffectiveValue]], name: str, require_table: bool = False) -> dict[str, EffectiveValue]:
     """period -> usable observation, preferring CONSOLIDATED."""
-    rank = {"CONSOLIDATED": 0, "STANDALONE": 1}
     out: dict[str, EffectiveValue] = {}
     for c in by_name.get(name, []):
         if c.val_status in {"MISSING_CRITICAL", "MISSING_NON_CRITICAL", "DERIVED"} or not c.is_usable_numeric:
@@ -444,7 +504,7 @@ def _by_period(by_name: dict[str, list[EffectiveValue]], name: str, require_tabl
         if require_table and not (c.method.startswith("RESTATED_TABLE") or c.method.startswith("PDFPLUMBER_TABLE") or c.is_overridden):
             continue  # printed value without an explicit period column cannot be matched per period
         cur = out.get(c.period)
-        if cur is None or rank.get(c.acct_basis, 2) < rank.get(cur.acct_basis, 2):
+        if cur is None or _basis_rank(c) < _basis_rank(cur):
             out[c.period] = c
     return out
 
@@ -487,6 +547,17 @@ def reconcile_basis_for_offer_price(by_name: dict[str, list[EffectiveValue]]) ->
                 comp = (pat[period].dec_val / equity.dec_val) * HUNDRED  # type: ignore[operator]
             _emit(f"self_reconcile_ronw_{period.lower()}", f"(PAT / {equity.field_name}) * 100", "BASIS_FOR_OFFER_PRICE", period, "PERCENT", comp, printed,
                   {"pat": pat[period].lineage_dict(), "equity": equity.lineage_dict()})
+            # Issuers may divide by the average of opening and closing net worth. Say so only when that average,
+            # built from the two adjacent year-ends on one basis, reproduces the printed figure.
+            prior = nw.get(f"FY{int(period[2:]) - 1:02d}") if re.fullmatch(r"FY\d{2}", period) else None
+            if out[-1]["exc_status"] != "OK" and equity is nw.get(period) and prior and prior.is_usable_numeric \
+                    and prior.acct_basis == equity.acct_basis == pat[period].acct_basis and prior.dec_val + equity.dec_val > 0:
+                on_average = pat[period].dec_val / ((prior.dec_val + equity.dec_val) / 2) * HUNDRED
+                if _print_tolerance_ok(printed.value_text, printed.dec_val, on_average):
+                    out[-1]["rounded_display_str"] = (f"{format_decimal_display(comp, 'PERCENT')} on closing net worth "
+                                                      f"(printed {printed.value_text} uses average net worth)")
+                    out[-1]["input_lineage"]["opening_net_worth"] = prior.lineage_dict()
+                    out[-1]["exc_status"] = "DIFFERENT_DENOMINATOR"
     for name, printed_series, numerators, count_name in (
         ("nav", p_nav, nw, "period_end_shares"), ("eps", p_eps, pat, "basic_eps_shares"),
     ):
@@ -837,7 +908,12 @@ def compute_and_store_financial_metrics(
                 ronw_res["exc_status"] = "SELF_RECONCILE_MISMATCH"
         results.append(ronw_res)
 
-    results.extend(reconcile_basis_for_offer_price(by_name))
+    reconciled = reconcile_basis_for_offer_price(by_name)
+    explained = {m["period"] for m in reconciled if m["exc_status"] == "DIFFERENT_DENOMINATOR"}
+    for m in results:
+        if m["metric_code"] == "reconciled_ronw_pct" and m["exc_status"] == "SELF_RECONCILE_MISMATCH" and m["period"] in explained:
+            m["exc_status"] = "DIFFERENT_DENOMINATOR"
+    results.extend(reconciled)
 
     if debt_fys and nw_fys and debt_fys[-1].period == latest:
         latest_debt = debt_fys[-1]
@@ -916,17 +992,15 @@ def compute_and_store_financial_metrics(
             }
         )
 
+    from app.services.committee_metrics import committee_metrics  # imports this module
+
+    results.extend(committee_metrics(by_name, [r["metric_code"] for r in results]))
+
     # 6. Active Scenario Ticket, Holding %, Exposure & Stop-Loss Calculations
     if scenario is not None:
-        exp_snap = (
-            db.execute(
-                select(ExposureSnapshot)
-                .where(ExposureSnapshot.deal_id == deal.deal_id)
-                .order_by(ExposureSnapshot.as_of_date.desc())
-            )
-            .scalars()
-            .first()
-        )
+        from app.services.exposure_source import governing_exposure  # imports this module
+
+        exp_snap = governing_exposure(db, deal)
         prop_shares = parse_decimal_safe(scenario.proposed_shares_calc)
         prop_allot_cr = parse_decimal_safe(scenario.proposed_allotment_cr)
         sc_price = parse_decimal_safe(scenario.assumed_price_inr)

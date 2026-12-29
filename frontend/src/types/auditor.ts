@@ -191,6 +191,7 @@ export interface ExtractedFieldView {
   val_status: string;
   override_value?: string | null;
   override_unit?: string | null;
+  override_basis?: string | null;
   override_by?: string | null;
   override_reason?: string | null;
   /** Same-value readings on other pages or bases, folded into this row as evidence. */
@@ -232,8 +233,14 @@ export interface CoverageSummary {
   not_applicable_fields?: number;
   applicable_catalog_fields?: number | null;
   populated_pct: number;
+  provisional_only_fields?: number;
+  disputed_only_fields?: number;
+  partly_held_fields?: number;
+  value_rows?: number;
+  usable_value_rows?: number;
   cited_populated_fields: number;
-  cited_pct: number;
+  cited_value_rows?: number;
+  cited_pct: number | null;
   missing_critical_count: number;
   missing_non_critical_count: number;
   conflicting_fields_count: number;
@@ -330,14 +337,78 @@ export interface ScenarioView {
   approved_at: string | null;
   notes: string | null;
   created_at: string;
+  /** Set when the lot size behind the saved share count has changed. */
+  quantity_issue?: string | null;
 }
 
 export interface FieldOverrideCreate {
   field_id: string;
   revised_value: string;
   revised_unit?: string;
+  /** Financial year, needed when supplying a missing annual figure. */
+  period?: string;
+  /** Only when the source does not say whether the figure is consolidated or standalone. */
+  acct_basis?: string;
   selected_src?: string;
   reason: string;
+}
+
+export interface AnnualLimitReviewCreate {
+  scenario_id: string;
+  financial_year: string;
+  approved_limit_cr: string;
+  utilised_cr: string;
+  basis: "ALLOTMENT" | "SUBSCRIPTION";
+  clause_ref: string;
+  limit_doc_id: string;
+  limit_page: number;
+  usage_doc_id: string;
+  usage_page: number;
+  reason: string;
+  /** Evidence shown when the form was opened; the server refuses an older one. */
+  evidence_revision: string;
+  /** Every other active policy or exposure file, and why none of them governs. */
+  set_aside_doc_ids: string[];
+  source_choice_reason?: string;
+}
+
+export interface ExposureConflict {
+  label: string;
+  options: { doc_id: string; file_name: string; value: string }[];
+}
+
+export interface CaseChanges {
+  since: { at: string; by: string; action: string; reason: string | null } | null;
+  documents: { doc_id: string; file_name: string; doc_type: string; extracted: boolean; replaces: string | null; lines: { page: number; text: string }[] }[];
+  verdicts: { rule_id: string; before: string; after: string; why: string }[];
+  reviewed_source: {
+    file_name: string; page: number; utilised_cr: string; reviewer: string;
+    lines: { page: number; text: string }[]; replaced_by_new_review: boolean;
+  } | null;
+  conflicts: string[];
+}
+
+export interface KeyRisksDraft {
+  draft_id: string;
+  origin: "AI" | "TEMPLATE";
+  model_name: string;
+  status: "PENDING" | "ACCEPTED" | "REJECTED";
+  note: string;
+  sentences: { excerpt_id: string; sentence: string; text: string; file_name: string; page: number }[];
+  reviewed_by: string | null;
+  review_reason: string | null;
+  created_at: string;
+  /** False once the evidence has changed. */
+  current: boolean;
+}
+
+export interface ExportHistoryItem {
+  export_run_id: string;
+  generated_at: string;
+  heading: string;
+  evidence_revision: string | null;
+  scenario_version: number | null;
+  note_url: string | null;
 }
 
 export interface FieldOverrideView {
@@ -379,8 +450,20 @@ export interface Phase3EvaluationSummary {
   clearance_blockers: string[];
   /** Case-level setting used by every policy evaluation (re-run, export, approval). */
   strict_clause_verification?: boolean;
+  segment_conflict?: { case: string; document: string } | null;
+  exposure_conflict?: ExposureConflict[];
+  evidence?: { revision: string; extracted_at: string | null; pending_files: string[] };
+  financial_history?: FinancialHistory | null;
   provisional_policy_notice: string;
   llm_calls_made: number;
+}
+
+/** The statements by period. Each column has its own accounting basis, so a change of basis can be seen. */
+export interface FinancialHistory {
+  columns: string[];
+  basis: string[];
+  rows: { label: string; cells: { text: string; source: string; corrected: boolean }[] }[];
+  note: string;
 }
 
 export interface ExportFileArtifact {
@@ -398,6 +481,8 @@ export interface ExcelParityCheckResult {
   formula_error_cells: Array<Record<string, string>>;
   parity_checks: Array<Record<string, unknown>>;
   all_parity_passed: boolean;
+  formula_cell_count?: number | null;
+  formula_cells_not_compared?: string[];
   warnings: string[];
 }
 
@@ -436,6 +521,10 @@ export interface ExportBundleSummary {
   excel_parity: ExcelParityCheckResult;
   docx_pdf_sync: DocxPdfSyncResult;
   artifacts: ExportFileArtifact[];
+  review_status?: {
+    heading: string; reasons: string[]; evidence_revision: string; scenario_version: number | null;
+    extracted_at: string | null; pending_files: string[];
+  } | null;
   provisional_notice: string;
 }
 

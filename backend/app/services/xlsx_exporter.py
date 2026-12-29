@@ -36,12 +36,14 @@ from app.db.models import (
     Deal,
     DocumentRecord,
     ExceptionRecord,
-    ExposureSnapshot,
     ExtractedField,
     FieldOverride,
     InvestmentScenario,
 )
-from app.schemas.export import ExcelParityCheckResult
+from app.schemas.export import ExcelParityCheckResult, ExportReviewStatus
+from app.services.committee_metrics import Row, allocation_list, anchor_sheet_rows, financial_rows, peer_list, resolve_formula, valuation_rows
+from app.services.exposure_source import governing_exposure
+from app.services.gap_reasons import exception_details
 from app.services.financial_engine import exposure_amount, concentration_base, exposure_movement, build_effective_field_map, parse_decimal_safe, _pick_latest_fy_series, _pick_single, fiscal_window
 from app.services.office_bridge import office_backend_label, get_office_bridge
 from app.services.policy_engine import compute_clearance_summary, policy_clause_summary
@@ -67,6 +69,12 @@ def _style_header_row(ws, row_idx: int, col_count: int) -> None:
         cell.fill = _FILL_HDR
         cell.border = _BORDER
         cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+
+def _with_basis_note(references: str, how: str | None) -> str:
+    """Adds how the basis was found when the table itself does not print it, with the page that supports it."""
+    _before, found, note = (how or "").partition("Basis: ")
+    return references if not found else f"{'' if references == '—' else references + chr(10)}{found}{note}"
 
 
 def _corroborating_text(raw: str | None) -> str:
@@ -120,6 +128,27 @@ def _write_table_row(ws, row_idx: int, values: list[Any], *, numeric_cols: set[i
             cell.alignment = Alignment(vertical="center", wrap_text=True)
 
 
+def _write_metric_rows(ws, start: int, rows: list[Row], parity_cells: dict[str, tuple[str, str]]) -> None:
+    """Write a committee block: inputs with their checks, then live formulas registered for parity."""
+    for offset, item in enumerate(rows):
+        at = start + offset
+        if item.header:
+            _write_table_row(ws, at, [item.label, "Unit", "Value / Formula", "Source / Lineage", "Check", item.note or "Notes"])
+            _style_header_row(ws, at, 6)
+            continue
+        _write_table_row(ws, at, [item.label, item.unit, item.value, item.source, item.check, item.note], numeric_cols={3}, text_only=True)
+        if item.formula:
+            cell = ws.cell(at, 3, resolve_formula(item.formula, start, rows))
+            cell.font = _FONT_FORMULA
+            cell.number_format = {"COUNT": "0", "SHARES": "#,##0"}.get(item.unit, "0.00")
+        if item.note.startswith("="):
+            ws.cell(at, 6, resolve_formula(item.note, start, rows)).number_format = "0.00"
+        if item.metric:
+            parity_cells[item.metric["metric_code"]] = (ws.title, f"C{at}")
+            if item.check == "CALCULATED":  # any other text is a check that formulas read
+                ws.cell(at, 5, f'=IF(ISNUMBER(C{at}),"CALCULATED","HELD")')
+
+
 def _to_excel_number(val: Decimal | None) -> float | None:
     if val is None:
         return None
@@ -136,6 +165,7 @@ def export_ipo_working_xlsx(
     metrics: list[CalculatedMetric],
     compliance_tests: list[ComplianceTest],
     active_scenario: InvestmentScenario | None,
+    review: ExportReviewStatus | None = None,
 ) -> tuple[Path, ExcelParityCheckResult]:
     """Generate the proposed 10-tab XLSX workbook, recalculate via Excel COM, and verify parity."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,15 +197,7 @@ def export_ipo_working_xlsx(
         .scalars()
         .all()
     )
-    exp_snap = (
-        db.execute(
-            select(ExposureSnapshot)
-            .where(ExposureSnapshot.deal_id == deal.deal_id)
-            .order_by(ExposureSnapshot.as_of_date.desc())
-        )
-        .scalars()
-        .first()
-    )
+    exp_snap = governing_exposure(db, deal)
     metrics_by_code = {m.metric_code: m for m in metrics}
 
     def _ev(fname: str, period: str | None = None):
@@ -201,6 +223,8 @@ def export_ipo_working_xlsx(
             return "[DERIVED — see calculated metric]"
         if ev.val_status == "CONFLICTING":
             return "[CONFLICT — REQUIRES OVERRIDE]"
+        if ev.is_held and (ev.dec_val is not None or ev.field_name.startswith("credit_rating")):
+            return "[UNCONFIRMED — REQUIRES REVIEW]"
         if ev.is_usable_numeric and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO", "COUNT"}:
             return float(ev.dec_val)
         return str(ev.value_text or "[DATA UNAVAILABLE]")
@@ -251,6 +275,11 @@ def export_ipo_working_xlsx(
     for offset, row_vals in enumerate(ctrl_rows, start=1):
         _write_table_row(ws0, r + offset, row_vals)
     parity_stamp_row = r + len(ctrl_rows)
+    if review:
+        ws0.cell(row=4, column=1, value=review.heading).font = _FONT_TITLE
+        _write_table_row(ws0, parity_stamp_row + 2, ["Review status", review.heading, "", "Applies to every sheet"])
+        for offset, text in enumerate(review.lines(), start=parity_stamp_row + 3):
+            _write_table_row(ws0, offset, ["", text, "", ""], text_only=True)
 
     # ---------------- 01_Offer_Summary ----------------
     r = _style_title_block(ws1, deal, "01 · Issuer Profile & Offer Structure (Explicit =IF Formulas)", 6, clause_summary)
@@ -393,12 +422,14 @@ def export_ipo_working_xlsx(
         parity_cells[f"pre_offer_pe_{label}"] = (ws2.title, f"C{row}")
     _write_table_row(ws2, 19, ["Comparable", "Period key", "P/E", "RoNW (%)", "Source"])
     _style_header_row(ws2, 19, 5)
-    for idx, peer in enumerate((v for v in by_name.get("peer_company_names", []) if v.period.startswith("PEER_")), 20):
+    for idx, peer in enumerate(peer_list(by_name), 20):
         def peer_number(name):
             return next((_to_excel_number(v.dec_val) for v in by_name.get(name, [])
                          if v.period == peer.period and v.is_usable_numeric), None)
         _write_table_row(ws2, idx, [peer.value_text, peer.period, peer_number("peer_pe_ratio"),
                                     peer_number("peer_ronw_pct"), peer.source_desc], numeric_cols={3, 4}, text_only=True)
+
+    _write_metric_rows(ws2, *valuation_rows(by_name), parity_cells)
 
     # ---------------- 03_Restated_Financials ----------------
     _style_title_block(ws3, deal, "03 · Normalized Historical Financials (INR Crore, Cross-Basis Guarded)", 6, clause_summary)
@@ -502,6 +533,13 @@ def export_ipo_working_xlsx(
         if len(bases) > 1:
             ws3.cell(row, 5).value = "N/A - Mixed accounting bases"
 
+    _write_metric_rows(ws3, *financial_rows(by_name, metrics_by_code), parity_cells)
+    row = ws3.max_row + 2
+    _write_table_row(ws3, row, ["Operating cash flow", "INR_CRORE", *(_usable_num("operating_cash_flow", p) for p in periods_sorted), "Cash flow statement; a minus sign is cash used"], numeric_cols={3, 4, 5})
+    for col_i in (3, 4, 5):
+        if ws3.cell(row, col_i).value is not None:
+            ws3.cell(row, col_i).number_format = "#,##0.00"
+
     # ---------------- 04_Objects_&_Rating ----------------
     _style_title_block(ws4, deal, "04 · Objects of the Offer & Credit Rating Assessment", 5, clause_summary)
     _write_table_row(ws4, 5, ["Field", "Value", "Unit", "Source Citation", "Status"])
@@ -515,7 +553,8 @@ def export_ipo_working_xlsx(
     _write_table_row(ws5, 5, ["Field", "Value", "Classification", "Source Citation", "Governance Note"])
     _style_header_row(ws5, 5, 5)
     market_fields = [
-        ("top_quantified_risks", "OFFICIAL_FILING", "Ranked per statutory RHP order"),
+        ("risk_factor_headings", "OFFICIAL_FILING", "Issuer's heading, prospectus order"),
+        ("top_quantified_risks", "OFFICIAL_FILING", "Figure given under that heading"),
         ("material_litigations", "OFFICIAL_FILING", "Outstanding litigations"),
         ("statutory_regulatory_flags", "OFFICIAL_FILING", "Regulatory disclosures"),
         ("total_subscription_times", "EXCHANGE_OFFICIAL", "Bound to appraisal_as_of_date"),
@@ -531,6 +570,9 @@ def export_ipo_working_xlsx(
         ("anchor_terms_summary", "OFFICIAL_FILING", "Anchor lock-in"),
         ("pe_ratio_at_cap_printed", "OFFICIAL_FILING", "Basic EPS"),
         ("indicative_gmp_snapshot", "UNOFFICIAL_INDICATIVE_ONLY", "EXCLUDED FROM ALL MATH & POLICY CHECKS"),
+        ("issuer_strengths", "ISSUER_CLAIM", "Quoted, not verified"),
+        ("industry_statements", "ISSUER_CLAIM", "Quoted, not verified"),
+        ("industry_report_source", "ISSUER_CLAIM", "Report behind the industry figures"),
     ]
     ws5.column_dimensions["A"].width = 32
     ws5.column_dimensions["B"].width = 75
@@ -605,10 +647,12 @@ def export_ipo_working_xlsx(
     _style_header_row(ws6, 26, 4)
     quantities = {v.period: _to_excel_number(v.dec_val) for v in by_name.get("anchor_per_investor_shares", [])
                   if v.is_usable_numeric}
-    for idx, investor in enumerate((v for v in by_name.get("anchor_investor_names", [])
-                                    if v.period.startswith("ALLOCATION_")), 27):
+    for idx, investor in enumerate(allocation_list(by_name), 27):
         _write_table_row(ws6, idx, [investor.period, investor.value_text, quantities.get(investor.period),
                                     investor.source_desc], numeric_cols={3}, text_only=True)
+
+    ws6.column_dimensions["F"].width = 20
+    _write_metric_rows(ws6, *anchor_sheet_rows(by_name), parity_cells)
 
     # ---------------- 07_Policy_Compliance ----------------
     _style_title_block(ws7, deal, "07 · Investment Policy Compliance Matrix (PC-01..PC-10)", 8, clause_summary)
@@ -631,7 +675,10 @@ def export_ipo_working_xlsx(
     }
 
     for idx_t, t in enumerate(compliance_tests, start=6):
-        if t.rule_id in {"PC-08", "PC-10"} and t.headroom is not None:
+        lineage = json.loads(t.inputs_lineage_json or "{}")
+        sizes = lineage.get("application_vs_bid_cr")
+        unreconciled = bool(sizes) and Decimal(sizes["bid_allotment_cr"]) > Decimal(sizes["application_cr"])
+        if t.rule_id in {"PC-08", "PC-10"} and (t.headroom is not None or unreconciled):
             pack = get_policy_rules_yaml()
             config = (pack["sme"]["rules"][t.rule_id] if deal.segment == "SME" else
                       next(row for row in pack["rules"] if row["rule_id"] == t.rule_id))
@@ -639,10 +686,29 @@ def export_ipo_working_xlsx(
             ref = "'06_Anchor_&_Exposure'!C"
             end = 24 if t.rule_id == "PC-10" else 23
             live_policy_formulas[t.rule_id] = (
-                f'=IF(COUNT({ref}22:C{end})={end - 21},{ref}22*{pct}/100-SUM({ref}23:C{end}),"N/A - Missing subscription")'
+                f'=IF(COUNT({ref}22:C{end})<>{end - 21},"N/A - Missing subscription",'
+                f'IF(AND({ref}22*{pct}/100-SUM({ref}23:C{end})>=0,ISNUMBER({ref}14),{ref}14>{ref}23),'
+                f'"N/A - Bid exceeds application",{ref}22*{pct}/100-SUM({ref}23:C{end})))'
             )
         if t.rule_id == "PC-09":
             live_policy_formulas[t.rule_id] = "N/A - Annual limit unverified"
+            if review := lineage.get("annual_limit_review"):
+                _write_table_row(ws7, 18, ["PC-09 input", "INR_CRORE", _to_excel_number(Decimal(review["approved_limit_cr"])),
+                                           f"Approved limit {review['financial_year']}", review["limit_source"]], numeric_cols={3})
+                _write_table_row(ws7, 19, ["PC-09 input", "INR_CRORE", _to_excel_number(Decimal(review["utilised_cr"])),
+                                           "Used before this bid", review["usage_source"]], numeric_cols={3})
+                bid_cell = f"'06_Anchor_&_Exposure'!C{23 if review['basis'] == 'SUBSCRIPTION' else 14}"
+                allotted = "'06_Anchor_&_Exposure'!C14"
+                if t.headroom is None and not unreconciled:
+                    live_policy_formulas[t.rule_id] = "N/A - Subscription book not confirmed"
+                elif review["basis"] == "SUBSCRIPTION":
+                    live_policy_formulas[t.rule_id] = (
+                        f'=IF(COUNT(C18:C19,{bid_cell})<>3,"N/A - Bid amount missing",'
+                        f'IF(AND(C18-C19-{bid_cell}>=0,ISNUMBER({allotted}),{allotted}>{bid_cell}),'
+                        f'"N/A - Bid exceeds application",C18-C19-{bid_cell}))'
+                    )
+                else:
+                    live_policy_formulas[t.rule_id] = f'=IF(COUNT(C18:C19,{bid_cell})=3,C18-C19-{bid_cell},"N/A - Bid amount missing")'
         formula_or_val = live_policy_formulas.get(t.rule_id, t.actual_val or "[N/A]")
         _write_table_row(ws7, idx_t, [
             t.rule_id,
@@ -679,20 +745,20 @@ def export_ipo_working_xlsx(
         _write_table_row(ws8, idx_f, [
             f.field_name,
             f.domain,
-            f"{f.period} / {f.acct_basis}",
+            f"{f.period} / {f.acct_basis}" + (f" ({ov.revised_basis} stated by {ov.basis_stated_by})" if ov and ov.revised_basis else ""),
             f"{f.raw_value} ({f.raw_unit})" if f.raw_value else "[DATA UNAVAILABLE]",
             eff_disp,
             f.val_status,
             doc_pg,
             f.verbatim_quote or "—",
-            _corroborating_text(f.corroborating_sources_json),
+            _with_basis_note(_corroborating_text(f.corroborating_sources_json), f.confidence_basis),
         ], is_override=bool(ov), text_only=True)
 
     # ---------------- 09_Exceptions ----------------
     _style_title_block(ws9, deal, "09 · Unified UC2 Exceptions Queue & Calculation Parity Log", 5, clause_summary)
     _write_table_row(ws9, 5, ["Exception ID", "Category", "Severity", "Status", "Trigger Detail & Competing Candidates"])
     _style_header_row(ws9, 5, 5)
-    _write_exceptions_rows(ws9, exceptions)
+    _write_exceptions_rows(ws9, exceptions, exception_details(db, deal, exceptions))
 
     wb.save(out_path)
     wb.close()
@@ -726,18 +792,19 @@ def export_ipo_working_xlsx(
         xlsx_path=out_path,
         clearance_status=final_clearance,
         final_exceptions=final_exceptions,
+        details=exception_details(db, deal, final_exceptions),
         recalc_succeeded=parity.recalc_succeeded,
         bridge=get_office_bridge(settings.OFFICE_BACKEND),
     )
     return out_path, parity
 
 
-def _write_exceptions_rows(ws9, exceptions: list[ExceptionRecord]) -> None:
+def _write_exceptions_rows(ws9, exceptions: list[ExceptionRecord], details: dict[str, str]) -> None:
     """Render all exception rows starting at row 6 on 09_Exceptions."""
     if ws9.max_row >= 6:
         ws9.delete_rows(6, ws9.max_row - 5)
     for idx_e, e in enumerate(exceptions, start=6):
-        _write_table_row(ws9, idx_e, [e.exception_id, e.category, e.severity, e.resolution_status, e.trigger_detail], text_only=True)
+        _write_table_row(ws9, idx_e, [e.exception_id, e.category, e.severity, e.resolution_status, details[e.exception_id]], text_only=True)
 
 
 def _sync_post_parity_workbook_sheets(
@@ -745,6 +812,7 @@ def _sync_post_parity_workbook_sheets(
     xlsx_path: Path,
     clearance_status: str,
     final_exceptions: list[ExceptionRecord],
+    details: dict[str, str],
     recalc_succeeded: bool,
     bridge,
 ) -> None:
@@ -766,7 +834,7 @@ def _sync_post_parity_workbook_sheets(
         4,
         value=f"CRITICAL={open_crit}, HIGH={open_high}, LOW/MED={open_low_med}; {resolved_cnt} resolved (Total={len(final_exceptions)}). See 09_Exceptions.",
     )
-    _write_exceptions_rows(wb_sync["09_Exceptions"], final_exceptions)
+    _write_exceptions_rows(wb_sync["09_Exceptions"], final_exceptions, details)
     wb_sync.save(xlsx_path)
     wb_sync.close()
 
@@ -806,6 +874,11 @@ def verify_workbook_recalculation(
             all_parity_passed=False,
             warnings=warnings,
         )
+
+    wb_formula = openpyxl.load_workbook(xlsx_path)
+    formula_cells = [f"{ws.title}!{c.coordinate}" for ws in wb_formula for row in ws.iter_rows() for c in row
+                     if isinstance(c.value, str) and c.value.startswith("=")]
+    wb_formula.close()
 
     wb_eval = openpyxl.load_workbook(xlsx_path, data_only=True)
     error_cells: list[dict[str, str]] = []
@@ -873,6 +946,11 @@ def verify_workbook_recalculation(
     finally:
         wb_eval.close()
 
+    compared = {p["excel_cell"] for p in parity_checks}
+    not_compared = [c for c in formula_cells if c not in compared]
+    scope_note = (f"{len(formula_cells)} formula cells scanned for errors; {len(formula_cells) - len(not_compared)} compared "
+                  f"with a Python Decimal value; {len(not_compared)} not compared")
+
     # Record parity mismatch exception visibly if any formula failed or diverged!
     if not all_ok:
         db.add(
@@ -928,9 +1006,11 @@ def verify_workbook_recalculation(
             after_json=json.dumps({
                 "checked_cells": len(parity_checks),
                 "formula_errors": len(error_cells),
+                "formula_cells": len(formula_cells),
+                "formula_cells_not_compared": not_compared,
                 "all_parity_passed": all_ok,
             }),
-            reason=f"Workbook recalculated in {office_backend_label(bridge.name)}; every formula cell read back and compared with the Python Decimal value",
+            reason=f"Workbook recalculated in {office_backend_label(bridge.name)}; {scope_note}.",
             version_tag=deal.active_ver,
         )
     )
@@ -942,5 +1022,7 @@ def verify_workbook_recalculation(
         formula_error_cells=error_cells,
         parity_checks=parity_checks,
         all_parity_passed=all_ok,
+        formula_cell_count=len(formula_cells),
+        formula_cells_not_compared=not_compared,
         warnings=warnings,
     )

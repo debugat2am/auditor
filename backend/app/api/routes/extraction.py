@@ -27,7 +27,9 @@ from app.schemas.extraction import (
 )
 from app.services.config_loader import load_field_catalog_raw
 from app.services.document_classifier import RESTRICTED_CONFIDENTIALITY
+from app.services.gap_reasons import exception_details
 from app.services.extractor import (
+    ExtractionRequestError,
     build_coverage_summary,
     run_deal_extraction,
     sync_offer_type_from_fields,
@@ -94,6 +96,7 @@ def _field_to_view(
         val_status=f.val_status,
         override_value=latest_override.revised_value if latest_override else None,
         override_unit=latest_override.revised_unit if latest_override else None,
+        override_basis=latest_override.revised_basis if latest_override else None,
         override_by=latest_override.user_id if latest_override else None,
         override_reason=latest_override.reason if latest_override else None,
         corroborating_sources=_corroborating(f.corroborating_sources_json),
@@ -110,7 +113,7 @@ def _corroborating(raw: str | None) -> list[dict]:
     return [r for r in refs if isinstance(r, dict)] if isinstance(refs, list) else []
 
 
-def _exc_to_view(e: ExceptionRecord) -> ExceptionView:
+def _exc_to_view(e: ExceptionRecord, details: dict[str, str]) -> ExceptionView:
     try:
         candidates = json.loads(e.conflict_candidates_json or "[]")
     except Exception:
@@ -123,7 +126,7 @@ def _exc_to_view(e: ExceptionRecord) -> ExceptionView:
         linked_entity_type=e.linked_entity_type,
         linked_entity_id=e.linked_entity_id,
         conflict_candidates=candidates if isinstance(candidates, list) else [],
-        trigger_detail=e.trigger_detail,
+        trigger_detail=details.get(e.exception_id, e.trigger_detail),
         resolution_status=e.resolution_status,
     )
 
@@ -150,14 +153,17 @@ def execute_extraction(
             detail="No active documents uploaded for this case. Upload documents before extracting.",
         )
 
-    out = run_deal_extraction(
-        db=db,
-        deal=deal,
-        doc_ids=req.doc_ids,
-        use_llm_if_configured=req.use_llm_if_configured,
-        confidence_threshold=req.confidence_threshold,
-        actor_id=req.actor_id,
-    )
+    try:
+        out = run_deal_extraction(
+            db=db,
+            deal=deal,
+            doc_ids=req.doc_ids,
+            use_llm_if_configured=req.use_llm_if_configured,
+            confidence_threshold=req.confidence_threshold,
+            actor_id=req.actor_id,
+        )
+    except ExtractionRequestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     reassess_after_input_change(db, deal)
     sync_offer_type_from_fields(db, deal)
     # Recalculation can clear derived-field exceptions or add policy exceptions.
@@ -177,6 +183,7 @@ def execute_extraction(
     pages_by_id = {p.page_id: p for p in pages}
 
     run_obj = out["run"]
+    details = exception_details(db, deal, exceptions)
     response = ExtractionRunResponse(
         run_id=run_obj.run_id,
         deal_id=deal.deal_id,
@@ -188,7 +195,7 @@ def execute_extraction(
         local_only_isolated_docs=out["local_only_isolated_docs"],
         coverage=CoverageSummary(**out["coverage"]),
         fields=[_field_to_view(f, docs_by_id, pages_by_id, deal_id) for f in out["fields"]],
-        exceptions=[_exc_to_view(e) for e in exceptions],
+        exceptions=[_exc_to_view(e, details) for e in exceptions],
     )
     db.commit()
     return response
@@ -282,7 +289,7 @@ def list_extracted_fields(
 @router.get("/exceptions", response_model=list[ExceptionView])
 def list_exceptions(deal_id: str, db: Session = Depends(get_db)) -> list[ExceptionView]:
     """Return all open/resolved Phase 2 exceptions for an IPO case."""
-    _get_deal_or_404(deal_id, db)
+    deal = _get_deal_or_404(deal_id, db)
     rows = (
         db.execute(
             select(ExceptionRecord)
@@ -292,7 +299,8 @@ def list_exceptions(deal_id: str, db: Session = Depends(get_db)) -> list[Excepti
         .scalars()
         .all()
     )
-    return [_exc_to_view(r) for r in rows]
+    details = exception_details(db, deal, rows)
+    return [_exc_to_view(r, details) for r in rows]
 
 
 class FieldActionRequest(BaseModel):

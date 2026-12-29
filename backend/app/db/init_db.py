@@ -75,8 +75,17 @@ _PHASE2_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("field_overrides", "reviewer_role", "VARCHAR(32) DEFAULT 'REVIEWER'"),
     ("field_overrides", "original_unit", "VARCHAR(64)"),
     ("field_overrides", "normalized_revised_dec", "VARCHAR(128)"),
+    ("field_overrides", "revised_basis", "VARCHAR(64)"),
+    ("field_overrides", "basis_stated_by", "VARCHAR(128)"),
     ("extracted_fields", "corroborating_sources_json", "TEXT"),
     ("deals", "policy_strict_mode", "BOOLEAN DEFAULT 0"),
+    ("deals", "exposure_source_json", "TEXT"),
+    ("extraction_runs", "doc_ids_json", "TEXT"),
+    ("annual_limit_reviews", "evidence_revision", "VARCHAR(64)"),
+    ("annual_limit_reviews", "segment", "VARCHAR(32)"),
+    ("annual_limit_reviews", "tested_bid_cr", "VARCHAR(64)"),
+    ("annual_limit_reviews", "set_aside_docs_json", "TEXT"),
+    ("annual_limit_reviews", "source_choice_reason", "TEXT"),
 ]
 
 

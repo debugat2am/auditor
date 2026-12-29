@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.public_demo import PublicDemoWriteGuard, require_public_demo_case_scope
-from app.api.routes import cases, documents, exports, extraction, health, phase3
+from app.api.routes import case_updates, cases, documents, exports, extraction, health, phase3
 from app.config import settings
 from app.db.init_db import init_db
 
@@ -59,6 +59,7 @@ def create_app() -> FastAPI:
     application.include_router(extraction.router)
     application.include_router(phase3.router)
     application.include_router(exports.router)
+    application.include_router(case_updates.router)
     return application
 
 

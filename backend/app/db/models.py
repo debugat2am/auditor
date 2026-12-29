@@ -24,6 +24,8 @@ class Deal(Base):
     # Case-level policy setting: hold passes on unverified clauses in MANUAL_REVIEW. Every evaluation
     # (explicit re-run, export, approval, reassessment) reads it, so they cannot disagree.
     policy_strict_mode: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Reviewer's choice between disagreeing exposure files; counts only for the evidence revision it names.
+    exposure_source_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     prepared_by: Mapped[str] = mapped_column(String(128), default="analyst_default")
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -80,6 +82,7 @@ class ExtractionRun(Base):
     prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
     scope_domains: Mapped[str] = mapped_column(Text, default="ALL")
+    doc_ids_json: Mapped[str | None] = mapped_column(Text, nullable=True)    # documents this run read
     token_usage_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     run_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -274,9 +277,58 @@ class FieldOverride(Base):
     original_unit: Mapped[str | None] = mapped_column(String(64), nullable=True)
     revised_value: Mapped[str] = mapped_column(Text, nullable=False)
     revised_unit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Set only when the source states no accounting basis and the reviewer does. The extracted row keeps its own.
+    revised_basis: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    basis_stated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     normalized_revised_dec: Mapped[str | None] = mapped_column(String(128), nullable=True)
     selected_src: Mapped[str | None] = mapped_column(String(128), nullable=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# 14b. ANNUAL_LIMIT_REVIEWS (append-only PC-09 evidence, valid for one bid version)
+class AnnualLimitReview(Base):
+    __tablename__ = "annual_limit_reviews"
+
+    review_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.deal_id", ondelete="CASCADE"), index=True)
+    scenario_id: Mapped[str] = mapped_column(ForeignKey("scenarios.scenario_id"), nullable=False)
+    bid_allotment_cr: Mapped[str] = mapped_column(String(64), nullable=False)
+    financial_year: Mapped[str] = mapped_column(String(8), nullable=False)
+    approved_limit_cr: Mapped[str] = mapped_column(String(64), nullable=False)
+    utilised_cr: Mapped[str] = mapped_column(String(64), nullable=False)     # before this bid
+    basis: Mapped[str] = mapped_column(String(32), nullable=False)           # ALLOTMENT | SUBSCRIPTION
+    clause_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    limit_doc_id: Mapped[str] = mapped_column(ForeignKey("documents.doc_id"), nullable=False)
+    limit_page: Mapped[int] = mapped_column(Integer, nullable=False)
+    usage_doc_id: Mapped[str] = mapped_column(ForeignKey("documents.doc_id"), nullable=False)
+    usage_page: Mapped[int] = mapped_column(Integer, nullable=False)
+    # What the reviewer saw. NULL only on rows written before these columns existed; those never count.
+    evidence_revision: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    segment: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    tested_bid_cr: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    set_aside_docs_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_choice_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# 14c. NARRATIVE_DRAFTS (AI or template prose; only an accepted draft reaches the IC Note)
+class NarrativeDraft(Base):
+    __tablename__ = "narrative_drafts"
+
+    draft_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    deal_id: Mapped[str] = mapped_column(ForeignKey("deals.deal_id", ondelete="CASCADE"), index=True)
+    section: Mapped[str] = mapped_column(String(32), nullable=False)          # KEY_RISKS
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)           # AI | TEMPLATE
+    model_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    evidence_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    sentences_json: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="PENDING")        # PENDING | ACCEPTED | REJECTED
+    reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    review_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -2,6 +2,9 @@
 import re
 from decimal import Decimal
 
+from app.services.filing_layouts import bid_rows, two_snapshots
+from app.services.rating_text import MINUS, PLUS
+
 NUMBER = r"\d+(?:,\d+)*(?:\.\d+)?"
 RUPEES = r"(?:Rs\.?|INR|₹)\s*"
 DATE = r"\d{1,2}[- ]\w{3,9}[- ]\d{4}"
@@ -125,12 +128,6 @@ def terms(kind: str, text: str):
             yield item("anchor_scheme_count", m, 1, 1)
         if m := match(r"Out of the total allocation of [\d,]+ Equity Shares to the Anchor Investors, (.{1,180}?domestic Mutual Funds)"):
             yield item("anchor_category_split", m)
-    if kind == "RATING_RATIONALE":
-        if m := match(r"((?:Issuer )?Long[ -]Term Rating\s*:?\s*([A-Za-z]+ [A-D]{1,3}[+-]?)\s*/\s*(Stable|Positive|Negative))"):
-            yield item("credit_rating_grade", m, 2)
-            yield item("credit_rating_agency_outlook", m)
-            if scope := match(r"(assigned to Bank Debt|Total Bank Loan Facilities Rated|Issuer Long[ -]Term Rating)"):
-                yield item("rating_scope", scope)
 
 
 _DEMAND_ROWS = (
@@ -144,25 +141,134 @@ _DEMAND_ROWS = (
 def demand_schedule_terms(t: str):
     """Exchange demand schedule rows "<category> <offered> <bid for> <times>".
 
-    A multiple is yielded only when it is within 0.01 of bid / offered, so a shifted or wrapped
+    A multiple is yielded only when it is bid / offered at its printed precision, so a shifted or wrapped
     column can never be reported as a subscription figure.
     """
-    if not re.search(r"\bDemand Schedule\b", t, re.I):
+    if not re.search(r"\bDemand Schedule\b", t, re.I) or two_snapshots(t):
         return
-    row = r" ([\d,]+) ([\d,]+) (\d+(?:\.\d+)?)(?= |$)"
-    for name, label in _DEMAND_ROWS:
-        m = re.search(label + row, t)
-        if not m:
-            continue
-        offered, bid = Decimal(m[1].replace(",", "")), Decimal(m[2].replace(",", ""))
-        if offered <= 0:
-            continue
-        # Exchanges print two decimals, rounded or truncated: the exact ratio must lie within one hundredth.
-        if abs(bid / offered - Decimal(m[3])) >= Decimal("0.01"):
-            continue
-        yield name, m[3], m[0], m[3]
+    yield from bid_rows(t, _DEMAND_ROWS, " ", r"\d+(?:\.\d+)?")
     if m := re.search(r"Last updated on (\d{1,2} [A-Za-z]{3} \d{4} \| \d{1,2}:\d{2}:\d{2} [AP]M)", t):
         yield "subscription_timestamp", m[1], m[0], None
+
+
+_PEERS = r"(?:peers?(?: (?:group|set))?(?: compan(?:y|ies))?|(?:comparable|listed) compan(?:y|ies))"
+_WHICH = r"(?:(?:the|each|all|our|its|such|these|listed|industry|comparable|of) ){0,6}"
+_PEER_MULTIPLE = re.compile(
+    rf"\bP ?/ ?E(?: (?:ratios?|multiples?|figures?|values?))? (?:of|for|in respect of|relating to) {_WHICH}{_PEERS}\b"
+    rf"|\b{_PEERS}(?:['’]s?)? P ?/ ?E\b|\b(?:for|in respect of) {_WHICH}{_PEERS},? (?:the )?P ?/ ?E\b", re.I)
+# The words an ordinary note on this calculation is made of. A sentence with any other word may limit, deny or qualify it
+# ("some peers", "not", "where available"), so it is left to the reviewer. A list of forbidden words would always miss one.
+_PLAIN_WORDS = frozenset("""
+    p e ratio ratios multiple multiples figures values price earnings of for in respect relating to the each all our its such these listed industry peer peers
+    peers' peer's group set company companies comparable has have been is are was were computed calculated derived arrived at by dividing divided
+    based on using as and with market closing equity share shares per stock exchange exchanges nse bse national bombay india limited ltd date dated basic diluted
+    eps year years ended ending financial fiscal fy respective latest full annual audited restated consolidated standalone on
+    january february march april may june july august september october november december inr rs
+""".split())
+
+
+def _plain(words: str) -> bool:
+    month = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+    text = re.sub(rf"^\W*\d{{1,2}}[.)] |{month} \d{{1,2}},? \d{{4}}|\d{{1,2}}(?:st|nd|rd|th)? {month},? \d{{4}}|\b(?:FY|[Ff]iscal|year) ?\d{{2,4}}\b", " ",
+                  words.replace("’", "'"))
+    # Any other number may count or number the peers. The month May was removed with its date, so "may" is a doubt.
+    if re.search(r"\d|\bmay\b", text, re.I):
+        return False
+    return all(w in _PLAIN_WORDS for w in re.findall(r"[a-z][a-z']*", text.lower()))
+
+
+_EPS = r"(?:EPS|earnings per (?:equity )?share)"
+_BASIC_COLUMN, _DILUTED_COLUMN = (rf"\b{_EPS} ?\({b}\)" for b in ("Basic", "Diluted"))
+
+
+_FILLER = r"(?:(?:the|its|our|respective|latest|full|annual|audited|restated|consolidated|standalone|year) )*"
+
+
+# Where the peers' EPS comes from: "... based on the financial results declared by the peers available on website of www.nse.com".
+# It names the peers as a whole, so it limits nothing. Anything else in its place is left to the plain words below.
+_FROM_RESULTS = re.compile(
+    rf"(?<=EPS),? (?:as )?(?:based on|as per|from) (?:the )?(?:(?:latest|respective|annual|audited|published) )*financial (?:results|statements) "
+    rf"(?:declared|published|reported|submitted|filed) by (?:the )?(?:respective |listed |industry )*(?:peers|{_PEERS})"
+    r"(?:,? (?:as )?available (?:on|at) (?:the )?(?:respective )?websites? of (?:the )?(?:www\.[a-z]+\.(?:com|in|co\.in)|BSE|NSE|stock exchanges?))?(?=[ .,;]|$)", re.I)
+
+
+def _basis_sentence(words: str) -> str | None:
+    """The basis in a plainly worded sentence that divides one market price by one EPS, in that order."""
+    words = _FROM_RESULTS.sub("", words)
+    words = re.sub(rf"({_EPS}) ?\((?:the )?[“\"]?EPS[”\"]?\)", r"\1", words, flags=re.I)
+    text = re.sub(r"\bP ?/ ?E\b|\bprice[ /-]earnings?\b", "PE", words, flags=re.I)
+    stated = re.search(rf"\b(basic|diluted) {_EPS}|\b{_EPS} ?\(?(basic|diluted)\b", text, re.I)
+    price = re.search(r"\b(?:market|closing|share) price|\bclos\w+ price", text, re.I)
+    # One price, one EPS and one basis. With a second one, nothing says which of them the P/E uses.
+    if (not (stated and price and price.end() <= stated.start() and _plain(words)) or re.search(r"\b(?:our|the) company\b", text, re.I)
+            or any(len(re.findall(p, text, re.I)) != 1 for p in (r"\bprices?\b", _EPS, r"\b(?:basic|diluted)\b"))
+            or re.search(r"[^\w\s,.;:()'’“”\"&/÷–-]", text)):
+        return None
+    between, before = text[price.end():stated.start()], text[:price.start()]
+    divided = len(re.findall(r"\bdivid", text, re.I))
+    if divided or re.search(r"[/÷]", text):
+        # "price divided by EPS", "dividing price by EPS" or "price / EPS". The operator must stand between the two operands.
+        slash = re.match(rf"\s*[/÷]\s*{_FILLER}$", between, re.I) and not divided and len(re.findall(r"[/÷]", text)) == 1
+        by = re.search(rf"\bby {_FILLER}$", between, re.I) and divided == 1 and not re.search(r"[/÷]", text) and not re.search(r"\bdivid.* by ", before, re.I)
+        if not (slash or by):
+            return None
+    elif not (re.search(r"comput|calculat|deriv|based on", text, re.I) and re.search(rf"\b(?:and|with|on) {_FILLER}$", between, re.I)):
+        return None
+    return stated[1] or stated[2]
+
+
+def _sentences(text: str) -> list[str]:
+    out = []
+    for words in re.split(r"(?<=[.;])\s*(?=[A-Z(“\"]|$)", " ".join(text.split())):
+        words = re.sub(r"(?<=[.;]) \(?[ivx]{1,4}[.)]+$", "", words)  # the number of the next note, "... EPS. ii. "
+        # A printed note number starts the sentence. Everything else before the P/E stays, because it can change the meaning.
+        out.append(re.split(r"(?:\((?:\d{1,2}|[ivx]{1,4})\)|\bNotes?:)\s*(?=.*\bP ?/ ?E\b)", words)[-1].strip())
+    return out
+
+
+def _disputed(basis: str, words: str) -> bool:
+    """Whether another sentence names the other basis, or a basis for some peers."""
+    other = {"basic": "diluted", "diluted": "basic"}[basis.lower()]
+    return bool(re.search(rf"\b{other}\b", words, re.I) or re.search(r"\b(?:basic|diluted)\b", words, re.I) and re.search(_PEERS, words, re.I))
+
+
+def peer_pe_basis(text):
+    """Whether the printed peer P/E uses basic or diluted EPS, from the whole sentence that says how it was computed.
+
+    The sentence must say that the P/E is the peers', and use only the plain words of such a note. It must also be the only
+    statement about it: another sentence on the page that names the other basis, or a basis for some peers, leaves the
+    question to the reviewer. Column headings such as "EPS (Diluted)" are not statements.
+    """
+    tied, others = [], []
+    for words in _sentences(text):
+        basis = _basis_sentence(words) if _PEER_MULTIPLE.search(words) else None
+        if basis:
+            tied.append((basis, words))
+        elif not re.fullmatch(rf"\W*{_EPS} ?\((?:basic|diluted)\)\W*", words, re.I):
+            # Two bracketed columns without a verb are a table heading. One alone, or in a sentence, may be a statement.
+            heading = (re.search(_BASIC_COLUMN, words, re.I) and re.search(_DILUTED_COLUMN, words, re.I)
+                       and not re.search(r"\b(?:is|are|was|were|be|been|has|have|do|does|not|us(?:e[sd]?|ing)|based|report\w*|adopt\w*|appl\w+)\b", words, re.I))
+            others.append(re.sub(r"\((?:basic|diluted)\)", " ", words, flags=re.I) if heading else words)
+    if len({b.lower() for b, _words in tied}) == 1 and not any(_disputed(tied[0][0], w) for w in others):
+        yield "peer_pe_basis", tied[0][0], tied[0][1], None, "IPO_OFFER"
+
+
+def suggested_peer_pe_basis(text):
+    """A basis for the reviewer to confirm: a P/E note that does not say whose P/E it describes, on a page with peer P/Es.
+
+    The caller stores it as a suggestion only. It never enters a calculation until a reviewer confirms it.
+    """
+    noted, others = [], []
+    for words in _sentences(text):
+        basis = _basis_sentence(words) if re.search(r"\bP ?/ ?E\b", words) else None
+        if basis:
+            noted.append((basis, words))
+        else:
+            # The table itself prints both columns; that is no contradiction of its own note.
+            both = re.search(_BASIC_COLUMN, words, re.I) and re.search(_DILUTED_COLUMN, words, re.I)
+            others.append(re.sub(rf"{_BASIC_COLUMN}|{_DILUTED_COLUMN}", " ", words, flags=re.I) if both else words)
+    if len({b.lower() for b, _words in noted}) == 1 and not any(_disputed(noted[0][0], w) for w in others):
+        yield "peer_pe_basis", noted[0][0], noted[0][1], None, "IPO_OFFER"
 
 
 def peer_terms(text):
@@ -190,6 +296,8 @@ def peer_terms(text):
         for name, col in (("peer_pe_ratio", 6), ("peer_ronw_pct", 9)):
             if re.fullmatch(r"-?[\d,]+(?:\.\d+)?", row[col]):
                 yield name, row[col], row[0], row[col].replace(",", ""), key
+            elif row[col].upper() in {"NA", "N/A"}:  # what the issuer printed, not a failure to read
+                yield name, row[col], row[0], None, key
 
 
 LAKH_TO_CRORE = Decimal("0.01")
@@ -240,12 +348,12 @@ def sme_offer_document_terms(t: str):
         yield "registrar_name", m[1], m[0], None
     if m := m_(r"Equity Shares outstanding prior to the Issue ([\d,]+) Equity shares"):
         yield "pre_post_issue_share_count", m[1], m[0], m[1].replace(",", "")
-    if m := m_(r"Equity Shares outstanding after the Issue ([\d,]+) Equity shares"):
+    if m := m_(r"Equity Shares outstanding after the Issue (?:Up to )?([\d,]{5,}) Equity shares"):
         yield "post_issue_total_shares", m[1], m[0], m[1].replace(",", "")
     if m := m_(r"our Company does not have any subsidiary(?: company)?"):
         yield "subsidiaries", "None", m[0], None
     if m := m_(r"We are an? ([a-z &-]{3,40}?) company based out of [A-Za-z, ]{3,40} in the business of ([a-z ,&-]{5,120}?) under the brand"):
-        yield "sector_industry", f"{m[1]} ({m[2]})", m[0], None
+        yield "sector_industry", m[1], m[0], None
 
 
 def snapshot_terms(t: str):
