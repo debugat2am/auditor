@@ -594,6 +594,8 @@ export interface MetricLineage {
 export interface EffortLedger {
   deal_id: string;
   automated: {
+    reading?: { documents: number; measured: number; seconds: number | null; pages: number; ocr_pages: number };
+    reports?: { exports: number; measured: number; seconds: number | null };
     extraction_runs: number;
     measured_runs: number;
     total_seconds: string | null;

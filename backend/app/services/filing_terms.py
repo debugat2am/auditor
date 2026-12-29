@@ -2,7 +2,7 @@
 import re
 from decimal import Decimal
 
-from app.services.filing_layouts import bid_rows, two_snapshots
+from app.services.filing_layouts import SME_INDIVIDUALS, bid_rows, two_snapshots
 from app.services.rating_text import MINUS, PLUS
 
 NUMBER = r"\d+(?:,\d+)*(?:\.\d+)?"
@@ -132,8 +132,8 @@ def terms(kind: str, text: str):
 
 _DEMAND_ROWS = (
     ("qib_subscription_times", r"Qualified Institutional Buyers \(QIBs\)"),
-    ("nii_subscription_times", r"Non Institutional Investors \(NIIs\)"),
-    ("rii_subscription_times", r"Retail Individual Investors \(RIIs\)"),
+    ("nii_subscription_times", r"Non[- ]Institutional Investors(?: \(NIIs\))?"),
+    ("rii_subscription_times", rf"(?:Retail Individual Investors \(RIIs\)|{SME_INDIVIDUALS})"),
     ("total_subscription_times", r"\bTotal"),
 )
 
@@ -350,8 +350,8 @@ def sme_offer_document_terms(t: str):
         yield "pre_post_issue_share_count", m[1], m[0], m[1].replace(",", "")
     if m := m_(r"Equity Shares outstanding after the Issue (?:Up to )?([\d,]{5,}) Equity shares"):
         yield "post_issue_total_shares", m[1], m[0], m[1].replace(",", "")
-    if m := m_(r"our Company does not have any subsidiary(?: company)?"):
-        yield "subsidiaries", "None", m[0], None
+    if m := m_(r"our Company (does not have any subsidiar(?:y|ies)(?: compan(?:y|ies))?)"):
+        yield "subsidiaries", m[1], m[0], None  # the printed words: a value that is not on the page is never cited
     if m := m_(r"We are an? ([a-z &-]{3,40}?) company based out of [A-Za-z, ]{3,40} in the business of ([a-z ,&-]{5,120}?) under the brand"):
         yield "sector_industry", m[1], m[0], None
 
@@ -361,19 +361,19 @@ def snapshot_terms(t: str):
     def m_(pattern):
         return re.search(pattern, t, re.I)
 
-    if m := m_(rf"Price band {RUPEES}({NUMBER}) to {RUPEES}({NUMBER}) per share"):
+    if m := m_(rf"Price band (?:is |of )?{RUPEES}({NUMBER}) to {RUPEES}({NUMBER}) per share"):
         yield "price_band_floor", m[1], m[0], m[1].replace(",", "")
         yield "price_band_cap", m[2], m[0], m[2].replace(",", "")
-    if m := m_(r"Lot size ([\d,]+) shares"):
+    if m := m_(r"Lot size (?:is )?([\d,]+) shares"):
         yield "lot_size_shares", m[1], m[0], m[1].replace(",", "")
     if m := m_(r"Allotment date ([A-Za-z]{3} \d{1,2}, \d{4})"):
         yield "allotment_date", m[1], m[0], None
     if m := m_(r"Listing date ([A-Za-z]{3} \d{1,2}, \d{4})"):
         yield "listing_date", m[1], m[0], None
-    if m := m_(rf"Overall subscription ({NUMBER}) times"):
+    if m := m_(rf"Overall subscription ({NUMBER}) times") or m_(rf"closed at ({NUMBER}) subscription on the last day"):
         yield "total_subscription_times", m[1], m[0], m[1]
     for name, label in (("rii_subscription_times", r"Retail Individual category subscribed"),
-                        ("nii_subscription_times", r"Non-Institutional Investors \(NIIs\) subscribed"),
-                        ("qib_subscription_times", r"Qualified Institutional Buyers \(QIBs\) booked")):
+                        ("nii_subscription_times", r"Non-Institutional Investors \W?NIIs\W? subscribed"),
+                        ("qib_subscription_times", r"Qualified Institutional Buyers \W?QIBs\W? booked")):
         if m := m_(label + rf" ({NUMBER}) times"):
             yield name, m[1], m[0], m[1]

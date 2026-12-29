@@ -13,6 +13,7 @@ import pytest
 
 from app.services import extractor
 from app.services.config_loader import get_field_catalog
+from app.services.filing_layouts import subscription_terms
 from app.services.filing_terms import demand_schedule_terms, terms
 from app.services.pdf_parser import detect_printed_page_label
 from app.services.restated_table_parser import Cell, Line, parse_financial_tables
@@ -108,6 +109,25 @@ def test_demand_schedule_multiples_are_arithmetic_checked():
     shifted = DEMAND.replace("1,000 25,000 25.00", "1,000 25,000 52.00")
     assert "qib_subscription_times" not in {name for name, *_ in demand_schedule_terms(shifted)}
     assert list(demand_schedule_terms(DEMAND.replace("Demand Schedule", "Bid Details"))) == []
+
+
+SME_DEMAND = ("BSE Demand Schedule Synthetic Small Limited Last updated on 03 Dec 2026 | 05:00:00 PM No.of Applications Received "
+              "1 Qualified Institutional Buyers (QIBs) 1,000 2 3,000 3.00 1(a) Mutual Funds - 1 1,000 - "
+              "2 Non Institutional Investors 5,000 40 12,500 2.50 2.1 Non-Institutional Investors (Bid amount of more than Ten Lakh Rupees) 3,000 9 6,000 2.00 "
+              "2.2(b) Individuals (IND category bidding for more than 2 Lots ) - 30 4,000 - "
+              "3 Individual Investors (IND category bidding for 2 Lots) 10,000 700 11,000 1.10 Total 16,000 742 26,500 1.66")
+
+
+@pytest.mark.parametrize("read", [demand_schedule_terms, subscription_terms])
+def test_sme_demand_schedule_has_a_column_for_applications(read):
+    def multiples(text):
+        return {row[0]: row[3] for row in read(text) if row[0].endswith("_times")}
+    want = {"qib_subscription_times": "3.00", "nii_subscription_times": "2.50", "rii_subscription_times": "1.10", "total_subscription_times": "1.66"}
+    assert multiples(SME_DEMAND) == want
+    # The number of applications is never taken as shares, and a multiple that is not bid / offered is not used.
+    assert "qib_subscription_times" not in multiples(SME_DEMAND.replace("1,000 2 3,000 3.00", "1,000 2 3,000 1500.00"))
+    assert "nii_subscription_times" not in multiples(SME_DEMAND.replace("5,000 40 12,500 2.50", "- 40 12,500 2.50"))
+    assert "total_subscription_times" not in multiples(SME_DEMAND.replace("16,000 742 26,500 1.66", "16,000 742 20,000 1.25"))
 
 
 def test_anchor_allocation_table_continues_across_pages_and_skips_sub_tables(monkeypatch):

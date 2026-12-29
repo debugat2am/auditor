@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.models import AnnualLimitReview, Deal, DocumentRecord, ExtractionRun, InvestmentScenario
-from app.services.display_labels import label as code_label
+from app.services.config_loader import get_field_catalog
+from app.services.display_labels import field_label, label as code_label
 from app.services.financial_engine import EffectiveValue, build_effective_field_map, parse_decimal_safe
 
 FULL_RUN = "ALL"
@@ -150,6 +151,14 @@ def integrity_blockers(db: Session, deal_id: str, compliance_tests: list[Any]) -
     _, by_name = build_effective_field_map(db, deal_id)
     scenario = current_scenario(db, deal_id)
     out: list[str] = []
+    # A website suggestion can replace the missing-field row. The analyst still needs
+    # a verified critical value even after acknowledging its low-confidence warning.
+    held = sorted(spec.name for spec in get_field_catalog()
+                  if spec.mandatory and spec.severity == "CRITICAL"
+                  and any(v.is_held for v in by_name.get(spec.name, [])))
+    if held:
+        out.append("Unconfirmed critical inputs — " + ", ".join(field_label(name) for name in held)
+                   + ". Verify the source and record a correction before approval.")
     if names := unread_documents(db, deal_id):
         out.append(f"{len(names)} document(s) have not been extracted: "
                    f"{_names(names)}. Run extraction and review what changed.")

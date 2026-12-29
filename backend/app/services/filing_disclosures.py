@@ -17,8 +17,8 @@ def exchange_status(text):
 
 def financial_headers(page):
     header = re.search(
-        r"(?:Summary of )?restated (?:consolidated |standalone )?statement of profit and loss"
-        r".{0,160}?\bParticulars (.{8,260}?) Revenue from Operations\b", page, re.I,
+        r"(?:Summary of )?restated (?:consolidated |standalone )?(?:summary )?statements? of profit (?:and|&) loss"
+        r".{0,160}?\bParticulars (.{8,300}?) Revenue from Operations\b", page, re.I,
     )
     if header and re.search(r"(?:year ended|fiscal)", header[1], re.I) and len(set(re.findall(r"\b20\d\d\b", header[1]))) >= 2:
         yield "fiscal_period_labels", header[1], header[0], None, "IPO_OFFER"

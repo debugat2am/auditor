@@ -226,6 +226,8 @@ def test_full_phase4_export_bundle_com_parity_docx_pdf_sync_and_downloads(
 
             audit_json = json.loads(client.get(by_key["audit_trail_json"]["download_url"]).text)
             assert audit_json["export_run_id"] == bundle["export_run_id"]
+            reports = client.get(f"/api/cases/{deal_id}/effort-ledger").json()["automated"]["reports"]
+            assert reports["exports"] == reports["measured"] == 1 and reports["seconds"] > 0
             assert len(audit_json["field_overrides"]) == 1
 
             # Inspect Preview PNG & Path Traversal defense

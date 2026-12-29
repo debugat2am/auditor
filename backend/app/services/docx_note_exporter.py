@@ -46,6 +46,7 @@ from decimal import Decimal
 from app.services.committee_metrics import GROWTH, anchor_book, anchor_note, ev_note, peer_summary, book_value_per_share
 from app.services.financial_table import STATEMENT_LINES, basis_sentence, financial_table
 from app.services.contingent import parse_item, printed_unit
+from app.services.deployment import split_row, years as schedule_years
 from app.services.litigation import COLUMNS as LITIGATION_COLUMNS
 from app.services.litigation import amount_unit, parse_row
 from app.services.exposure_source import governing_exposure
@@ -668,9 +669,17 @@ def export_ic_note_docx_and_pdf(
     # -------- Section 4 --------
     doc.add_heading(SECTION_TITLES[3], level=1)
     years = fiscal_window(by_name)
+    ronw = next((m for m in metrics if m.metric_code == "reconciled_ronw_pct"), None)
+    ronw_base = ""
+    if ronw and ronw.unrounded_dec_str is not None:
+        ronw_base = " on average equity" if "average_equity" in ronw.formula else " on closing net worth"
+    margin = metric_by_code.get("pat_margin_latest_pct")
+    margin_base = {"TOTAL_INCOME": " on total income", "OPERATING_REVENUE": " on operating revenue"}.get(
+        margin.formula_variant if margin else "", "")
     s4_text = f"{basis_sentence(by_name, years)} " + _bind(
-        "Latest computed EBITDA margin is {{calc.ebitda_margin_latest_pct}}, PAT margin is {{calc.pat_margin_latest_pct}}, "
-        "and self-reconciled RoNW on closing net worth is {{calc.reconciled_ronw_pct}}."
+        "Latest computed EBITDA margin is {{calc.ebitda_margin_latest_pct}}, "
+        f"PAT margin{margin_base} is {{{{calc.pat_margin_latest_pct}}}}, "
+        f"and self-reconciled RoNW{ronw_base} is {{{{calc.reconciled_ronw_pct}}}}."
     )
     doc.add_paragraph(s4_text)
     fin_rows: list[list[str]] = []   # one fact per figure, as recorded for the section
@@ -837,6 +846,24 @@ def export_ic_note_docx_and_pdf(
     else:
         object_rows = [_reg_row("Objects of the offer", "field.object_line_items")]
         _add_styled_table(doc, ["Objects", "Words of the source", "Tag", "Source Citation"], object_rows, [1.3, 3.3, 0.8, 1.4], fixed_grid=True)
+    planned = _periods("deployment_schedule", "ITEM_")
+    if planned and {"field.deployment_schedule.YEARS", "field.deployment_schedule.UNIT"} <= registry.keys():
+        head, unit = (_reg_row(f"Deployment schedule, {k.lower()}", f"field.deployment_schedule.{k}") for k in ("YEARS", "UNIT"))
+        rows = [_reg_row("Planned use", f"field.deployment_schedule.{p}") for p in planned]
+        columns = schedule_years(head[1])
+        shown = []
+        for row in rows:
+            label, cells = split_row(row[1])
+            fits = len(cells) == len(columns) + 1  # a reviewer may have typed another wording
+            shown.append([label if fits else row[1], *(("Not decided" if "●" in c else c) for c in cells)] if fits else [row[1], *["See text"] * (len(columns) + 1)])
+        doc.add_paragraph(f"When the company plans to use the money, as printed. The company may change this plan. Source: {head[3]}")
+        _add_styled_table(doc, ["Object of the offer", f"Total ({printed_unit(unit[1])})", *(f"Fiscal {y}" for y in columns)], shown,
+                          [3.2, *[3.6 / (len(columns) + 1)] * (len(columns) + 1)], fixed_grid=True)
+        object_rows += [head, unit, *rows]
+    elif "field.deployment_schedule.IPO_OFFER" in registry and registry["field.deployment_schedule.IPO_OFFER"].badge != "DATA_UNAVAILABLE":
+        row = _reg_row("When the money will be used", "field.deployment_schedule.IPO_OFFER")
+        doc.add_paragraph(f"When the money will be used: {row[1]} {row[3]}")
+        object_rows.append(row)
     s7_rows = [
         _reg_row("Post-Issue Total Shares", "field.post_issue_total_shares"),
         _reg_row("Post-Issue MCap (Floor)", "calc.post_issue_mcap_floor_cr"),
@@ -844,7 +871,11 @@ def export_ic_note_docx_and_pdf(
         _reg_row("Implied P/E (Cap)", "calc.implied_pe_cap"),
     ]
     peers = [p for p in by_name.get("peer_company_names", []) if p.period.startswith("PEER_") and p.is_usable_text]
-    if not peers:
+    peer_status = registry.get("field.peer_company_names")
+    no_listed_peers = not peers and peer_status and peer_status.badge == "NOT_APPLICABLE"
+    if no_listed_peers:
+        s7_rows.append(_reg_row("Listed peer comparison", "field.peer_company_names"))
+    elif not peers:
         s7_rows += [_reg_row("Peer P/E (company not identified)", "field.peer_pe_ratio"),
                     _reg_row("Peer EV / EBITDA (company not identified)", "field.peer_ev_ebitda")]
     if "calc.pre_offer_eps" in registry:
@@ -885,8 +916,12 @@ def export_ic_note_docx_and_pdf(
             used += f" Issuer and peer P/Es both use {premium.formula_variant.split('_')[0].lower()} EPS; the issuer's is for {premium.period}."
         doc.add_paragraph(used)
         s7_text = f"{s7_text} {used}"
+    elif no_listed_peers:
+        explanation = "The issuer reports no comparable listed peers. See the cited disclosure above."
+        doc.add_paragraph(explanation)
+        s7_text += " " + explanation
     else:
-        doc.add_paragraph("Peer comparison is unavailable: no peer company was identified in the extracted evidence.")
+        doc.add_paragraph("Peer comparison is unavailable. No peer company was identified in the extracted evidence.")
     _record_section(7, SECTION_TITLES[6], s7_text, object_rows + s7_rows)
 
     # -------- Section 8 --------

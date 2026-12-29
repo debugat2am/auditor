@@ -33,6 +33,7 @@ from app.db.models import (
     ExtractionRun,
     FieldOverride,
 )
+from app.services.case_integrity import evidence_revision
 from app.services.config_loader import get_field_catalog
 from app.services.policy_engine import compute_clearance_summary
 
@@ -62,6 +63,29 @@ def _events(db: Session, deal_id: str) -> list[AuditEvent]:
 TIMING_MODES = ("MANUAL", "TOOL_ASSISTED")
 
 
+def _timing_context(db: Session, deal: Deal) -> str:
+    return f"{evidence_revision(db, deal.deal_id)}@{deal.appraisal_as_of_date}"
+
+
+def _machine_work(events: list[AuditEvent]) -> dict[str, Any]:
+    """Separate recorded stages. Legacy exports without a duration are never counted as zero seconds."""
+    reads, exports = [], []
+    for event in events:
+        if event.action_type in {"DOCUMENT_INGESTED", "EXPORT_BUNDLE_GENERATED"}:
+            data = json.loads(event.after_json or "{}")
+            (reads if event.action_type == "DOCUMENT_INGESTED" else exports).append(data)
+
+    def measured(records, key, divisor):
+        values = [Decimal(str(item[key])) for item in records if item.get(key) is not None]
+        return {"measured": len(values), "seconds": float(sum(values) / divisor) if values else None}
+
+    return {
+        "reading": {"documents": len(reads), "pages": sum(r.get("pages") or 0 for r in reads),
+                    "ocr_pages": sum(r.get("ocr_pages") or 0 for r in reads), **measured(reads, "read_seconds", 1)},
+        "reports": {"exports": len(exports), **measured(exports, "report_ms", 1000)},
+    }
+
+
 def record_manual_baseline(
     db: Session, deal: Deal, *, minutes: Decimal, method: str, measured_by: str, scope: str, notes: str | None,
     mode: str = "MANUAL",
@@ -79,7 +103,8 @@ def record_manual_baseline(
         role="REVIEWER",
         action_type=BASELINE_ACTION,
         source_ref="effort-ledger",
-        after_json=json.dumps({"minutes": str(minutes), "method": method, "scope": scope, "mode": mode}),
+        after_json=json.dumps({"minutes": str(minutes), "method": method, "scope": scope.strip(), "mode": mode,
+                               "context": _timing_context(db, deal)}),
         reason=notes,
     )
     db.add(ev)
@@ -118,6 +143,7 @@ def effort_ledger(db: Session, deal: Deal) -> dict[str, Any]:
                     "minutes": data.get("minutes"),
                     "method": data.get("method"),
                     "scope": data.get("scope"),
+                    "context": data.get("context"),
                     "measured_by": b.actor_id,
                     "recorded_at": _iso(b.ts),
                     "notes": b.reason,
@@ -127,7 +153,14 @@ def effort_ledger(db: Session, deal: Deal) -> dict[str, Any]:
     latest = _timing("MANUAL")
     tool = _timing("TOOL_ASSISTED")
     saving: dict[str, Any]
-    if latest and tool:
+    def normalized_scope(timing):
+        return " ".join((timing.get("scope") or "").casefold().split())
+
+    if latest and tool and (not normalized_scope(latest) or normalized_scope(latest) != normalized_scope(tool)):
+        saving = {"available": False, "reason": "Tasks differ. Compare the same deliverables, including the same review steps."}
+    elif latest and tool and not (latest["context"] == tool["context"] == _timing_context(db, deal)):
+        saving = {"available": False, "reason": "Timings need the same current files and appraisal date. Repeat the comparison on this case."}
+    elif latest and tool:
         manual_m, tool_m = Decimal(latest["minutes"]), Decimal(tool["minutes"])
         pct = ((manual_m - tool_m) / manual_m * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
         both_timed = latest["method"] == tool["method"] == "STOPWATCH_TIMED"
@@ -154,6 +187,7 @@ def effort_ledger(db: Session, deal: Deal) -> dict[str, Any]:
     return {
         "deal_id": deal.deal_id,
         "automated": {
+            **_machine_work(events),
             "extraction_runs": len(runs),
             "measured_runs": len(measured_ms),
             "total_seconds": str((Decimal(sum(measured_ms)) / 1000).quantize(Decimal("0.01"))) if measured_ms else None,

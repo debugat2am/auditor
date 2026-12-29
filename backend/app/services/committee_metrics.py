@@ -119,6 +119,8 @@ def _positive(ev: EffectiveValue | None, label: str) -> Checked:
         return Checked(ev, "MISSING_INPUT", f"{label} not found")
     if ev.val_status == "CONFLICTING":
         return Checked(ev, "BLOCKED_CONFLICT", f"{label}: sources disagree, reviewer decision needed")
+    if ev.is_held and ev.dec_val is not None:
+        return Checked(ev, "PROVISIONAL_INPUT", f"{label} was found but is not confirmed, reviewer to confirm")
     if not ev.is_usable_numeric or ev.parsed_from_text and len(re.findall(r"\d[\d,]*(?:\.\d+)?", ev.value_text or "")) != 1:
         return Checked(ev, "UNPARSEABLE_INPUT", f"{label} is not one clear number")
     if ev.val_status == "NEEDS_REVIEW":

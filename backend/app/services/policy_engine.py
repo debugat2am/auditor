@@ -281,7 +281,10 @@ def evaluate_policy_compliance(
             if scope:
                 lineage["rating_scope"] = scope.lineage_dict()
             threshold_str = "Issuer long-term >= BBB- (Stable)"
-            if not grade_ev or not grade_ev.is_usable_text or (outlook_ev and outlook_ev.val_status == "CONFLICTING"):
+            if any(ev and ev.is_held for ev in (grade_ev, outlook_ev, scope)):
+                status_4state = "MANUAL_REVIEW"
+                explanation = "Unconfirmed rating evidence. Verify the issuer grade, outlook and scope against the agency report."
+            elif not grade_ev or not grade_ev.is_usable_text or (outlook_ev and outlook_ev.val_status == "CONFLICTING"):
                 status_4state = "MANUAL_REVIEW"
                 explanation = "Credit rating missing or conflicting in active documents."
             elif re.search(r"bank debt|facilit|bank loan", scope_text + " " + combined_txt, re.I):

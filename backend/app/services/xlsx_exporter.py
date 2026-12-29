@@ -223,7 +223,7 @@ def export_ipo_working_xlsx(
             return "[DERIVED — see calculated metric]"
         if ev.val_status == "CONFLICTING":
             return "[CONFLICT — REQUIRES OVERRIDE]"
-        if ev.is_held and (ev.dec_val is not None or ev.field_name.startswith("credit_rating")):
+        if ev.is_held and (ev.indicative or ev.dec_val is not None or ev.field_name.startswith("credit_rating")):
             return "[UNCONFIRMED — REQUIRES REVIEW]"
         if ev.is_usable_numeric and ev.unit in {"INR_CRORE", "INR", "SHARES", "PERCENT", "RATIO", "COUNT"}:
             return float(ev.dec_val)

@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.services.conflict_detector import OTHER_SERIES, SUGGESTION
+from app.services.conflict_detector import INDICATIVE_DOC_TYPES, OTHER_SERIES, SUGGESTION
 from app.services.config_loader import get_field_catalog, get_policy_rules_yaml, stop_loss_factor
 from app.db.models import (
     CalculatedMetric,
@@ -53,11 +53,12 @@ class EffectiveValue:
     quote: str = ""
     cited: bool = False             # document, page and quote are all recorded
     parsed_from_text: bool = False  # no normalised number was stored, so the first number in the text is used
+    indicative: bool = False        # only an unofficial public page gives it
 
     @property
     def is_held(self) -> bool:
-        """A suggestion for the reviewer. No calculation uses it until a reviewer enters it."""
-        return self.method == SUGGESTION and not self.is_overridden
+        """A suggestion for the reviewer, or a figure that only an unofficial page gives. No calculation uses it until a reviewer enters it."""
+        return (self.method == SUGGESTION or self.indicative and self.val_status == "NEEDS_REVIEW") and not self.is_overridden
 
     @property
     def other_series(self) -> bool:
@@ -265,6 +266,10 @@ def build_effective_field_map(
                 quote=f.verbatim_quote or "",
                 cited=bool(f.doc_id and f.pdf_page_index and f.verbatim_quote),
                 parsed_from_text=ov is None and f.norm_dec is None,
+                # The grey market premium is unofficial by nature, is shown as such and enters no calculation.
+                # Ratings and issuer scope can change a verdict just as easily as a number.
+                indicative=bool(doc and doc.doc_type in INDICATIVE_DOC_TYPES
+                                and f.field_name != "indicative_gmp_snapshot"),
             )
         by_key[(f.field_name, ev.period)] = ev
         by_name.setdefault(f.field_name, []).append(ev)

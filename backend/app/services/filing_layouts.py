@@ -184,10 +184,12 @@ def anchor_letter_terms(text: str):
 
 
 # ------------------------------------------------------------------------------------------------ exchange pages
+# SME issues have no "retail" row. Their individual investors bid for exactly two lots; those who bid for more are a sub-row of the NIIs.
+SME_INDIVIDUALS = r"Individual\s*Investors\s*\(IND\s*category\s*bidding\s*for\s*2\s*Lots\s*\)"
 _BID_ROWS = (
     ("qib_subscription_times", r"Qualified\s*Institutional\s*Buyers\s*\(QIBs\)"),
     ("nii_subscription_times", r"Non[- ]*Institutional\s*Investors(?:\s*\(NIIs\))?"),
-    ("rii_subscription_times", r"Retail\s*Individual\s*Investors\s*\(R[Il1]{2}s\)"),
+    ("rii_subscription_times", rf"(?:Retail\s*Individual\s*Investors\s*\(R[Il1]{{2}}s\)|{SME_INDIVIDUALS})"),
     ("total_subscription_times", r"\bTotal"),
 )
 
@@ -207,14 +209,14 @@ def two_snapshots(t: str) -> bool:
 
 
 def bid_rows(t: str, rows, separator: str, times: str):
-    """Rows "category | offered | bid for | times" of one bid table.
+    """Rows "category | offered | bid for | times" of one bid table. SME tables print the number of applications after "offered".
 
     The categories read are separate groups of bidders, so the Total is at least their sum, in shares offered and in bids.
     A smaller one is wrong or belongs to another table. It can be larger: other groups may be reserved or unread.
     """
     summed = [Decimal(0), Decimal(0)]
     for name, label in rows:
-        for m in re.finditer(rf"{label}{separator}([\d,]*\d){separator}([\d,]*\d){separator}({times})(?= |$)", t):
+        for m in re.finditer(rf"{label}{separator}([\d,]*\d)(?:{separator}[\d,]*\d)?{separator}([\d,]*\d){separator}({times})(?= |$)", t):
             offered, bid = Decimal(_dec(m[1])), Decimal(_dec(m[2]))
             if not times_agree(offered, bid, m[3]) or name.startswith("total") and (offered < summed[0] or bid < summed[1]):
                 continue
@@ -389,6 +391,17 @@ def offer_document_terms(text: str, page_index: int):
     # Definitions chapter: "The book running lead managers to the Offer(,) namely/being A Limited and B Limited".
     if m := re.search(rf"[Bb]ook [Rr]unning [Ll]ead [Mm]anagers? to the (?:Offer|Issue),? (?:namely|being),? ({_ENTITIES})", t):
         yield out("brlm_names", m[1], m[0])
+    # Capitalisation statement: the printed ratio at the date over the pre-offer column. It is taken only if the total borrowings
+    # and the total equity printed above it give the same ratio.
+    if (day := re.search(rf"CAPITALI[SZ]ATION STATEMENT .{{0,900}}?Pre-? ?(?:Offer|Issue) as (?:at|on|of) ({_MONTH_DATE})", t, re.I)) and (
+            m := re.search(rf"Total borrowings ?/ ?Total equity(?: \([A-Z/+=]{{1,9}}\))?(?: \(in times\))? ({NUM})(?= )", t[day.end():], re.I)):
+        above = t[day.end():day.end() + m.start()]
+        debt = re.search(rf"Total borrowings(?: \([A-Z=+ ]{{1,14}}\))? ({NUM}) ", above, re.I)
+        equity = re.search(rf"Total equity(?: \([A-Z=+ ]{{1,14}}\))? ({NUM}) ", above, re.I)
+        period = normalise_period(f"as at {day[1]}")
+        if debt and equity and period and Decimal(_dec(equity[1])) > 0 and abs(
+                Decimal(_dec(debt[1])) / Decimal(_dec(equity[1])) - Decimal(_dec(m[1]))) <= Decimal("0.01"):
+            yield "debt_to_equity", m[1], m[0], _dec(m[1]), period, _NONE
     if m := re.search(rf"Registrar to the (?:Offer|Issue)”?(?:,? (?:namely|being),?|(?: ?/| or) “?(?:the )?Registrar”?)(?: Registrar to the (?:Offer|Issue),? (?:namely|being),?)? (?!Registrar)({_ENTITY})(?=[ .,]|$)", t):
         yield out("registrar_name", m[1], m[0])
     if m := re.search(r"Joint Statutory Auditors”? (?:Together, )?(.{5,200}?Chartered Accountants), being the current joint statutory auditors of our Company", t):
